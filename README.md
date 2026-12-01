@@ -57,7 +57,7 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
-### 2.12.0 — 2026-12-01 — An amp in a room
+### 2.12.0 — 2026-12-01 — An amp in a room, and only a guitar's keys
 
 On the Strat and the Telecaster (the Rack device), the jack can go into an
 amp modelled on a Fender Hot Rod Deluxe: its preamp and power amp solved as
@@ -72,6 +72,11 @@ does (-15.4 VU). Off, both sides are the jack, as before. The compressor is
 gone; the limiter stays. The amp, cabinets, room and microphones are
 [ProtocodusDSP](https://github.com/protocodus/dsp-shared-lib)'s, now a
 submodule in `External/ProtocodusDSP`.
+
+Only the keys a guitar can play sound (owner, 2026-12-01): E2 to C#6 on the
+frets, D6 and D#6 as bends past the 21st fret, and harmonics up to C#7. The
+keys below E2 and above the guitar, which 2.6.0 played on stretched outer
+strings, are silent.
 
 ### 2.11.5 — 2026-12-01 — Articulations that work together
 

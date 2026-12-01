@@ -2179,36 +2179,60 @@ double centsFrom(const std::vector<float>& x, double fs, double wanted)
     return at;
 }
 
-// Reason Studios' reviewers play any key of a piano. Every one from A0 to C8
-// that is not a keyswitch sounds at its own pitch, those past the guitar's
-// compass on its outer strings with the speaking length scaled to the key.
-void testEveryPianoKey()
+// A key sounds only where a guitar can play it (owner, 2026-12-01: "only
+// those physically possible", replacing 2.6.0's every piano key): 40 to 85 on
+// the frets at its own pitch, and above them a bend pushing the 21st fret up
+// (Bend to 87, Half bend to 86) or a harmonic up to 97, the octave over the
+// high E's 21st fret. Every other key, the keyswitches included, is silent.
+void testPlayableKeys()
 {
+    struct Latch
+    {
+        int key;          // the articulation's keyswitch, -1 none (Sustain)
+        int highest;      // the highest key it plays
+        double settled;   // when its pitch has settled, seconds
+        const char* name;
+    };
     for (const double fs : {44100.0, 48000.0, 96000.0})
-        for (int note = 21; note <= 108; ++note)
-        {
-            if (note >= 24 && note <= 38)
-                continue; // the keyswitches
-            auto p = std::make_unique<StratPerformer>();
-            p->prepare(fs);
-            p->noteOn(0, note, 100);
-            std::vector<float> x(static_cast<size_t>(0.4 * fs));
-            p->render(x.data(), static_cast<int>(x.size()));
-            float peak = 0.0f;
-            for (const float v : x)
-                peak = std::max(peak, std::abs(v));
-            const double wanted = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-            // A0's 27.5 Hz is too slow for 0.3 s to place it closer: read its
-            // fourth partial, which the string's stiffness barely moves.
-            const int partial = note < 40 ? 4 : 1;
-            const double cents = centsFrom(x, fs, partial * wanted);
-            if (peak < 0.02f || std::abs(cents) > 25.0)
+        for (const Latch& l : {Latch {-1, 85, 0.0, "fretted"}, Latch {28, 97, 0.0, "harmonic"},
+                               Latch {30, 87, 0.2, "bend"}, Latch {38, 86, 0.2, "half bend"}})
+            for (int note = 0; note < 128; ++note)
             {
-                std::printf("key %d at %.0f Hz: peak %.4f, %+.0f cents\n", note, fs,
-                            static_cast<double>(peak), cents);
-                check(false, "every piano key sounds at its own pitch");
+                // Each latch's own keys over 85 and the one past them; the
+                // rest once, fretted.
+                if (l.key >= 0 && (note <= 85 || note > l.highest + 1))
+                    continue;
+                auto p = std::make_unique<StratPerformer>();
+                p->prepare(fs);
+                if (l.key >= 0)
+                    p->noteOn(0, l.key, 100);
+                const bool plays = note >= 40 && note <= l.highest;
+                check(p->plays(note) == plays, "plays() says which keys sound");
+                p->noteOn(0, note, 100);
+                std::vector<float> x(static_cast<size_t>((0.4 + l.settled) * fs));
+                p->render(x.data(), static_cast<int>(x.size()));
+                float peak = 0.0f;
+                for (const float v : x)
+                    peak = std::max(peak, std::abs(v));
+                if (!plays)
+                {
+                    if (peak > 1e-4f)
+                    {
+                        std::printf("key %d at %.0f Hz, %s: peak %.5f\n", note, fs, l.name,
+                                    static_cast<double>(peak));
+                        check(false, "a key no guitar can play is silent");
+                    }
+                    continue;
+                }
+                const std::vector<float> tail(x.begin() + static_cast<std::ptrdiff_t>(l.settled * fs), x.end());
+                const double cents = centsFrom(tail, fs, 440.0 * std::pow(2.0, (note - 69) / 12.0));
+                if (peak < 0.02f || std::abs(cents) > 25.0)
+                {
+                    std::printf("key %d at %.0f Hz, %s: peak %.4f, %+.0f cents\n", note, fs, l.name,
+                                static_cast<double>(peak), cents);
+                    check(false, "every key a guitar can play sounds at its own pitch");
+                }
             }
-        }
 }
 
 // A host's master tune moves every string alike and leaves 0 untouched.
@@ -2398,7 +2422,7 @@ void testPickEdgeCases()
 {
     for (const bool up : {false, true})
         for (const bool useFingers : {false, true})
-            for (const int note : {85, 108})
+            for (const int note : {StratPerformer::highestNote})
             {
                 auto p = makePerformer();
                 auto c = p->controls();
@@ -2420,7 +2444,7 @@ void testPickEdgeCases()
                 const double wanted = 440.0 * std::pow(2.0, (note - 69) / 12.0);
                 const double cents = centsFrom(x, rate, wanted);
                 check(ok && peak > 0.01f && std::abs(cents) < 25.0,
-                      "high frets and extended upper keys stay in tune across stroke and finger modes");
+                      "the highest fret stays in tune across stroke and finger modes");
             }
 
     const auto playOpen = [](double gauge, bool useFingers) {
@@ -2711,41 +2735,37 @@ void testAllTonesTuned()
 {
     auto p = makePerformer();
     double worstKey = 0.0;
-    for (int note = 21; note <= 108; ++note)
+    for (int note = StratPerformer::lowestNote; note <= StratPerformer::highestNote; ++note)
     {
-        if (note >= 24 && note <= 38)
-            continue;
         p->reset();
         p->noteOn(0, note, 77);
-        const bool high = note > 85;
-        const auto y = render(*p, high ? 0.35 : 0.85);
+        const auto y = render(*p, 0.85);
         const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        const double err = std::abs(peakCentsFrom(y, rate, high ? 0.12 : 0.35, high ? 0.20 : 0.45, target));
+        const double err = std::abs(peakCentsFrom(y, rate, 0.35, 0.45, target));
         worstKey = std::max(worstKey, err);
     }
-    std::printf("all Strat piano keys (21..108) at ordinary velocity: %.2f cents worst\n", worstKey);
-    check(worstKey < 2.5, "every Strat piano key is accurately tuned");
+    std::printf("all Strat keys (40..85) at ordinary velocity: %.2f cents worst\n", worstKey);
+    check(worstKey < 2.5, "every Strat key is accurately tuned");
 
     auto tele = makePerformer();
     auto tc = tele->controls();
     tc.circuit.guitar = electry::StratCircuit::Guitar::tele;
     tele->setControls(tc);
     double worstTele = 0.0;
-    for (int note : {21, 39, 40, 45, 50, 55, 59, 64, 76, 85, 96, 108})
+    for (int note : {40, 45, 50, 55, 59, 64, 76, 85})
     {
         tele->reset();
         tele->noteOn(0, note, 77);
-        const bool high = note > 85;
-        const auto y = render(*tele, high ? 0.35 : 0.85);
+        const auto y = render(*tele, 0.85);
         const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        const double err = std::abs(peakCentsFrom(y, rate, high ? 0.12 : 0.35, high ? 0.20 : 0.45, target));
+        const double err = std::abs(peakCentsFrom(y, rate, 0.35, 0.45, target));
         worstTele = std::max(worstTele, err);
     }
-    std::printf("Telecaster piano sweep: %.2f cents worst\n", worstTele);
+    std::printf("Telecaster sweep: %.2f cents worst\n", worstTele);
     check(worstTele < 2.5, "Telecaster notes are accurately tuned");
 
     double worstHarm = 0.0;
-    for (int note = 40; note <= 98; ++note)
+    for (int note = StratPerformer::lowestNote; note <= StratPerformer::highestHarmonic; ++note)
     {
         p->reset();
         p->noteOn(0, 28, 100);
@@ -2755,7 +2775,7 @@ void testAllTonesTuned()
         const double err = std::abs(peakCentsFrom(y, rate, 0.22, 0.40, target));
         worstHarm = std::max(worstHarm, err);
     }
-    std::printf("untabbed harmonics (40..98): %.2f cents worst\n", worstHarm);
+    std::printf("untabbed harmonics (40..97): %.2f cents worst\n", worstHarm);
     check(worstHarm < 4.0, "every untabbed harmonic sounds within 4 cents of equal temperament");
 
     double worstPalm = 0.0;
@@ -2984,7 +3004,7 @@ int main()
     testBackToBackLegato();
     testSoloStrings();
     testResetForgetsHeldKeys();
-    testEveryPianoKey();
+    testPlayableKeys();
     testMasterTune();
     testGestureKeys();
     testHarmonics();

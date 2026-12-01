@@ -39,10 +39,10 @@ struct StratControls
 };
 
 // MIDI to a guitarist's hands. Notes 40 to 85 sound at concert pitch on the
-// six strings and 21 frets. The other keys of a piano, 21 to 23, 39 and 86 to
-// 108, are no guitar's: they sound at their own pitch on the outer strings,
-// the speaking length scaled to the key, picked afresh and outside the
-// hand's shapes. Keyswitches:
+// six strings and 21 frets, and a key no guitar can play is silent (owner,
+// 2026-12-01: only what is physically possible): Bend and Half bend push the
+// 21st fret up to 87 and 86, and Harmonic reaches 97, the octave harmonic
+// over the high E's 21st fret (plays()). Keyswitches:
 //   C1 to F#1 (24 to 30) latch Sustain (ordinary notes), Mute (a dead note),
 //     Hammer-on (and pull-off), Slide, Harmonic, Pinch harmonic and Bend
 //     (struck a whole tone low and bent up to the note);
@@ -85,8 +85,7 @@ public:
     static constexpr int lowestNote = 40;
     static constexpr int highestNote = 85;
     static constexpr int frets = 21;
-    static constexpr int lowestKey = 21;  // a piano's A0
-    static constexpr int highestKey = 108; // and its C8
+    static constexpr int highestHarmonic = highestNote + 12;
     static constexpr double lookaheadSeconds = 0.050;
     // The pick's travel from one string to the next on a stroke of this
     // velocity (the stroke's mean), for a Strum setting: StratPerformer.cpp.
@@ -124,11 +123,10 @@ public:
     static constexpr int firstSoloKey = 12;
     static constexpr int soloKeyEnd = firstSoloKey + StratEngine::stringCount; // one past the high E's
     static_assert(soloKeyEnd < firstArticulationKey, "the solo keys sit below the articulations");
-    static constexpr bool isPlayableKey(int note) noexcept
-    {
-        return note >= lowestKey && note <= highestKey
-            && (note < firstArticulationKey || note >= firstGestureKey + gestureCount);
-    }
+    static_assert(firstGestureKey + gestureCount <= lowestNote, "no keyswitch is a note");
+    // Whether a key sounds with what is latched now: lowestNote to
+    // highestNote fretted, and above them a bend or a harmonic.
+    bool plays(int note) const noexcept;
 
     StratPerformer();
     void prepare(double sampleRate);

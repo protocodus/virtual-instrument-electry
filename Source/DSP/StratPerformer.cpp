@@ -10,19 +10,8 @@ namespace
 constexpr double pi = 3.14159265358979323846;
 constexpr int openNote[StratEngine::stringCount] = {40, 45, 50, 55, 59, 64};
 
-bool inCompass(int note) noexcept
-{
-    return note >= StratPerformer::lowestNote && note <= StratPerformer::highestNote;
-}
-
-// A key past the compass has one string: the low E made longer or the high E
-// shorter.
 bool stringTakes(int s, int note) noexcept
 {
-    if (note < StratPerformer::lowestNote)
-        return s == 0;
-    if (note > StratPerformer::highestNote)
-        return s == StratEngine::stringCount - 1;
     return note >= openNote[s] && note - openNote[s] <= StratPerformer::frets;
 }
 constexpr double scale = StratString::scaleMetres;
@@ -855,9 +844,18 @@ void StratPerformer::playNoteOn(int channel, int note, int velocity, int stringI
         solo |= static_cast<std::uint8_t>(1u << (note - firstSoloKey));
         return;
     }
-    if (!isPlayableKey(note) || pendingCount >= maxPending)
+    if (!plays(note) || pendingCount >= maxPending)
         return;
     pending[static_cast<size_t>(pendingCount++)] = {note, channel & 15, velocity, stringIndex};
+}
+
+bool StratPerformer::plays(int note) const noexcept
+{
+    const int top = latched == Articulation::harmonic ? highestHarmonic
+        : latched == Articulation::bend              ? highestNote + bendFrets
+        : latched == Articulation::halfBend          ? highestNote + 1
+                                                     : highestNote;
+    return note >= lowestNote && note <= top;
 }
 
 void StratPerformer::noteOff(int channel, int note) noexcept
@@ -1260,7 +1258,6 @@ int StratPerformer::lineFor(const Pending& p, bool ringing, double& fret) const 
             // Sympathetic motion can make a string sound before a queued strum
             // has struck its owned note. That note cannot yet start a legato
             // line: fall back to picking the new note instead.
-            // A key past the compass is no place for a line to move from.
             const double at = st.note < 0 && st.released ? st.restFret : st.fret;
             const bool stopped = st.stoppedAt >= 0 && now >= st.stoppedAt;
             if (st.order > latest && at >= 0.0 && at <= frets && !strikeQueued(k)
@@ -1548,8 +1545,6 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
         double c = held[static_cast<size_t>(s)] ? 20.0 : 0.0;
         if (((soloMask >> s) & 1u) == 0)
             c += offSolo;
-        if (!inCompass(note))
-            return c; // no shape of the hand's reaches it
         // A string asked for, if it can play the note, outweighs every
         // preference of the hand's.
         if (p.string >= 0 && p.string < StratEngine::stringCount && p.string != s
@@ -1693,7 +1688,10 @@ void StratPerformer::startStroke() noexcept
         {
             wanted[count] = p.note;
             notes[count] = p;
-            if (inCompass(p.note) && p.note - below >= lowestNote)
+            // A bend reaches past the board, the 21st fret pushed up; a
+            // slide in stops at it.
+            const int reach = latched == Articulation::slideIn ? 0 : below;
+            if (p.note - below >= lowestNote && p.note <= highestNote + reach)
                 shift[count] = below;
             double from = 0.0;
             const int line = latched == Articulation::slide && pendingCount == 1 && !damping
@@ -1752,7 +1750,7 @@ void StratPerformer::startStroke() noexcept
             : picked[i]             ? 0
                                     : std::min(shift[i], std::max(target - 1, 0));
         const int fret = target - rise;
-        if (fret > frets && inCompass(wanted[i]))
+        if (fret > frets)
             continue;
         const bool dead = latched == Articulation::deadNote;
         StringState& st = strings[static_cast<size_t>(s)];
@@ -2130,13 +2128,8 @@ void StratPerformer::runEvent(const Event& e) noexcept
             pickAt += fingerOffsetMetres;
         else if (upstroke)
             pickAt -= 0.0025;
-        // Past the board the speaking length can end before the pick: it keeps
-        // to the bridge's side of the middle, as a player's would; on high
-        // frets keep the strike safely inside the speaking length.
-        if (e.fret > frets)
-            pickAt = clamp(pickAt, 0.012, std::max(0.012, 0.45 * speaking));
-        else
-            pickAt = clamp(pickAt, 0.025, std::min(0.250, 0.85 * speaking));
+        // On high frets keep the strike safely inside the speaking length.
+        pickAt = clamp(pickAt, 0.025, std::min(0.250, 0.85 * speaking));
     }
     // Near the bridge saddle the string's transverse boundary stiffness is
     // higher so the pick slips off more crisply; over the neck it yields longer.
