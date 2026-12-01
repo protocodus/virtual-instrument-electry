@@ -1731,12 +1731,15 @@ The Stratocaster of 2.0.0 and the Telecaster of 2.7.0 play only in the
 Reason Rack Extension and in `Tools/RenderStrat.cpp`; the plug-in has not
 moved to them yet.
 
-The amp of 2.12.0 costs far more than the guitar: about 50 to 60% of one
-core on the development machine at twice the host's rate, where it runs
-below 88.2 kHz, against 5.5% for the guitar alone and the 10% the portfolio
-budgets for a whole device. At the host's rate it would cost 30 to 40% and
-alias more, so no lower setting is offered. Its power amp's solve is most
-of it, and making that faster is the open work. The amp's input rests on one
+The amp of 2.12.0 costs far more than the guitar: with it, the device
+takes about 45% of one core on the development machine on average and 78%
+in its slowest blocks but one in a hundred (strummed chords at the
+defaults, 48 kHz), against 5.5% for the guitar alone and the 10% the
+portfolio budgets for a whole device. The amp runs at twice the host's rate
+below 88.2 kHz; at the host's rate it would cost about two thirds as much
+and alias more, so no lower setting is offered. Its power amp's solve is
+still most of it, though solving it for its tubes' voltages (Protocodus
+DSP) took the device down from 59%. The amp's input rests on one
 measurement of a Strat-style guitar's single coils, with light strings and
 an unstated stroke (Elliott, 2021), and its level at the microphones is set
 to read as the jack does, not measured.
