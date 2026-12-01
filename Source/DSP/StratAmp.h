@@ -16,6 +16,7 @@ struct AmpSettings
     protocodus::dsp::rigs::AmpControls controls {};
     protocodus::dsp::rigs::Cabinet cabinet = protocodus::dsp::rigs::Cabinet::OpenCombo;
     std::array<protocodus::dsp::rigs::MicPlacement, 2> mics {}; // left, right
+    double room = 1.0; // the room's share at the microphones, 0 to 1
 
     bool operator==(const AmpSettings& o) const noexcept;
 };

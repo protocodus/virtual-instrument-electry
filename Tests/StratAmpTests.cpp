@@ -202,6 +202,43 @@ void AmpHearsAStrat()
     check(std::abs(20.0 * std::log10(heard / measured)) < 0.5, "the amp hears a Strat's own volts");
 }
 
+// The room's share: none leaves the cabinet alone, with nothing of the
+// chord left 0.3 s after the strings are damped where the whole room still
+// sounds, and a share changed while a chord rings steps no more than the
+// playing does.
+void RoomIsAShare()
+{
+    double tails[2];
+    for (const double share : {1.0, 0.0})
+    {
+        StratControls c = withAmp();
+        c.amp.room = share;
+        auto p = makePerformer(c);
+        render(*p, 0.2); // past the warm-up
+        strum(*p);
+        render(*p, 0.5);
+        p->allNotesOff();
+        const Stereo s = render(*p, 0.6);
+        check(finite(s), "the room's share leaves the output finite");
+        tails[share > 0.5 ? 0 : 1] = rms(s.left, s.left.size() / 2, s.left.size());
+    }
+    std::printf("room: the tail 0.3 s on %.2e V with the whole room, %.2e V with none\n", tails[0], tails[1]);
+    check(tails[1] < 0.1 * tails[0], "with no room, the room's tail is gone");
+
+    StratControls c = withAmp();
+    auto p = makePerformer(c);
+    render(*p, 0.2);
+    strum(*p);
+    const Stereo before = render(*p, 0.3);
+    c.amp.room = 0.0;
+    p->setControls(c);
+    const Stereo after = render(*p, 0.3);
+    const float playing = largestStep(before.left, before.left.size() / 2, before.left.size());
+    const float turning = largestStep(after.left, 0, after.left.size() / 10);
+    std::printf("room: turning it off steps %.4f V, the playing's own %.4f V\n", turning, playing);
+    check(turning <= 1.5f * playing, "turning the room down steps no more than the playing does");
+}
+
 // A reset while the amp plays: finite, and the next chord comes through it.
 void ResetWhilePlaying()
 {
@@ -224,6 +261,7 @@ int main()
     SwitchingCrossesOver();
     BlocksDoNotMatter();
     ResetWhilePlaying();
+    RoomIsAShare();
     AmpHearsAStrat();
     if (failures > 0)
     {

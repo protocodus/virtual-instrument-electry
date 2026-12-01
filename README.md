@@ -65,7 +65,9 @@ their circuits, with clean, overdrive and distortion channels, Gain, Bass,
 Middle, Treble, Presence and Master, into a 1x12 open-back combo or a closed
 4x12 of G12T-75s or Vintage 30s on a living room's floor. Two microphones,
 one for each side, each choose their type (eight), position, distance and
-angle; either can be switched off, and the other then feeds both sides. The
+angle; either can be switched off, and the other then feeds both sides.
+Room sets how much of the living room they hear, from none (the cabinet
+alone) to all of it. The
 amp hears the jack at a real Strat's volts, from a published measurement of
 single coils, and at its defaults reads on Reason's meter as the jack alone
 does (-15.4 VU). Off, both sides are the jack, as before. The compressor is

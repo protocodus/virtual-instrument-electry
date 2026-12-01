@@ -44,7 +44,7 @@ double besselI0(double x) noexcept
 bool AmpSettings::operator==(const AmpSettings& o) const noexcept
 {
     return on == o.on && same(controls, o.controls) && cabinet == o.cabinet && same(mics[0], o.mics[0])
-        && same(mics[1], o.mics[1]);
+        && same(mics[1], o.mics[1]) && room == o.room;
 }
 
 void StratAmp::Halfband::design() noexcept
@@ -132,6 +132,7 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
         to.distance = m.distance == m.distance ? clamp(m.distance, 0.01, 1.0) : 0.03;
         to.angle = m.angle == m.angle ? clamp(m.angle, 0.0, 1.5707963267948966) : 0.0;
     }
+    current.room = s.room == s.room ? clamp(s.room, 0.0, 1.0) : 1.0;
     if (switchedOn && mix == 0.0)
         warm = warmSamples;
     apply();
@@ -146,6 +147,8 @@ void StratAmp::apply() noexcept
     for (int side = 0; side < 2; ++side)
         if (fresh || !same(current.mics[static_cast<std::size_t>(side)], applied.mics[static_cast<std::size_t>(side)]))
             rig->SetMicrophone(side, current.mics[static_cast<std::size_t>(side)]);
+    if (fresh || current.room != applied.room)
+        rig->SetRoom(current.room);
     applied = current;
     fresh = false;
 }
