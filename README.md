@@ -57,6 +57,26 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 2.11.5 — 2026-12-01 — Articulations that work together
+
+Every articulation was played with every other mode (both guitars, every
+stroke and palm, a soloed string, lookahead; 5,760 phrases), and six cases
+that dropped or mangled notes now play as a guitarist would:
+
+- **Slide after a rest:** a Slide note that follows a let-go note is picked
+  where the finger rests and slides, up or down, to its fret. It used to
+  slide the stopped string and come out 27 to 30 dB quiet.
+- **Repeated notes** under Legato or Slide are picked again; under Slide
+  they were silent.
+- **The Damp hand** mutes Legato and Slide notes as it mutes any; they rang
+  through it.
+- **Chords under Bend, Half bend and Slide in** keep every note and their
+  shape (each fretted string comes up to its note); one note was lost.
+  A chord under Legato is struck, so a soloed string no longer swallows
+  one of its notes.
+- **Vibrato** plays an open string's note alone at a fret, where the finger
+  can rock it; an open chord keeps its open strings.
+
 ### 2.11.4 — 2026-11-27 — Stronger legato sustain, pick bite and harmonic/pinch prominence
 
 - **Legato sustain** (`StratPerformer::playOnSoundingString`): spaced hammer-on and pull-off excitation inside the active speaking length, pitch-scaled finger release (`clamp(0.20..0.24 / f0)`), `legatoHammerShare = 0.72`, and `legatoPullOffShare = 0.82` so chained legatos, half-step pull-offs on high frets, and late hammer-ons stay clearly audible.
@@ -1702,7 +1722,14 @@ where the pole balance is the recorded Strat's; and whatever its fixed bridge
 and slab body do to the strings' decay, which is the recorded Strat's (one
 Telecaster measured beside one Strat decays slightly faster, on different
 strings). Every coil on both guitars reads its string at a point, where a
-real one reads a short length of it and loses some more of its top.
+real one reads a few millimetres of it and loses some more of its top.
+Zollner and Zwicker measured that window on Strat-type coils (5 mm Alnico
+poles, 3 mm under the string: 13 to 16 dB down 4 mm to the side; *The
+Pickup-Aperture*, 2021). Over the model's own dispersion it would take the
+low E down 0.5 dB at 3 kHz, 1.2 dB at 5 kHz and 1.9 dB at 8 kHz, the A
+0.9 dB at 5 kHz and the high E 0.1 dB. The authors call it barely
+noticeable on the low E and irrelevant on the others, so the point reading
+stays.
 The one T-style DI recording found, Guitar-TECHS's Sire T7, does not state
 its stroke or knobs and has no single notes; 2.7.0's Tele was 1 to 5 dB off
 it from 200 Hz to 8 kHz with a soft stroke, 8 dB over at 1.6 kHz and 4 to

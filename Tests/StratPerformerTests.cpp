@@ -15,6 +15,8 @@
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace
@@ -803,6 +805,145 @@ void testLegatoAndSlide()
     check(q->stringNote(s) == 67
               && std::abs(q->engine().fundamentalHz(s) / want - 1.0) < 1e-9,
           "a slide lands in tune");
+}
+
+// Every articulation with the rest of the hand: a slide after a rest, a
+// repeated note under Legato or Slide, the Damp hand over a line, chords
+// under the articulations that start below the note, Vibrato on an open
+// string's note.
+void testArticulationsTogether()
+{
+    const auto stringOf = [](const StratPerformer& p, int note) {
+        for (int k = 0; k < 6; ++k)
+            if (p.stringNote(k) == note)
+                return k;
+        return -1;
+    };
+    // The phrase played twice: Normal, then with `key` latched.
+    const auto both = [](int key, const auto& play) {
+        auto plain = makePerformer();
+        auto first = play(*plain);
+        auto styled = makePerformer();
+        styled->noteOn(0, key, 1);
+        return std::make_pair(std::move(first), play(*styled));
+    };
+    const auto db = [](double a, double b) { return 10.0 * std::log10(a / b); };
+
+    // A slide after the finger let go of the last note (a rest of 80 ms, as
+    // a phrase leaves): the release took that note down 26 to 30 dB, so
+    // the new note is picked where the finger rests and slides, up or down,
+    // to its fret on that string, sounding as a picked note does.
+    for (int to : {67, 59})
+    {
+        int line = -1, from = -1;
+        const auto [plain, slid] = both(27, [&](StratPerformer& p) {
+            p.noteOn(0, 62, 100);
+            render(p, 0.3);
+            line = stringOf(p, 62);
+            from = line >= 0 ? p.stringFret(line) : -1;
+            p.noteOff(0, 62);
+            render(p, 0.08);
+            p.noteOn(0, to, 100);
+            auto y = render(p, 0.6);
+            return std::make_tuple(std::move(y), stringOf(p, to), line);
+        });
+        const auto& [y0, s0, l0] = plain;
+        const auto& [y1, s1, l1] = slid;
+        std::printf("slide after a rest to %d: %+.1f dB against picking it\n", to,
+                    db(energy(y1, 0.35, 0.2), energy(y0, 0.35, 0.2)));
+        check(s1 == l1 && from > 0, "a slide after a rest stays on the line's string");
+        check(std::abs(db(energy(y1, 0.35, 0.2), energy(y0, 0.35, 0.2))) < 9.0,
+              "a slide after a rest sounds as a picked note does");
+    }
+
+    // A repeated note: no finger moves to the fret it is on, so Legato and
+    // Slide pick it again.
+    for (int key : {26, 27})
+    {
+        const auto [plain, styled] = both(key, [](StratPerformer& p) {
+            p.noteOn(0, 64, 100);
+            render(p, 0.2);
+            p.noteOff(0, 64);
+            render(p, 0.05);
+            p.noteOn(0, 64, 100);
+            return render(p, 0.2);
+        });
+        std::printf("repeated note under %s: %+.1f dB against picking it\n",
+                    key == 26 ? "Legato" : "Slide",
+                    db(energy(styled, 0.01, 0.1), energy(plain, 0.01, 0.1)));
+        check(db(energy(styled, 0.01, 0.1), energy(plain, 0.01, 0.1)) > -3.0,
+              "Legato and Slide pick a repeated note");
+    }
+
+    // Under the Damp hand nothing rings, a line included: Legato and Slide
+    // notes are muted strokes, as their notes are without the articulation.
+    for (int key : {26, 27})
+    {
+        const auto [plain, styled] = both(key, [](StratPerformer& p) {
+            p.noteOn(0, StratPerformer::dampKey, 100);
+            p.noteOn(0, 60, 100);
+            render(p, 0.2);
+            p.noteOff(0, 60);
+            p.noteOn(0, 62, 100);
+            return render(p, 0.3);
+        });
+        const auto ring = [](const std::vector<float>& y) {
+            return energy(y, 0.15, 0.1) / energy(y, 0.0, 0.05);
+        };
+        std::printf("Damp under %s: the second note keeps %.1f dB (%.1f dB without)\n",
+                    key == 26 ? "Legato" : "Slide", 10.0 * std::log10(ring(styled)),
+                    10.0 * std::log10(ring(plain)));
+        check(energy(styled, 0.0, 0.05) > 0.1 * energy(plain, 0.0, 0.05)
+                  && ring(styled) < 10.0 * ring(plain),
+              "the Damp hand mutes a Legato or Slide note as it mutes any");
+    }
+
+    // Bend, Half bend and Slide in start a single note below it. A chord
+    // keeps its shape and every note of it, a soloed string too, and so
+    // does a chord under Legato, which is struck.
+    for (int key : {30, 38, 36, 26})
+        for (int solo : {-1, 3})
+        {
+            auto p = makePerformer();
+            p->noteOn(0, key, 1);
+            if (solo >= 0)
+                p->noteOn(0, StratPerformer::firstSoloKey + solo, 100);
+            bool all = true;
+            for (int n : {40, 47, 52, 56, 59, 64})
+                p->noteOn(0, n, 96);
+            render(*p, 0.5);
+            for (int n : {40, 47, 52, 56, 59, 64})
+            {
+                all = all && stringOf(*p, n) >= 0;
+                p->noteOff(0, n);
+            }
+            for (int n : {45, 52, 57, 61, 64})
+                p->noteOn(0, n, 96);
+            render(*p, 0.5);
+            for (int n : {45, 52, 57, 61, 64})
+                all = all && stringOf(*p, n) >= 0;
+            if (!all)
+                std::printf("chord under key %d, solo %d, lost a note\n", key, solo);
+            check(all, "a chord under an articulation keeps every note");
+        }
+
+    // Vibrato needs a finger on the string: E4 alone goes to a fret, and
+    // an open chord keeps its open strings.
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 37, 1);
+        p->noteOn(0, 64, 100);
+        render(*p, 0.2);
+        const int s = stringOf(*p, 64);
+        check(s >= 0 && p->stringFret(s) > 0, "Vibrato plays an open string's note at a fret");
+        p->noteOff(0, 64);
+        render(*p, 0.2);
+        for (int n : {40, 47, 52, 56, 59, 64})
+            p->noteOn(0, n, 96);
+        render(*p, 0.3);
+        check(p->stringNote(0) == 40 && p->stringNote(5) == 64 && p->stringFret(5) == 0,
+              "Vibrato keeps an open chord's open strings");
+    }
 }
 
 void testHarmonics()
@@ -2863,6 +3004,7 @@ int main()
     testRestingHand();
     testReleaseLift();
     testLegatoAndSlide();
+    testArticulationsTogether();
     testBackToBackLegato();
     testSoloStrings();
     testResetForgetsHeldKeys();

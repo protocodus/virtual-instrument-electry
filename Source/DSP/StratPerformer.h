@@ -197,8 +197,11 @@ private:
         double slideFrom = 0.0, slideTo = 0.0;
         std::int64_t slideStart = 0, slideLength = 0;
         std::uint64_t order = 0;
-        // Where a released note's finger rests on it, and since when.
+        // Where a released note's finger rests on it.
         double restFret = 0.0;
+        // When a hand stopped it: the fretting finger's release at the end
+        // of its lift, the Damp hand, a muted stroke. -1 not stopped.
+        std::int64_t stoppedAt = -1;
         double extraPressMetres = 0.0; // extra initial string stretch, relaxed after landing
         // The finger gliding along it to the next fret (lookahead).
         bool shifting = false;
@@ -243,7 +246,7 @@ private:
         double from = 0.0, to = 0.0; // shift: fingertip metres from the bridge
         std::int64_t length = 0;     // shift or press: samples
         double place = 1.0 / 3.0;    // press: where the fingertip lands
-        double slideFrets = 0.0;     // strike: frets it slides up after the pick
+        double slideFrets = 0.0;     // strike: frets it slides after the pick, down below 0
         double bendSemitones = 0.0;  // strike: how far the finger bends it up
     };
 
@@ -281,11 +284,16 @@ private:
     double releaseSeconds(int stringIndex, double force) const noexcept;
     void startStroke() noexcept;
     bool playOnSoundingString(const Pending& p) noexcept;
+    // The string of the latest line that reaches p's note, -1 none, and the
+    // fret its finger is on or rests at. ringing: only a line the finger has
+    // not stopped yet (StringState::stoppedAt).
+    int lineFor(const Pending& p, bool ringing, double& fret) const noexcept;
     bool playHarmonic(const Pending& p, double force) noexcept;
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
+    // style: the articulation the notes are played with.
     void assign(const Pending* notes, int count, const std::array<bool, 6>& held,
-                std::uint8_t soloMask, std::array<int, 6>& stringFor) const noexcept;
+                std::uint8_t soloMask, Articulation style, std::array<int, 6>& stringFor) const noexcept;
     void schedule(const Event& e) noexcept;
     void cancelEvents(int stringIndex, EventKind kind) noexcept;
     bool strikeQueued(int stringIndex) const noexcept;
