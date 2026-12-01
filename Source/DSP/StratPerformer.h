@@ -1,6 +1,7 @@
 #pragma once
 
 #include "OutputStage.h"
+#include "StratAmp.h"
 #include "StratEngine.h"
 
 #include <array>
@@ -18,7 +19,7 @@ struct StratControls
     double pick = 0.5;            // plectrum, 0 thin to 1 heavy
     double strumSeconds = 0.008;  // pick travel from one string to the next at an ordinary stroke, 0 to 0.040
     double releaseNoise = 0.5;    // finger-lift release noise, 0 silent to 1 full
-    double compressor = 0.0;      // clean DI studio compressor after the circuit, 0 off to 1 full
+    AmpSettings amp {};           // the amp the jack goes to; off, the jack is the output
     double outputDecibels = 0.0;  // -24 to +12
     // Play everything lookaheadSeconds late, so the fretting hand can reach
     // each note before it is picked: it lands on the fret, sliding along
@@ -32,7 +33,7 @@ struct StratControls
         return circuit == o.circuit && pickMetres == o.pickMetres && pick == o.pick
             && strumSeconds == o.strumSeconds && releaseNoise == o.releaseNoise
             && playerNoise == o.playerNoise
-            && compressor == o.compressor && outputDecibels == o.outputDecibels
+            && amp == o.amp && outputDecibels == o.outputDecibels
             && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead;
     }
 };
@@ -151,6 +152,9 @@ public:
     void setMasterTune(double cents) noexcept;
     void allNotesOff() noexcept;
 
+    // Each side: the amp's microphones, or with the amp off the jack on both.
+    void render(float* left, float* right, int samples) noexcept;
+    // Both sides' mean; with the amp off, the jack.
     void render(float* out, int samples) noexcept;
     // What the output is delayed by: the lookahead's, when on, and the
     // output limiter's 2 ms.
@@ -340,13 +344,8 @@ private:
     }
     double sampleRate = 48000.0;
     double outputGain = 1.0;
-    protocodus::OutputStage<1> limiter;
-    double compressorTarget = 0.0;
-    double compressorMix = 0.0;
-    double compressorSmooth = 0.0;
-    double compressorAttack = 0.0;
-    double compressorRelease = 0.0;
-    double compressorEnvelope = 0.0;
+    StratAmp amp;
+    protocodus::OutputStage<2> limiter;
     Articulation latched = Articulation::sustain;
     Stroke strokes = Stroke::alternate;
     bool damping = false;

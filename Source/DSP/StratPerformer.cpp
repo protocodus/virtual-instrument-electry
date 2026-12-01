@@ -413,20 +413,6 @@ constexpr double latchedVibratoSemitones = 0.34;
 constexpr double memberBendSemitones = 48.0;
 constexpr double maximumFingerBend = 4.0;
 
-// Clean DI optical/FET studio compressor after the guitar's passive circuit
-// and before the output trim: a 10 ms attack lets each note's initial pick
-// snap through before clamping the peak, a 120 ms release rides the sustain
-// without ripple on the low E (82.4 Hz), and a soft knee above 0.85 V (-21.4
-// dBFS at the interface) eases into a 3.6:1 ratio with automatic makeup gain
-// (up to +6.6 dB) so single-note lines and chords sit at a balanced DI level
-// with clean headroom.
-constexpr double compressorAttackSeconds = 0.010;
-constexpr double compressorReleaseSeconds = 0.120;
-constexpr double compressorSmoothSeconds = 0.005;
-constexpr double compressorThresholdVolts = 0.85;
-constexpr double compressorKneeWidth = 1.2;
-constexpr double compressorExponent = -0.72;
-constexpr double compressorMakeup = 1.15;
 // The host reads 10 V at the jack as full scale. The portfolio's look-ahead
 // peak limiter (OutputStage.h) holds the output at or under outputCeiling
 // there, with no distortion: the owner asked for headroom without clipping
@@ -440,7 +426,7 @@ constexpr double jackToHost = 0.1;
 // over its ceiling, so the signal goes through it that much lower and comes
 // back up.
 constexpr float jackToLimiter =
-    static_cast<float>(jackToHost * protocodus::OutputStage<1>::kCeiling / StratPerformer::outputCeiling);
+    static_cast<float>(jackToHost * protocodus::OutputStage<2>::kCeiling / StratPerformer::outputCeiling);
 
 // The string's wave impedance at standard tension, kg/s.
 double impedance(int s) noexcept
@@ -603,10 +589,8 @@ void StratPerformer::prepare(double rate)
     const double controlSeconds = static_cast<double>(StratEngine::controlPeriod) / sampleRate;
     pullRise = -std::expm1(-controlSeconds / 0.014);
     pullRelease = -std::expm1(-controlSeconds / 0.010);
-    compressorAttack = std::exp(-1.0 / (compressorAttackSeconds * rate));
-    compressorRelease = std::exp(-1.0 / (compressorReleaseSeconds * rate));
-    compressorSmooth = 1.0 - std::exp(-1.0 / (compressorSmoothSeconds * rate));
     guitar->prepare(rate);
+    amp.prepare(rate);
     limiter.Prepare(rate);
     reset();
     setControls(current);
@@ -615,6 +599,7 @@ void StratPerformer::prepare(double rate)
 void StratPerformer::reset() noexcept
 {
     guitar->reset();
+    amp.reset();
     limiter.Reset();
     guitar->setArm(0.0);
     armFrom = armTo = armNow = 0.0;
@@ -654,8 +639,6 @@ void StratPerformer::reset() noexcept
     pendingCount = eventCount = 0;
     delayedHead = delayedCount = 0;
     now = 0;
-    compressorEnvelope = 0.0;
-    compressorMix = compressorTarget;
     applyPalm();
 }
 
@@ -685,12 +668,9 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.strumSeconds = clamp(controls.strumSeconds, 0.0, 0.040);
     current.releaseNoise = clamp(controls.releaseNoise, 0.0, 1.0);
     current.playerNoise = clamp(controls.playerNoise, 0.0, 1.0);
-    current.compressor = clamp(controls.compressor, 0.0, 1.0);
     current.outputDecibels = clamp(controls.outputDecibels, -24.0, 12.0);
     guitar->setControls(current.circuit);
-    compressorTarget = current.compressor;
-    if (now == 0)
-        compressorMix = compressorTarget;
+    amp.setSettings(current.amp);
     outputGain = std::pow(10.0, current.outputDecibels / 20.0);
     applyPalm();
 }
@@ -2454,7 +2434,7 @@ void StratPerformer::controlUpdate() noexcept
     }
 }
 
-void StratPerformer::render(float* out, int samples) noexcept
+void StratPerformer::render(float* left, float* right, int samples) noexcept
 {
     if (pendingCount > 0)
         startStroke();
@@ -2490,50 +2470,35 @@ void StratPerformer::render(float* out, int samples) noexcept
             chunk = events[0].time - now;
         if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
             chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
-        guitar->process(out + done, static_cast<int>(chunk));
+        guitar->process(left + done, static_cast<int>(chunk));
+        amp.process(left + done, left + done, right + done, static_cast<int>(chunk));
         const double outGain = outputGain;
-        const double compTarget = compressorTarget;
         for (int i = 0; i < chunk; ++i)
         {
-            double v = out[done + i];
-            if (v != 0.0 || compressorEnvelope != 0.0 || compressorMix != compTarget)
-            {
-                if (compressorMix != compTarget)
-                {
-                    compressorMix += compressorSmooth * (compTarget - compressorMix);
-                    if (compTarget == 0.0 && compressorMix < 1e-5)
-                        compressorMix = 0.0;
-                    else if (compTarget == 1.0 && compressorMix > 1.0 - 1e-5)
-                        compressorMix = 1.0;
-                }
-                const double absV = scalarAbs(v);
-                const double coeff = absV > compressorEnvelope ? compressorAttack : compressorRelease;
-                compressorEnvelope = coeff * compressorEnvelope + (1.0 - coeff) * absV;
-                if (compressorEnvelope < 1e-30)
-                    compressorEnvelope = 0.0;
-                if (compressorMix > 0.0)
-                {
-                    double reduction = 1.0;
-                    const double over = compressorEnvelope / compressorThresholdVolts;
-                    if (over > 1.0)
-                    {
-                        const double t = clamp((over - 1.0) / compressorKneeWidth, 0.0, 1.0);
-                        const double knee = t * t * (3.0 - 2.0 * t);
-                        reduction = std::pow(over, compressorExponent * knee);
-                    }
-                    const double wetGain = reduction * (1.0 + compressorMakeup * compressorMix);
-                    v *= 1.0 + compressorMix * (wetGain - 1.0);
-                }
-                v *= outGain;
-            }
             // The limiter runs on every sample, silence included, so its
             // delay line stays one look-ahead long.
-            std::array<float, 1> frame {static_cast<float>(v) * jackToLimiter};
+            std::array<float, 2> frame {static_cast<float>(left[done + i] * outGain) * jackToLimiter,
+                                        static_cast<float>(right[done + i] * outGain) * jackToLimiter};
             limiter.Process(frame);
-            out[done + i] = frame[0] / jackToLimiter;
+            left[done + i] = frame[0] / jackToLimiter;
+            right[done + i] = frame[1] / jackToLimiter;
         }
         done += static_cast<int>(chunk);
         now += chunk;
+    }
+}
+
+void StratPerformer::render(float* out, int samples) noexcept
+{
+    // Both sides' mean, a piece at a time: with the amp off they are the
+    // jack's, the same to the bit.
+    std::array<float, 64> right {};
+    for (int done = 0; done < samples; done += static_cast<int>(right.size()))
+    {
+        const int n = samples - done < static_cast<int>(right.size()) ? samples - done : static_cast<int>(right.size());
+        render(out + done, right.data(), n);
+        for (int i = 0; i < n; ++i)
+            out[done + i] = 0.5f * (out[done + i] + right[static_cast<std::size_t>(i)]);
     }
 }
 

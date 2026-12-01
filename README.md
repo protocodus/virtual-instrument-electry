@@ -57,6 +57,22 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 2.12.0 — 2026-12-01 — An amp in a room
+
+On the Strat and the Telecaster (the Rack device), the jack can go into an
+amp modelled on a Fender Hot Rod Deluxe: its preamp and power amp solved as
+their circuits, with clean, overdrive and distortion channels, Gain, Bass,
+Middle, Treble, Presence and Master, into a 1x12 open-back combo or a closed
+4x12 of G12T-75s or Vintage 30s on a living room's floor. Two microphones,
+one for each side, each choose their type (eight), position, distance and
+angle; either can be switched off, and the other then feeds both sides. The
+amp hears the jack at a real Strat's volts, from a published measurement of
+single coils, and at its defaults reads on Reason's meter as the jack alone
+does (-15.4 VU). Off, both sides are the jack, as before. The compressor is
+gone; the limiter stays. The amp, cabinets, room and microphones are
+[ProtocodusDSP](https://github.com/protocodus/dsp-shared-lib)'s, now a
+submodule in `External/ProtocodusDSP`.
+
 ### 2.11.5 — 2026-12-01 — Articulations that work together
 
 Every articulation was played with every other mode (both guitars, every
@@ -1710,6 +1726,16 @@ The Stratocaster of 2.0.0 and the Telecaster of 2.7.0 play only in the
 Reason Rack Extension and in `Tools/RenderStrat.cpp`; the plug-in has not
 moved to them yet.
 
+The amp of 2.12.0 costs far more than the guitar: about 50 to 60% of one
+core on the development machine at twice the host's rate, where it runs
+below 88.2 kHz, against 5.5% for the guitar alone and the 10% the portfolio
+budgets for a whole device. At the host's rate it would cost 30 to 40% and
+alias more, so no lower setting is offered. Its power amp's solve is most
+of it, and making that faster is the open work. The amp's input rests on one
+measurement of a Strat-style guitar's single coils, with light strings and
+an unstated stroke (Elliott, 2021), and its level at the microphones is set
+to read as the jack does, not measured.
+
 The Telecaster takes its coils' resistance and inductance from Fender's
 listing and, since 2.11.0, its neck coil's capacitance, loss, cover and
 sensitivity from Zollner's bench measurements of a Tele-52 neck pickup and of
@@ -1771,6 +1797,10 @@ suites do and do not establish, and the
 open question's experiments and the evidence that would close it.
 
 ## Build
+
+The Strat's amp includes Protocodus DSP, the portfolio's shared library, from
+the submodule `External/ProtocodusDSP`: clone with `--recursive`, or run
+`git submodule update --init` in a clone.
 
 For other plugin hosts and the separate Reason Rack Extension, use the shared
 JUCE-free `ElectryPerformer`; see [the embedding contract](Docs/research/embedding.md)

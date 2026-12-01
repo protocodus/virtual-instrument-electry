@@ -1737,49 +1737,25 @@ void testLookaheadAndEventInvariants()
               "striking a new fretted string does not snap a held string's vibrato pitch");
     }
 
-    // 6. Clean DI compressor and the output limiter: lifts single-note
-    // sustain, narrows the chord-to-single-note dynamic gap, and the limiter
-    // holds extreme +12 dB strums at its -0.5 dBFS ceiling.
+    // 6. The output limiter holds extreme +12 dB strums at its -0.5 dBFS
+    // ceiling, and lets them up to it.
     {
-        const auto playSingleAndChord = [](double comp, double outDb = 0.0) {
-            electry::StratControls controls;
-            controls.compressor = comp;
-            controls.outputDecibels = outDb;
-            // The velocity-127 chord crosses its strings 8 ms apart, as it
-            // did before the stroke's velocity set the pace: this measures
-            // the compressor, not the strum.
-            controls.strumSeconds = 0.008 * 127.0 / 77.0;
-            auto single = makePerformer();
-            single->setControls(controls);
-            single->noteOn(0, 64, 90);
-            const auto sOut = render(*single, 0.4);
-            double singleRms = std::sqrt(energy(sOut, 0.05, 0.3) / (0.3 * rate));
-
-            auto chord = makePerformer();
-            chord->setControls(controls);
-            for (int n : {40, 47, 52, 56, 59, 64})
-                chord->noteOn(0, n, 127);
-            const auto cOut = render(*chord, 0.4);
-            double chordRms = std::sqrt(energy(cOut, 0.05, 0.3) / (0.3 * rate));
-            float chordPeak = 0.0f;
-            for (float v : cOut)
-                chordPeak = std::max(chordPeak, std::abs(v));
-            return std::array<double, 3> {singleRms, chordRms, chordPeak};
-        };
-        const auto dry = playSingleAndChord(0.0);
-        const auto comp = playSingleAndChord(0.65);
-        const auto hot = playSingleAndChord(1.0, 12.0);
-        const double singleLiftDb = 20.0 * std::log10(comp[0] / dry[0]);
-        const double dryGapDb = 20.0 * std::log10(dry[1] / dry[0]);
-        const double compGapDb = 20.0 * std::log10(comp[1] / comp[0]);
-        std::printf("compressor: single-note sustain %+.2f dB, chord/single gap %.2f dB -> %.2f dB, "
-                    "+12 dB peak %.2f V\n",
-                    singleLiftDb, dryGapDb, compGapDb, hot[2]);
-        check(singleLiftDb > 1.8, "the clean DI compressor lifts single-note sustain");
-        check(compGapDb < dryGapDb - 1.5,
-              "the clean DI compressor narrows the chord-to-single-note dynamic spread");
-        check(hot[2] <= ceilingVolts, "the limiter keeps +12 dB 6-string strums at -0.5 dBFS");
-        check(hot[2] > 9.4, "and lets them up to it, past the shared limiter's own -1.5 dBFS");
+        electry::StratControls controls;
+        controls.outputDecibels = 12.0;
+        // The velocity-127 chord crosses its strings 8 ms apart, as it did
+        // before the stroke's velocity set the pace.
+        controls.strumSeconds = 0.008 * 127.0 / 77.0;
+        auto chord = makePerformer();
+        chord->setControls(controls);
+        for (int n : {40, 47, 52, 56, 59, 64})
+            chord->noteOn(0, n, 127);
+        const auto out = render(*chord, 0.4);
+        float peak = 0.0f;
+        for (float v : out)
+            peak = std::max(peak, std::abs(v));
+        std::printf("limiter: +12 dB strum peak %.2f V\n", peak);
+        check(peak <= ceilingVolts, "the limiter keeps +12 dB 6-string strums at -0.5 dBFS");
+        check(peak > 9.4, "and lets them up to it, past the shared limiter's own -1.5 dBFS");
     }
 
     // 7. Pick gauge (StratControls::pick) shapes plectrum stiffness and
@@ -2544,9 +2520,9 @@ void testAllControlsAndKeyswitchesHaveSoundImpact()
               > 1e-4,
           "player noise has audible impact");
     check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.compressor = 1.0; return c; }()))
+                  renderControls([&] { auto c = base; c.amp.on = true; return c; }()))
               > 1e-3,
-          "compressor has audible impact");
+          "the amp has audible impact");
     check(rmsDiff(renderControls(base),
                   renderControls([&] { auto c = base; c.outputDecibels = -6.0; return c; }()))
               > 1e-3,
