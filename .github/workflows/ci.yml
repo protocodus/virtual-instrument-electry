@@ -25,11 +25,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: Tools/requirements-review.txt
-
-      - name: Install listening and analysis test dependencies
-        run: python -m pip install -r Tools/requirements-review.txt
 
       - name: Install JUCE Linux dependencies
         run: |
@@ -48,11 +43,10 @@ jobs:
             -DELECTRY_BUILD_PLUGIN=OFF \
             -DBUILD_TESTING=ON -DELECTRY_REQUIRE_PYTHON_TESTS=ON
 
-      - name: Build and run unit and audio tiers
+      - name: Build and run unit tier
         run: |
           cmake --build build-dsp --parallel
           ctest --test-dir build-dsp --output-on-failure --no-tests=error -L unit
-          ctest --test-dir build-dsp --output-on-failure --no-tests=error -L audio
 
       - name: Validate C++17 embedded instrument
         run: |
@@ -61,33 +55,9 @@ jobs:
             -DELECTRY_BUILD_PLUGIN=OFF -DELECTRY_BUILD_TOOLS=OFF \
             -DELECTRY_EMBEDDED_TARGET=ON
           cmake --build build-embedded --parallel \
-            --target ElectryPerformerTests ElectryFxTests
+            --target ElectryStratPerformerTests ElectryStratAmpTests
           ctest --test-dir build-embedded --output-on-failure \
-            -R '^Electry\.(Performer|ElectryFx)$'
-
-      # The technique takes are local listening material, not committed demos
-      # (G3d); CI keeps them for review. The count is the point of the check:
-      # it turns "the renderer ran" into "the renderer rendered the whole set",
-      # so a take that silently stopped being written fails here. Adding or
-      # removing a take means updating the number here in the same change.
-      - name: Render and verify the technique takes
-        run: |
-          set -euo pipefail
-          ./build-dsp/ElectryRenderDemos --jobs 4 build-dsp/technique-takes
-          rendered=$(find build-dsp/technique-takes -maxdepth 1 -name '*.wav' | wc -l)
-          if (( rendered != 23 )); then
-            echo "error: rendered $rendered technique WAVs, expected 23" >&2
-            exit 1
-          fi
-          echo "Electry: rendered all $rendered technique WAVs"
-
-      - name: Upload the technique takes
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-technique-takes
-          path: build-dsp/technique-takes/*.wav
-          if-no-files-found: error
-          retention-days: 7
+            -R '^Electry\.(StratPerformer|StratAmp)$'
 
       - name: Configure Linux plug-in build
         run: |
@@ -143,11 +113,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: Tools/requirements-review.txt
-
-      - name: Install listening and analysis test dependencies
-        run: python -m pip install -r Tools/requirements-review.txt
 
       # Clearing the committed screenshot first is what makes the check after
       # the build meaningful: the file can only be there afterwards because this
@@ -195,11 +160,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: Tools/requirements-review.txt
-
-      - name: Install listening and analysis test dependencies
-        run: python -m pip install -r Tools/requirements-review.txt
 
       # Embed the Release C++ runtime so the ZIP works without a separate
       # Visual C++ redistributable installation.
@@ -271,13 +231,15 @@ jobs:
             -DELECTRY_ENABLE_SANITIZERS=ON -DELECTRY_BUILD_FUZZER=ON \
             -DELECTRY_BUILD_CLAP=OFF -DELECTRY_BUILD_TOOLS=OFF
           cmake --build build-sanitize --parallel 2 --target \
-            ElectryEngineTests ElectryRefretTests ElectryFxTests ElectryPluginProcessorTests ElectryDspFuzz \
+            ElectryStratStringTests ElectryStratEngineTests ElectryStratBridgeTests \
+            ElectryStratCircuitTests ElectryStratPerformerTests ElectryStratAmpTests \
+            ElectryDspCompatibilityTests ElectryPluginProcessorTests ElectryDspFuzz \
             ElectryDspFuzzReplay ElectryParameterMatrixTests
       - name: Run unit and fuzz tiers under the sanitizers
         run: |
           xvfb-run -a ctest --test-dir build-sanitize --output-on-failure \
             --no-tests=error -L 'unit|fuzz' \
-            -R '^Electry\.(ElectryEngine|Refret|ElectryFx|PluginProcessor|DspFuzz|DspFuzzReplay|ParameterMatrix)$'
+            -R '^Electry\.(StratString|StratEngine|StratBridge|StratCircuit|StratPerformer|StratAmp|DspCompatibility|PluginProcessor|DspFuzz|DspFuzzReplay|ParameterMatrix)$'
       - name: Mutate DSP API sequences
         run: |
           mkdir -p build-sanitize/corpus build-sanitize/fuzz-artifacts

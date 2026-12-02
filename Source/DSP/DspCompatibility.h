@@ -139,6 +139,23 @@ template <typename T>
         != Bits::exponent;
 }
 
+[[nodiscard]] inline double sanitizeClamped(double value, double low, double high,
+                                            double fallback) noexcept
+{
+    if (!isFinite(value))
+        return fallback;
+    return value < low ? low : (value > high ? high : value);
+}
+
+[[nodiscard]] inline double sanitizeSampleRate(double rate) noexcept
+{
+    if (!isFinite(rate) || rate <= 0.0)
+        return 44100.0;
+    if (rate < 8000.0)
+        return 8000.0;
+    return rate > 384000.0 ? 384000.0 : rate;
+}
+
 template <typename T>
 [[nodiscard]] inline T copySign(T value, T sign) noexcept
 {

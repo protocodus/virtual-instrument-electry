@@ -6,7 +6,8 @@ This is Electry's canonical repository: it owns the DSP engine in
 `Source/DSP/` and the JUCE plug-in around it. The Reason Rack Extension in the
 private `protocodus/reason-rack-extensions` repository is a thin adapter that
 mounts this repository as the pinned submodule `Examples/Electry/Instrument`
-and compiles `ElectryEngine.cpp`, `ElectryFx.cpp` and `ElectryPerformer.cpp`
+and compiles `StratAmp.cpp`, `StratBridge.cpp`, `StratCircuit.cpp`,
+`StratEngine.cpp`, `StratPerformer.cpp` and `StratString.cpp`
 from `Source/DSP/` directly. DSP and playing-model changes land here first;
 the Rack pin then advances. Reason property mapping, MIDI/CV, routing, host
 latency, patches and panels stay in the adapter.
@@ -87,9 +88,8 @@ two amplifier rigs turn it on as a player would. With `--more` it plays the
 four **More demos** through the rigs named in its showcase table; the README
 list beside them is hand-written, so keep it in step when a showcase is added
 or renamed. The main build commits both sets through
-`scripts/refresh-generated-media.py`.
-The 23 technique takes of `Tools/RenderDemos.cpp` are local listening
-material, never committed.
+`scripts/refresh-generated-media.py`. Local listening renders from
+`Tools/RenderStrat.cpp` are never committed.
 
 ## Testing
 

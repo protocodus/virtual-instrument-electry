@@ -33,10 +33,6 @@ public:
         juce::Component&) override;
 };
 
-// JUCE's text button activates on Return but not Space, and its radio buttons
-// do not navigate with arrows. Electry advertises these controls as keyboard-
-// focusable, so add those conventional keyboard paths without duplicating the
-// buttons' existing click actions.
 class ElectryTextButton final : public juce::TextButton
 {
 public:
@@ -47,16 +43,13 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 };
 
-// A guitar-oriented keyboard for keyswitches and the pitched playable range.
-// Pick style stays latched; the play-style highlight follows either its latch
-// or the active HOLD override.
 class ElectryKeyboardComponent final : public juce::MidiKeyboardComponent
 {
 public:
     explicit ElectryKeyboardComponent (juce::MidiKeyboardState&);
 
-    void setSelectedKeyswitches (int pickIndex, int styleIndex);
-    void setSoloStringMask (std::uint8_t mask);
+    void setStateDisplay (int strokeIdx, int articulationIdx,
+                          bool dampDown, bool fingerPluck, std::uint8_t soloMask);
 
     void drawWhiteNote (int midiNoteNumber, juce::Graphics&,
                         juce::Rectangle<float> area, bool isDown, bool isOver,
@@ -67,16 +60,13 @@ public:
     juce::String getWhiteNoteText (int midiNoteNumber) override;
 
 private:
-    bool isKeyswitchSelected (int keyswitchIndex) const noexcept;
-    bool isSoloStringSelected (int stringIndex) const noexcept;
-
-    int selectedPickIndex = 0;
-    int selectedStyleIndex = 0;
+    int selectedStroke = 2;
+    int selectedArticulation = 0;
+    bool dampActive = false;
+    bool fingersActive = false;
     std::uint8_t activeSoloMask = 0;
 };
 
-// A titled row of exclusive buttons, used for the pickup selector and the
-// play-style (keyswitch) strip.
 class ElectryChoiceStrip final : public juce::Component
 {
 public:
@@ -87,7 +77,9 @@ public:
     std::function<void (int)> onChoice;
     void setSelectedIndex (int newIndex);
     void setTooltipText (const juce::String& text);
+    void setEnabledState (bool enabled);
     int getSelectedIndex() const noexcept { return selectedIndex; }
+    ElectryTextButton* buttonAt (int index) const noexcept;
 
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
     void paint (juce::Graphics&) override;
@@ -118,40 +110,35 @@ private:
 class ElectryStatusDisplay final : public juce::Component
 {
 public:
-    void setStatus (int activeVoices, int sympatheticStrings, bool ready,
-                    double sampleRate, int midiMutePressure, int vibratoGesture,
-                    int tremoloGesture, bool scheduleRepaint = true);
+    void setStatus (bool tele, int pickupPos, bool ampOn, int channel,
+                    int activeVoices, int sympatheticStrings,
+                    bool ready, double sampleRate, int midiMute,
+                    bool scheduleRepaint = true);
     juce::String getStatusText() const;
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
     void paint (juce::Graphics&) override;
 
 private:
-    int voices = -1;
-    int sympathetic = -1;
+    bool isTele = false;
+    int pickup = 4;
+    bool amp = false;
+    int ampChan = 0;
+    int voices = 0;
+    int sympathetic = 0;
     bool isReady = false;
     double rate = 0.0;
-    int mutePressure = -1;
-    int vibrato = -1;
-    int tremolo = -1;
+    int mutePressure = 0;
 };
 
-// Live eight-string fretboard. It shows which physical string carries every
-// sounding note, where it is stopped, how hard it is ringing, and which
-// strings are only ringing through the sympathetic bridge coupling. A click
-// on one row reuses the engine's existing held-string repick gesture. All of
-// its geometry and ballistics come from the JUCE-free electry::visuals helpers,
-// so the drawing code stays a thin renderer.
 class ElectryFretboardDisplay final : public juce::Component,
                                        public juce::SettableTooltipClient
 {
 public:
     ElectryFretboardDisplay();
 
-    std::function<void (int)> onRepick;
-
-    // Pulls one frame of per-string state. Returns true while the picture is
-    // still changing, so the editor only repaints a moving display.
+    std::function<void (int)> onStringTrigger;
     bool refresh (const ElectryAudioProcessor&, float frameSeconds);
+    void setGuitarModel (bool tele, int pickupPosition, bool scheduleRepaint = true);
 
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -163,18 +150,21 @@ public:
 private:
     struct StringRow
     {
-        electry::StringVisualState state {};
+        StringDisplaySnapshot state {};
         float level = 0.0f;
         float phase = 0.0f;
+        bool wasDriven = false;
     };
 
-    std::array<StringRow, electry::ElectryEngine::stringCount> rows {};
+    std::array<StringRow, ElectryAudioProcessor::stringCount> rows {};
     int selectedString = -1;
     int hoveredString = -1;
     std::uint8_t soloMask = 0;
+    bool teleModel = false;
+    int pickupPos = 4;
 
     void updateAccessibilityTitle();
-    void selectString (int stringIndex);
+    void triggerString (int stringIndex);
     int stringAtY (float y) const noexcept;
 };
 
@@ -190,23 +180,12 @@ public:
 
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
-
-    enum Section
-    {
-        articulationSection,
-        fretboardSection,
-        performanceSection,
-        coreSection,
-        masterSection,
-        buildSection,
-        detailSection,
-        effectsSection,
-        sectionCount
-    };
+    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    using ComboBoxAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
 
     void timerCallback() override;
-    void attachSlider (juce::Slider&, const char* parameterId);
-    void updateFxEnabledState (bool enabled);
+    void attachSlider (ElectryKnob&, const char* parameterId, float weight);
+    void syncUiState();
 
     ElectryAudioProcessor& electryProcessor;
     ElectryLookAndFeel lookAndFeel;
@@ -216,81 +195,90 @@ private:
     juce::Label editionLabel;
     juce::ComboBox factoryProgramSelector;
     ElectryStatusDisplay statusDisplay;
+    ElectryTextButton fingerBendButton { "FINGER BEND" };
+    ElectryTextButton lookaheadButton { "LOOKAHEAD" };
     ElectryTextButton panicButton { "PANIC" };
     ElectryTextButton aboutButton { "ABOUT" };
 
-    // The two independent keyswitch banks: how the pick moves and what the
-    // hands do. Any combination of the two is reachable.
-    ElectryChoiceStrip pickStyleStrip {
-        "PICK STROKE",
-        { "DOWN", "UP", "ALT" }
+    ElectryFretboardDisplay fretboardDisplay;
+
+    // Performance & articulation
+    ElectryChoiceStrip strokeStrip {
+        "PICK STROKE", { "DOWN", "UP", "ALT", "FINGERS" }, 4, "PICK STROKE"
     };
-    ElectryChoiceStrip playStyleStrip {
+    ElectryTextButton dampButton { "DAMP" };
+    ElectryChoiceStrip articulationStrip {
         "PLAY STYLE",
-        { "SUSTAIN", "MUTE", "HAMMER", "HARMONIC", "PINCH", "SLIDE",
-          "DEAD" }
+        { "SUS", "MUT", "H/P", "SLD", "HRM", "PNC", "BND", "SL-IN", "VIB", "H-BND" },
+        5, "PLAY STYLE"
     };
-    ElectryChoiceStrip playStyleKeyModeStrip {
-        "KEY MODE", { "LATCH", "HOLD" }
-    };
-    ElectryChoiceStrip pickupStrip {
-        "PICKUP", { "NECK", "BOTH", "BRIDGE" }, 1
-    };
-    ElectryChoiceStrip outputModeStrip {
-        {}, { "MONO", "STEREO", "DOUBLE" }, 8, "OUTPUT MODE"
-    };
-    ElectryChoiceStrip ampModelStrip {
-        "AMP VOICE",
-        { "AMERICAN CLEAN", "BRITISH CRUNCH", "MODERN HIGH-GAIN" }
-    };
-    ElectryChoiceStrip fxOversamplingStrip {
-        {}, { "STANDARD", "HIGH" }, 2, "FX OVERSAMPLING"
-    };
-    juce::Label fxOversamplingLabel;
-    ElectryTextButton fxEnableButton { "FX OFF" };
+    std::array<std::unique_ptr<ElectryTextButton>, ElectryAudioProcessor::stringCount> soloButtons;
 
-    ElectryKnob guitarBuildKnob { "BUILD" };
-    ElectryKnob bodyResonanceKnob { "BODY RESONANCE" };
-
-    ElectryKnob pickupTypeKnob { "PICKUP TYPE" };
-    ElectryKnob toneKnob { "TONE" };
-
-    ElectryKnob stringAgeKnob { "STRING AGE" };
-    ElectryKnob pickPositionKnob { "PICK POSITION" };
-    ElectryKnob pickHardnessKnob { "PICK HARDNESS" };
-    ElectryKnob bendTimeKnob { "BEND TIME" };
-    ElectryKnob muteDampingKnob { "MUTE TIGHTNESS" };
-    ElectryKnob velocityKnob { "VELOCITY" };
-
-    ElectryKnob pickNoiseKnob { "PICK NOISE" };
-    ElectryKnob fingerNoiseKnob { "FINGER NOISE" };
-    ElectryKnob releaseNoiseKnob { "RELEASE NOISE" };
+    // Guitar & picking controls
+    ElectryChoiceStrip guitarStrip { "GUITAR", { "STRAT", "TELE" }, 2, "GUITAR" };
+    ElectryChoiceStrip stratPickupStrip {
+        "STRAT 5-WAY", { "BRG", "B+M", "MID", "M+N", "NCK" }, 5, "STRAT PICKUP"
+    };
+    ElectryChoiceStrip telePickupStrip {
+        "TELE 3-WAY", { "BRG", "B+N", "NCK" }, 3, "TELE PICKUP"
+    };
+    ElectryKnob volumeKnob { "VOLUME" };
+    ElectryKnob toneNeckKnob { "TONE NECK" };
+    ElectryKnob toneMiddleKnob { "TONE MID" };
+    ElectryKnob pickPositionKnob { "PICK POS" };
+    ElectryKnob pickKnob { "PICK" };
+    ElectryKnob strumKnob { "STRUM" };
+    ElectryKnob releaseNoiseKnob { "REL NOISE" };
     ElectryKnob playerNoiseKnob { "PLAYER FEEL" };
-    ElectryKnob artifactsKnob { "MECHANICS" };
 
-    ElectryKnob sympatheticKnob { "STRING RING" };
-    ElectryKnob palmMuteKnob { "PALM PRESSURE" };
-    ElectryKnob strumSpreadKnob { "STRUM TIME" };
-    ElectryKnob tremoloRateKnob { "PICK RATE" };
-    ElectryKnob resonanceKnob { "RESONANCE" };
-
+    // Amplifier & cabinet
+    ElectryTextButton ampEnableButton { "AMP OFF" };
+    ElectryChoiceStrip ampChannelStrip {
+        "CHANNEL", { "CLEAN", "OD", "DIST" }, 3, "AMP CHANNEL"
+    };
+    ElectryChoiceStrip cabinetStrip {
+        "CABINET", { "1x12 OPEN", "4x12 CLS", "4x12 MOD" }, 3, "CABINET"
+    };
+    ElectryKnob ampGainKnob { "GAIN" };
+    ElectryKnob ampBassKnob { "BASS" };
+    ElectryKnob ampMiddleKnob { "MIDDLE" };
+    ElectryKnob ampTrebleKnob { "TREBLE" };
+    ElectryKnob ampPresenceKnob { "PRESENCE" };
+    ElectryKnob ampMasterKnob { "MASTER" };
     ElectryKnob outputKnob { "OUTPUT" };
-    ElectryKnob distortionKnob { "PEDAL DRIVE" };
-    ElectryKnob ampKnob { "AMP DRIVE" };
-    ElectryKnob compressorKnob { "COMPRESSOR" };
-    ElectryKnob delayKnob { "DELAY" };
+
+    // Microphones & Room
+    ElectryTextButton micLeftButton { "MIC L" };
+    juce::ComboBox micLeftTypeBox;
+    ElectryKnob micLeftPosKnob { "POS L" };
+    ElectryKnob micLeftDistKnob { "DIST L" };
+    ElectryKnob micLeftAngleKnob { "ANGLE L" };
+
+    ElectryTextButton micRightButton { "MIC R" };
+    juce::ComboBox micRightTypeBox;
+    ElectryKnob micRightPosKnob { "POS R" };
+    ElectryKnob micRightDistKnob { "DIST R" };
+    ElectryKnob micRightAngleKnob { "ANGLE R" };
+
     ElectryKnob roomKnob { "ROOM" };
 
-    ElectryFretboardDisplay fretboardDisplay;
     ElectryKeyboardComponent keyboard;
 
-    std::unique_ptr<juce::ParameterAttachment> pickupAttachment;
-    std::unique_ptr<juce::ParameterAttachment> outputModeAttachment;
-    std::unique_ptr<juce::ParameterAttachment> ampModelAttachment;
-    std::unique_ptr<juce::ParameterAttachment> fxOversamplingAttachment;
-    std::unique_ptr<juce::ParameterAttachment> fxEnabledAttachment;
+    std::unique_ptr<juce::ParameterAttachment> guitarAttachment;
+    std::unique_ptr<juce::ParameterAttachment> stratPickupAttachment;
+    std::unique_ptr<juce::ParameterAttachment> telePickupAttachment;
+    std::unique_ptr<juce::ParameterAttachment> ampChannelAttachment;
+    std::unique_ptr<juce::ParameterAttachment> cabinetAttachment;
+    std::unique_ptr<ButtonAttachment> fingerBendAttachment;
+    std::unique_ptr<ButtonAttachment> lookaheadAttachment;
+    std::unique_ptr<ButtonAttachment> ampEnableAttachment;
+    std::unique_ptr<ButtonAttachment> micLeftEnableAttachment;
+    std::unique_ptr<ButtonAttachment> micRightEnableAttachment;
+    std::unique_ptr<ComboBoxAttachment> micLeftTypeAttachment;
+    std::unique_ptr<ComboBoxAttachment> micRightTypeAttachment;
     std::vector<std::unique_ptr<SliderAttachment>> sliderAttachments;
-    std::array<juce::Rectangle<int>, sectionCount> sectionBounds {};
+
+    juce::Rectangle<int> articulationBounds, guitarBounds, ampBounds, micLeftBounds, micRightBounds, roomBounds;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ElectryAudioProcessorEditor)
 };

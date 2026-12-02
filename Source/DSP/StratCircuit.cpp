@@ -226,16 +226,20 @@ double StratCircuit::audioTaper(double rotation) noexcept
 
 void StratCircuit::prepare(double sampleRate) noexcept
 {
-    samplePeriod = 1.0 / sampleRate;
+    samplePeriod = 1.0 / sanitizeSampleRate(sampleRate);
     updateCoefficients();
     reset();
 }
 
 void StratCircuit::setControls(const Controls& controls) noexcept
 {
-    if (controls == current)
+    Controls sanitized = controls;
+    sanitized.volume = sanitizeClamped(controls.volume, 0.0, 1.0, 1.0);
+    sanitized.toneNeck = sanitizeClamped(controls.toneNeck, 0.0, 1.0, 1.0);
+    sanitized.toneMiddle = sanitizeClamped(controls.toneMiddle, 0.0, 1.0, 1.0);
+    if (sanitized == current)
         return;
-    current = controls;
+    current = sanitized;
     updateCoefficients();
 }
 

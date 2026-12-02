@@ -1,92 +1,25 @@
-// Stateful coverage-guided fuzzing of the public JUCE-free audio boundary.
-// Every input starts from fresh objects; a saved libFuzzer crash is therefore
-// replayable without earlier corpus entries. Work and allocations are bounded
-// independently of input length. Normalized controls and ordinary notes are
-// mixed with raw IEEE floats, invalid enums, expression IDs and lifecycle calls.
-// Run with -max_len=4096 -timeout=30 -rss_limit_mb=2048 and a corpus directory.
-#include "DSP/ElectryEngine.h"
-#include "DSP/ElectryFx.h"
-
-// Only for its PROTOCODUS_FUZZ_MAIN replay main (Electry.DspFuzzReplay); the
-// harness below keeps the input reader the shared header was modelled on.
+// Stateful coverage-guided fuzzing of Electry's JUCE-free StratPerformer API.
+// Every input starts from fresh state with bounded work/allocations, mixing
+// raw IEEE floats, extreme sample rates, keyswitches, MPE bends, and controls.
+#include "DSP/StratPerformer.h"
 #include "FuzzHarness.h"
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
-#include <limits>
 #include <memory>
-#include <span>
 
 namespace
 {
-struct Input
-{
-    std::span<const std::uint8_t> bytes;
-    std::uint8_t byte()
-    {
-        if (bytes.empty())
-            return 0;
-        const auto result = bytes.front();
-        bytes = bytes.subspan(1);
-        return result;
-    }
-    std::uint32_t word()
-    {
-        std::uint32_t result = 0;
-        for (int shift = 0; shift != 32; shift += 8)
-            result |= static_cast<std::uint32_t>(byte()) << shift;
-        return result;
-    }
-    float scalar()
-    {
-        switch (byte() % 8)
-        {
-            case 0: return std::bit_cast<float>(word());
-            case 1: return std::numeric_limits<float>::max();
-            case 2: return -std::numeric_limits<float>::max();
-            case 3: return std::numeric_limits<float>::quiet_NaN();
-            case 4: return std::numeric_limits<float>::infinity();
-            case 5: return -std::numeric_limits<float>::infinity();
-            default: return static_cast<float>(byte()) / 255.0f;
-        }
-    }
-};
+using protocodus::fuzz::Input;
+using protocodus::fuzz::Require;
+using protocodus::fuzz::Sentinels;
 
-constexpr std::array engineControls {
-    &electry::EngineParameters::bodyWood, &electry::EngineParameters::bodySize,
-    &electry::EngineParameters::bodyShape, &electry::EngineParameters::construction,
-    &electry::EngineParameters::scaleLength, &electry::EngineParameters::pickupType,
-    &electry::EngineParameters::toneKnob, &electry::EngineParameters::bodyResonance,
-    &electry::EngineParameters::stringGauge, &electry::EngineParameters::stringAge,
-    &electry::EngineParameters::pickPosition, &electry::EngineParameters::pickHardness,
-    &electry::EngineParameters::pickNoise, &electry::EngineParameters::fingerNoise,
-    &electry::EngineParameters::releaseNoise, &electry::EngineParameters::muteDamping,
-    &electry::EngineParameters::bendTimeSeconds, &electry::EngineParameters::velocityAmount,
-    &electry::EngineParameters::outputGain, &electry::EngineParameters::artifactAmount,
-    &electry::EngineParameters::sympatheticAmount, &electry::EngineParameters::palmMute,
-    &electry::EngineParameters::strumSpreadSeconds, &electry::EngineParameters::tremoloRateHz,
-    &electry::EngineParameters::resonanceDepth, &electry::EngineParameters::vibratoDepth
-};
-constexpr std::array fxControls {
-    &electry::FxParameters::distortion, &electry::FxParameters::amp,
-    &electry::FxParameters::compressor, &electry::FxParameters::delay,
-    &electry::FxParameters::room
-};
-constexpr std::array rates {
-    8000.0, 44100.0, 48000.0, 96000.0, 96001.0, 192000.0, 384000.0,
-    0.0, -1.0, 1.0e300, std::numeric_limits<double>::quiet_NaN(),
-    std::numeric_limits<double>::infinity()
-};
-
-void require(bool value)
+double finiteOrDefault(float value, double fallback) noexcept
 {
-    if (!value)
-        std::abort();
+    return std::isfinite(value) ? static_cast<double>(value) : fallback;
 }
 } // namespace
 
@@ -94,156 +27,113 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 {
     if (size == 0)
         return 0;
-    Input input { { data, size } };
-    auto engine = std::make_unique<electry::ElectryEngine>();
-    auto fx = std::make_unique<electry::ElectryFx>();
-    electry::EngineParameters parameters;
-    electry::FxParameters effects;
-    const auto rate = rates[input.byte() % rates.size()];
-    engine->prepare(rate, 1 + input.byte());
-    fx->prepare(rate);
 
-    // Sentinels also catch writes outside the caller's frame count when they
-    // remain inside the allocation and would otherwise evade AddressSanitizer.
-    std::array<float, 258> left {}, right {};
-    constexpr float sentinel = 12345.0f;
-    const auto render = [&](int count, bool externalInput)
-    {
-        left.fill(sentinel);
-        right.fill(sentinel);
-        if (externalInput)
+    Input input { data, size };
+    auto performer = std::make_unique<electry::StratPerformer>();
+    electry::StratControls controls;
+    performer->prepare(input.Rate());
+
+    Sentinels<256> audio;
+    const auto render = [&](int count) {
+        audio.Arm();
+        performer->render(audio.Left(), audio.Right(), count);
+        audio.Check(static_cast<std::size_t>(count));
+        for (int s = 0; s < electry::StratEngine::stringCount; ++s)
         {
-            for (int i = 1; i <= count; ++i)
-            {
-                left[static_cast<std::size_t>(i)] = input.scalar();
-                right[static_cast<std::size_t>(i)] = input.scalar();
-            }
+            const int note = performer->stringNote(s);
+            Require(note == -1 || (note >= 0 && note <= 127));
+            const double hz = performer->engine().fundamentalHz(s);
+            Require(std::isfinite(hz) && hz >= 0.0);
         }
-        else
-        {
-            engine->process(left.data() + 1, right.data() + 1, count);
-            for (int i = 1; i <= count; ++i)
-                require(std::isfinite(left[static_cast<std::size_t>(i)])
-                        && std::isfinite(right[static_cast<std::size_t>(i)]));
-        }
-        fx->process(left.data() + 1, right.data() + 1, count);
-        engine->pushAcousticReturn(left.data() + 1, right.data() + 1, count);
-        require(left.front() == sentinel && right.front() == sentinel);
-        for (std::size_t i = static_cast<std::size_t>(count + 1); i < left.size(); ++i)
-            require(left[i] == sentinel && right[i] == sentinel);
-        for (int i = 1; i <= count; ++i)
-            require(std::isfinite(left[static_cast<std::size_t>(i)])
-                    && std::isfinite(right[static_cast<std::size_t>(i)]));
-        require(engine->getActiveVoiceCount() >= 0
-                && engine->getActiveVoiceCount() <= electry::ElectryEngine::stringCount);
     };
 
-    for (int command = 0; command < 64 && !input.bytes.empty(); ++command)
+    for (int step = 0; step < 64 && !input.Empty(); ++step)
     {
-        switch (input.byte() % 18)
+        switch (input.Pick(14))
         {
             case 0:
-            {
-                const auto field = input.byte() % engineControls.size();
-                parameters.*engineControls[field] = input.scalar();
-                engine->setParameters(parameters);
+                controls.circuit.guitar = static_cast<electry::StratCircuit::Guitar>(input.Byte() & 1u);
+                controls.circuit.position = static_cast<electry::StratCircuit::Position>(input.Pick(6));
+                controls.circuit.volume = finiteOrDefault(input.Scalar(), 1.0);
+                controls.circuit.toneNeck = finiteOrDefault(input.Scalar(), 1.0);
+                controls.circuit.toneMiddle = finiteOrDefault(input.Scalar(), 1.0);
+                performer->setControls(controls);
                 break;
-            }
             case 1:
-            {
-                const auto field = input.byte() % fxControls.size();
-                effects.*fxControls[field] = input.scalar();
-                fx->setParameters(effects);
+                controls.pickMetres = finiteOrDefault(input.Scalar(), 0.109);
+                controls.pick = finiteOrDefault(input.Scalar(), 0.5);
+                controls.strumSeconds = finiteOrDefault(input.Scalar(), 0.008);
+                controls.releaseNoise = finiteOrDefault(input.Scalar(), 0.5);
+                controls.playerNoise = finiteOrDefault(input.Scalar(), 0.0);
+                controls.outputDecibels = finiteOrDefault(input.Scalar(), 0.0);
+                controls.lookahead = (input.Byte() & 1u) != 0;
+                controls.fingerBendWheel = (input.Byte() & 2u) != 0;
+                performer->setControls(controls);
                 break;
-            }
             case 2:
-            {
-                const int note = static_cast<int>(input.byte()) - 32;
-                const float velocity = input.scalar();
-                const auto id = input.byte();
-                engine->noteOn(note, velocity, id);
+                controls.amp.on = (input.Byte() & 1u) != 0;
+                controls.amp.controls.channel = static_cast<int>(input.Byte() % 4);
+                controls.amp.controls.gain = finiteOrDefault(input.Scalar(), 0.5);
+                controls.amp.controls.bass = finiteOrDefault(input.Scalar(), 0.5);
+                controls.amp.controls.middle = finiteOrDefault(input.Scalar(), 0.5);
+                controls.amp.controls.treble = finiteOrDefault(input.Scalar(), 0.5);
+                controls.amp.controls.presence = finiteOrDefault(input.Scalar(), 0.5);
+                controls.amp.controls.master = finiteOrDefault(input.Scalar(), 0.5);
+                controls.amp.cabinet = static_cast<protocodus::dsp::rigs::Cabinet>(input.Pick(4));
+                controls.amp.room = finiteOrDefault(input.Scalar(), 1.0);
+                performer->setControls(controls);
                 break;
-            }
             case 3:
-            {
-                const int note = static_cast<int>(input.byte()) - 32;
-                const auto id = input.byte();
-                engine->noteOff(note, id);
+                for (int side = 0; side < 2; ++side)
+                {
+                    auto& m = controls.amp.mics[static_cast<std::size_t>(side)];
+                    m.on = (input.Byte() & 1u) != 0;
+                    m.type = static_cast<int>(input.Byte() % 12);
+                    m.position = finiteOrDefault(input.Scalar(), 0.0);
+                    m.distance = finiteOrDefault(input.Scalar(), 0.03);
+                    m.angle = finiteOrDefault(input.Scalar(), 0.0);
+                }
+                performer->setControls(controls);
                 break;
-            }
-            case 4: engine->setPitchBend(input.scalar()); break;
+            case 4:
+                performer->noteOn(static_cast<int>(input.Pick(16)),
+                                  static_cast<int>(input.Byte() & 0x7fu),
+                                  static_cast<int>(input.Byte() & 0x7fu),
+                                  static_cast<int>(input.Byte() % 8) - 1);
+                break;
             case 5:
-            {
-                const auto id = input.byte();
-                const float bend = input.scalar();
-                engine->setExpressionPitchBend(id, bend);
-                engine->setExpressionMasterPitchBend(id, input.scalar());
-                engine->snapExpressionPitchBendToTarget(id);
+                performer->noteOff(static_cast<int>(input.Pick(16)),
+                                   static_cast<int>(input.Byte() & 0x7fu));
                 break;
-            }
-            case 6: engine->setResonance(input.scalar()); break;
-            case 7: engine->setPalmMutePressure(input.scalar()); break;
-            case 8: engine->setVibrato(input.scalar()); break;
-            case 9: engine->setSustainPedal(input.byte() % 2 != 0); break;
+            case 6:
+                performer->pitchBend(static_cast<int>(input.Pick(16)),
+                                     finiteOrDefault(input.Scalar(), 0.0));
+                break;
+            case 7:
+                performer->modWheel(finiteOrDefault(input.Scalar(), 0.0));
+                break;
+            case 8:
+                performer->channelPressure(finiteOrDefault(input.Scalar(), 0.0));
+                break;
+            case 9:
+                performer->sustain((input.Byte() & 1u) != 0);
+                break;
             case 10:
-                engine->beginTremoloPicking(input.scalar());
-                if (input.byte() % 2 != 0)
-                    engine->endTremoloPicking();
+                performer->setMasterTune(finiteOrDefault(input.Scalar(), 0.0));
                 break;
             case 11:
-                parameters.pickupSelector = static_cast<electry::PickupSelector>(input.byte());
-                parameters.outputMode = static_cast<electry::OutputMode>(input.byte());
-                effects.ampModel = static_cast<electry::AmpModel>(input.byte());
-                effects.oversampling = static_cast<electry::FxOversampling>(input.byte());
-                engine->setParameters(parameters);
-                fx->setParameters(effects);
+                performer->allNotesOff();
                 break;
             case 12:
-            {
-                std::array<electry::ElectryEngine::NoteOnEvent, 16> notes {};
-                const auto count = input.byte() % (notes.size() + 1);
-                for (std::size_t i = 0; i < count; ++i)
-                {
-                    notes[i].midiNote = static_cast<int>(input.byte()) - 32;
-                    notes[i].velocity = input.scalar();
-                    notes[i].expressionId = input.byte();
-                }
-                engine->noteOnChord({ notes.data(), count });
+                performer->reset();
                 break;
-            }
             case 13:
-                engine->setAcousticReturnLevel(input.scalar());
-                left.fill(input.scalar());
-                right.fill(input.scalar());
-                engine->pushAcousticReturn(left.data(), right.data(), 256);
+                performer->prepare(input.Rate());
+                performer->setControls(controls);
                 break;
-            case 14:
-                engine->allNotesOff();
-                if (input.byte() % 2 != 0)
-                {
-                    engine->reset();
-                    fx->reset();
-                }
-                break;
-            case 15:
-                engine->setSoloStringMask(input.byte());
-                electry::applyGuitarBuild(parameters, input.scalar());
-                engine->setParameters(parameters);
-                break;
-            case 16:
-                engine->process(nullptr, right.data(), 256);
-                fx->process(left.data(), nullptr, 256);
-                engine->pushAcousticReturn(nullptr, nullptr, 256);
-                break;
-            default: render(1 + input.byte(), true); break;
         }
-        // Time advances after every event, including control-only prefixes.
-        // Keep causal feedback chunks below the smallest supported delay.
-        render(1 + input.byte() % 32, false);
+        render(1 + static_cast<int>(input.Byte() % 256));
     }
-    engine->reset();
-    fx->reset();
-    render(128, false);
-    require(engine->getActiveVoiceCount() == 0);
+
     return 0;
 }

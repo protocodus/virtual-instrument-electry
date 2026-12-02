@@ -1,7 +1,6 @@
 #include "PluginEditor.h"
 
-#include "DSP/ElectryVisuals.h"
-
+#include <algorithm>
 #include <cmath>
 
 namespace
@@ -37,195 +36,57 @@ const juce::Colour soloKeys { 0xff65c9dd };
 
 constexpr int editorWidth = 1180;
 constexpr int editorHeight = 910;
-constexpr int fretboardPanelHeight = 152;
-constexpr int statusDisplayWidth = 256;
 constexpr int timerHz = 30;
-constexpr int lastDrawnFret = electry::ElectryEngine::fretCount;
-constexpr int firstKeyboardNote = electry::ElectryEngine::firstKeyswitchNote; // C0
-constexpr int firstPlayableNote = electry::ElectryEngine::lowestMidiPlayableNote; // E2
-constexpr int lastKeyboardNote = electry::ElectryEngine::highestMidiPlayableNote; // D7
-constexpr int keyswitchCount = electry::ElectryEngine::keyswitchCount;
-constexpr int keyboardWhiteKeyCount = 51; // C0..D7 inclusive
+constexpr int firstKeyboardNote = electry::StratPerformer::firstSoloKey; // 12 (C0)
+constexpr int lastKeyboardNote = electry::StratPerformer::highestNote + 2; // 87 (D#6, bend reach)
 constexpr auto visualWeightProperty = "electryVisualWeight";
 constexpr float compactKnobWeight = 0.65f;
-constexpr int sectionTitleHeight = 30;
-constexpr int sectionContentTrim = sectionTitleHeight - 10;
-constexpr int effectsHeaderHeight = 42;
-constexpr int keyboardLegendHeight = 24;
-constexpr auto keyboardInstructions =
-    "C0..D0 pick stroke; D#0..A0 style; A#0 vibrato; B0 tremolo; "
-    "C1..G1 solo string (G#1 clear). E2..D7 plays.";
 
-enum class KnobTier
-{
-    detail,
-    contextual,
-    hero,
-    master
-};
-
-struct KnobTierMetrics
-{
-    int width;
-    int height;
-    float visualWeight;
-};
-
-constexpr KnobTierMetrics metricsFor (KnobTier tier) noexcept
-{
-    switch (tier)
-    {
-        case KnobTier::detail:     return { 68, 110, 0.52f };
-        case KnobTier::contextual: return { 80, 116, 0.72f };
-        case KnobTier::hero:       return { 104, 128, 1.00f };
-        case KnobTier::master:     return { 80, 122, 0.94f };
-    }
-    return { 88, 122, 0.82f };
-}
-
-static_assert (metricsFor (KnobTier::detail).visualWeight < compactKnobWeight);
-static_assert (metricsFor (KnobTier::contextual).visualWeight >= compactKnobWeight);
-
-struct KnobSlot
-{
-    ElectryKnob* knob;
-    KnobTier tier;
-};
-
-// JUCE's stock slider label is accessibility-ignored. Electry deliberately
-// keeps its editable value as a Tab stop, so retain JUCE's no-wheel behaviour
-// while using Label's native editable-text handler.
 class ElectrySliderValueLabel final : public juce::Label
 {
     void mouseWheelMove (const juce::MouseEvent&,
                          const juce::MouseWheelDetails&) override {}
 };
 
-void layoutKnobRow (juce::Rectangle<int> rowArea,
-                    std::initializer_list<KnobSlot> slots, int gap)
+void layoutKnobRow (juce::Rectangle<int> area, std::initializer_list<ElectryKnob*> knobs,
+                    int gap, int minWidth, int maxWidth)
 {
-    if (slots.size() == 0 || rowArea.isEmpty())
+    if (knobs.size() == 0 || area.isEmpty())
         return;
-
-    int preferredWidth = gap * (static_cast<int> (slots.size()) - 1);
-    int preferredHeight = 0;
-    for (const auto& slot : slots)
+    const int n = static_cast<int> (knobs.size());
+    const int rawWidth = (area.getWidth() - gap * (n - 1)) / n;
+    const int w = juce::jlimit (minWidth, maxWidth, rawWidth);
+    const int totalWidth = n * w + (n - 1) * gap;
+    int x = area.getX() + juce::jmax (0, (area.getWidth() - totalWidth) / 2);
+    const int h = area.getHeight();
+    for (auto* k : knobs)
     {
-        preferredWidth += metricsFor (slot.tier).width;
-        preferredHeight = juce::jmax (preferredHeight,
-                                      metricsFor (slot.tier).height);
-    }
-
-    const auto scale = juce::jmin (
-        1.0f, static_cast<float> (rowArea.getWidth())
-                  / static_cast<float> (juce::jmax (1, preferredWidth)));
-
-    int groupWidth = gap * (static_cast<int> (slots.size()) - 1);
-    for (const auto& slot : slots)
-        groupWidth += juce::jmax (1, juce::roundToInt (
-            static_cast<float> (metricsFor (slot.tier).width) * scale));
-
-    int x = rowArea.getX() + juce::jmax (0, (rowArea.getWidth() - groupWidth) / 2);
-    const int groupHeight = juce::jmin (rowArea.getHeight(), preferredHeight);
-    const int y = rowArea.getCentreY() - groupHeight / 2;
-    for (const auto& slot : slots)
-    {
-        const auto metrics = metricsFor (slot.tier);
-        const int width = juce::jmax (1, juce::roundToInt (
-            static_cast<float> (metrics.width) * scale));
-        slot.knob->slider.getProperties().set (
-            visualWeightProperty, metrics.visualWeight);
-        slot.knob->setBounds (x, y, width, groupHeight);
-        slot.knob->repaint();
-        x += width + gap;
+        k->setBounds (x, area.getY(), w, h);
+        x += w + gap;
     }
 }
 
-constexpr std::array<const char*, keyswitchCount> keyswitchLabels {
-    "DN", "UP", "ALT", "SUS", "MUT", "H/P", "HRM", "PNC", "SLD", "X"
-};
-
-constexpr std::array<const char*, electry::ElectryEngine::soloStringKeyswitchCount> soloStringLabels {
-    "S8", "S7", "S6", "S5", "S4", "S3", "S2", "S1"
-};
-
-bool isKeyswitch (int midiNoteNumber) noexcept
+void drawPanelBox (juce::Graphics& g, juce::Rectangle<int> bounds, const char* title)
 {
-    return midiNoteNumber >= firstKeyboardNote
-        && midiNoteNumber < firstKeyboardNote + keyswitchCount;
-}
+    if (bounds.isEmpty())
+        return;
+    const auto r = bounds.toFloat().reduced (0.5f);
+    g.setGradientFill (juce::ColourGradient (
+        colours::panelTop, r.getX(), r.getY(),
+        colours::panel, r.getX(), r.getBottom(), false));
+    g.fillRoundedRectangle (r, 6.0f);
+    g.setColour (colours::panelOutline.withAlpha (0.85f));
+    g.drawRoundedRectangle (r, 6.0f, 1.0f);
 
-bool isSoloStringKeyswitch (int midiNoteNumber) noexcept
-{
-    return electry::ElectryEngine::isMidiSoloStringNote (midiNoteNumber);
-}
-
-bool isSoloClearKeyswitch (int midiNoteNumber) noexcept
-{
-    return electry::ElectryEngine::isMidiSoloClearNote (midiNoteNumber);
-}
-
-bool isVibratoGesture (int midiNoteNumber) noexcept
-{
-    return electry::ElectryEngine::isVibratoGestureNote (midiNoteNumber);
-}
-
-bool isTremoloGesture (int midiNoteNumber) noexcept
-{
-    return electry::ElectryEngine::isTremoloGestureNote (midiNoteNumber);
-}
-
-// The dead zone notes before the playable range (A1..D#2: 33..39) are drawn muted.
-bool isDeadZoneNote (int midiNoteNumber) noexcept
-{
-    return midiNoteNumber > electry::ElectryEngine::midiSoloClearNote
-        && midiNoteNumber < firstPlayableNote;
-}
-
-juce::Colour functionKeyColour (int midiNoteNumber) noexcept
-{
-    if (isSoloStringKeyswitch (midiNoteNumber) || isSoloClearKeyswitch (midiNoteNumber))
-        return colours::soloKeys;
-    if (isVibratoGesture (midiNoteNumber) || isTremoloGesture (midiNoteNumber))
-        return colours::gestureKeys;
-    if (isKeyswitch (midiNoteNumber))
-        return midiNoteNumber < electry::ElectryEngine::firstPlayStyleKeyswitchNote
-            ? colours::pickKeys : colours::styleKeys;
-    return colours::accentBright;
-}
-
-void drawKeyboardLegend (juce::Graphics& graphics, juce::Rectangle<int> area)
-{
-    const auto labelFont = juce::Font (juce::FontOptions (9.5f, juce::Font::bold))
-        .withExtraKerningFactor (0.05f);
-    const auto rangeFont = juce::Font (juce::FontOptions (10.5f));
-    const auto item = [&graphics, &area, &labelFont, &rangeFont] (
-        const char* label, const char* range, juce::Colour colour)
+    if (title != nullptr && title[0] != '\0')
     {
-        const int labelWidth = juce::GlyphArrangement::getStringWidthInt (labelFont, label);
-        const int rangeWidth = juce::GlyphArrangement::getStringWidthInt (rangeFont, range);
-        auto bounds = area.removeFromLeft (16 + labelWidth + 8 + rangeWidth);
-        graphics.setColour (colour);
-        graphics.fillRoundedRectangle (bounds.withWidth (8).withSizeKeepingCentre (8, 3)
-                                             .toFloat(), 1.0f);
-        bounds.removeFromLeft (16);
-        graphics.setColour (colour.interpolatedWith (colours::text, 0.25f));
-        graphics.setFont (labelFont);
-        graphics.drawText (label, bounds.removeFromLeft (labelWidth),
-                            juce::Justification::centredLeft);
-        bounds.removeFromLeft (8);
-        graphics.setColour (colours::dimText);
-        graphics.setFont (rangeFont);
-        graphics.drawText (range, bounds, juce::Justification::centredLeft);
-        area.removeFromLeft (24);
-    };
-    item ("PICK STROKE", "C0-D0", colours::pickKeys);
-    item ("PLAY STYLE", "D#0-A0", colours::styleKeys);
-    item ("GESTURES", "A#0 VIB / B0 TRM", colours::gestureKeys);
-    item ("STRING SOLO", "C1-G1 / G#1 CLR", colours::soloKeys);
-    graphics.setColour (colours::dimText);
-    graphics.setFont (rangeFont);
-    graphics.drawText ("PLAYABLE  E2-D7", area, juce::Justification::centredRight);
+        auto header = bounds.withHeight (22).reduced (10, 2);
+        g.setColour (colours::binding.withAlpha (0.88f));
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.drawText (title, header, juce::Justification::centredLeft);
+        g.setColour (colours::panelOutline.withAlpha (0.45f));
+        g.drawHorizontalLine (bounds.getY() + 23, r.getX() + 8.0f, r.getRight() - 8.0f);
+    }
 }
 
 void drawFunctionDecoration (juce::Graphics& graphics, juce::Rectangle<float> area,
@@ -241,69 +102,102 @@ void drawFunctionDecoration (juce::Graphics& graphics, juce::Rectangle<float> ar
     graphics.fillRect (badge.withHeight (selected ? 1.6f : 1.0f));
     graphics.setColour (selected ? colours::background
                                  : groupColour.interpolatedWith (colours::text, 0.55f));
-    graphics.setFont (juce::FontOptions (blackKey ? 7.4f : 8.8f, juce::Font::bold));
+    graphics.setFont (juce::FontOptions (blackKey ? 7.2f : 8.5f, juce::Font::bold));
     graphics.drawFittedText (label, badge.getSmallestIntegerContainer(),
                              juce::Justification::centred, 1, 0.72f);
 }
 
-void drawKeyswitchDecoration (juce::Graphics& graphics, juce::Rectangle<float> area,
-                              int keyswitchIndex, bool selected, bool blackKey)
+struct KeyFunctionBadge
 {
-    drawFunctionDecoration (graphics, area,
-        keyswitchLabels[static_cast<std::size_t> (keyswitchIndex)], selected, blackKey,
-        functionKeyColour (firstKeyboardNote + keyswitchIndex));
+    juce::String text;
+    juce::Colour colour;
+    bool selected = false;
+};
+
+bool badgeForMidiNote (int note, int strokeIdx, int artIdx, bool dampDown,
+                       bool fingerPluck, std::uint8_t soloMask,
+                       KeyFunctionBadge& out) noexcept
+{
+    using SP = electry::StratPerformer;
+    if (note >= SP::firstSoloKey && note < SP::soloKeyEnd)
+    {
+        const int s = note - SP::firstSoloKey;
+        static constexpr std::array<const char*, 6> names { "S1", "S2", "S3", "S4", "S5", "S6" };
+        out = { names[static_cast<std::size_t> (s)], colours::soloKeys,
+                ((soloMask >> s) & 1u) != 0 };
+        return true;
+    }
+    if (note >= SP::firstArticulationKey && note < SP::firstArticulationKey + SP::articulationCount)
+    {
+        const int idx = note - SP::firstArticulationKey;
+        static constexpr std::array<const char*, 7> names {
+            "SUS", "MUT", "H/P", "SLD", "HRM", "PNC", "BND"
+        };
+        out = { names[static_cast<std::size_t> (idx)], colours::styleKeys, artIdx == idx };
+        return true;
+    }
+    if (note >= SP::firstStrokeKey && note < SP::firstStrokeKey + SP::strokeCount)
+    {
+        const int idx = note - SP::firstStrokeKey;
+        static constexpr std::array<const char*, 3> names { "DN", "UP", "ALT" };
+        out = { names[static_cast<std::size_t> (idx)], colours::pickKeys,
+                ! fingerPluck && strokeIdx == idx };
+        return true;
+    }
+    if (note == SP::dampKey)
+    {
+        out = { "DMP", colours::gestureKeys, dampDown };
+        return true;
+    }
+    if (note == SP::fingerKey)
+    {
+        out = { "FNG", colours::pickKeys, fingerPluck };
+        return true;
+    }
+    if (note >= SP::firstGestureKey && note < SP::firstGestureKey + SP::gestureCount)
+    {
+        const int idx = note - SP::firstGestureKey;
+        static constexpr std::array<const char*, 3> names { "SLI", "VIB", "HBN" };
+        out = { names[static_cast<std::size_t> (idx)], colours::styleKeys,
+                artIdx == (SP::articulationCount + idx) };
+        return true;
+    }
+    return false;
 }
 
-void drawSoloDecoration (juce::Graphics& graphics, juce::Rectangle<float> area,
-                         int stringIndex, bool selected, bool blackKey)
+int articulationMidiNoteForIndex (int index) noexcept
 {
-    drawFunctionDecoration (graphics, area,
-        soloStringLabels[static_cast<std::size_t> (stringIndex)], selected, blackKey,
-        colours::soloKeys);
+    using SP = electry::StratPerformer;
+    if (index < SP::articulationCount)
+        return SP::firstArticulationKey + index;
+    return SP::firstGestureKey + (index - SP::articulationCount);
 }
 
-void drawSoloClearDecoration (juce::Graphics& graphics, juce::Rectangle<float> area,
-                              bool blackKey, bool isDown)
+juce::String midiNoteName (int midiNote)
 {
-    drawFunctionDecoration (graphics, area, "CLR", isDown, blackKey, colours::soloKeys);
+    return juce::MidiMessage::getMidiNoteName (midiNote, true, true, 3);
 }
-
-void drawVibratoDecoration (juce::Graphics& graphics,
-                            juce::Rectangle<float> area, bool isDown)
-{
-    drawFunctionDecoration (graphics, area, "VIB", isDown, true, colours::gestureKeys);
-}
-
-void drawTremoloDecoration (juce::Graphics& graphics,
-                            juce::Rectangle<float> area, bool isDown)
-{
-    drawFunctionDecoration (graphics, area, "TRM", isDown, false, colours::gestureKeys);
-}
-
 } // namespace
 
 // ---------------------------------------------------------------------------
-// Look and feel
+// LookAndFeel
 // ---------------------------------------------------------------------------
 
 ElectryLookAndFeel::ElectryLookAndFeel()
 {
     setColour (juce::ResizableWindow::backgroundColourId, colours::background);
     setColour (juce::Slider::textBoxTextColourId, colours::text);
-    setColour (juce::Slider::textBoxBackgroundColourId,
-               juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     setColour (juce::Slider::textBoxHighlightColourId, colours::accentDark);
     setColour (juce::Label::textColourId, colours::text);
     setColour (juce::ComboBox::backgroundColourId, colours::knobFace);
     setColour (juce::ComboBox::textColourId, colours::text);
-    setColour (juce::ComboBox::outlineColourId,
-               colours::panelOutline.withAlpha (0.75f));
+    setColour (juce::ComboBox::outlineColourId, colours::panelOutline.withAlpha (0.75f));
     setColour (juce::ComboBox::arrowColourId, colours::accentBright);
     setColour (juce::PopupMenu::backgroundColourId, colours::knobFace);
     setColour (juce::PopupMenu::textColourId, colours::text);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId,
-               colours::accentBright);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, colours::accentBright);
     setColour (juce::PopupMenu::highlightedTextColourId, colours::background);
     setColour (juce::PopupMenu::headerTextColourId, colours::dimText);
     setColour (juce::TextButton::buttonColourId, colours::knobFace);
@@ -313,14 +207,10 @@ ElectryLookAndFeel::ElectryLookAndFeel()
     setColour (juce::TooltipWindow::outlineColourId, colours::panelOutline);
     setColour (juce::MidiKeyboardComponent::whiteNoteColourId, colours::warmBone);
     setColour (juce::MidiKeyboardComponent::blackNoteColourId, colours::ebony);
-    setColour (juce::MidiKeyboardComponent::textLabelColourId,
-               colours::rosewoodDark);
-    setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId,
-               juce::Colour (0xff353c43));
-    setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId,
-               colours::accent.withAlpha (0.35f));
-    setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId,
-               colours::accent.withAlpha (0.7f));
+    setColour (juce::MidiKeyboardComponent::textLabelColourId, colours::rosewoodDark);
+    setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff353c43));
+    setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, colours::accent.withAlpha (0.35f));
+    setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, colours::accent.withAlpha (0.7f));
 }
 
 void ElectryLookAndFeel::drawRotarySlider (juce::Graphics& graphics, int x, int y,
@@ -331,20 +221,16 @@ void ElectryLookAndFeel::drawRotarySlider (juce::Graphics& graphics, int x, int 
     juce::Graphics::ScopedSaveState save (graphics);
     const auto visualWeight = juce::jlimit (
         0.45f, 1.0f,
-        static_cast<float> (slider.getProperties().getWithDefault (
-            visualWeightProperty, 0.82f)));
+        static_cast<float> (slider.getProperties().getWithDefault (visualWeightProperty, 0.82f)));
     const bool enabled = slider.isEnabled();
-    const bool engaged = enabled && (slider.isMouseOverOrDragging()
-                                    || slider.hasKeyboardFocus (true));
-    const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (4.5f);
-    const auto radius = juce::jmax (1.0f, bounds.getWidth() < bounds.getHeight()
-        ? bounds.getWidth() * 0.5f : bounds.getHeight() * 0.5f);
+    const bool engaged = enabled && (slider.isMouseOverOrDragging() || slider.hasKeyboardFocus (true));
+    const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (3.5f);
+    const auto radius = juce::jmax (1.0f, std::min (bounds.getWidth(), bounds.getHeight()) * 0.5f);
     const auto centre = bounds.getCentre();
     const auto angle = rotaryStartAngle
         + juce::jlimit (0.0f, 1.0f, sliderPos) * (rotaryEndAngle - rotaryStartAngle);
-    const auto opacity = enabled ? 1.0f : 0.54f;
+    const auto opacity = enabled ? 1.0f : 0.50f;
 
-    // Sparse engraved landmarks leave the face and pointer visually dominant.
     const int divisions = visualWeight < compactKnobWeight ? 2 : 4;
     for (int tick = 0; tick <= divisions; ++tick)
     {
@@ -352,48 +238,44 @@ void ElectryLookAndFeel::drawRotarySlider (juce::Graphics& graphics, int x, int 
             0.0f, static_cast<float> (divisions), rotaryStartAngle, rotaryEndAngle);
         const bool major = tick == 0 || tick == divisions || tick * 2 == divisions;
         const auto outer = centre.getPointOnCircumference (radius, tickAngle);
-        const auto inner = centre.getPointOnCircumference (
-            radius - (major ? 2.7f : 1.7f), tickAngle);
+        const auto inner = centre.getPointOnCircumference (radius - (major ? 2.6f : 1.6f), tickAngle);
         graphics.setColour (colours::binding.withAlpha ((major ? 0.45f : 0.23f) * opacity));
         graphics.drawLine ({ inner, outer }, major ? 0.9f : 0.65f);
     }
 
-    const auto trackRadius = juce::jmax (1.0f, radius - 5.0f);
+    const auto trackRadius = juce::jmax (1.0f, radius - 4.5f);
     juce::Path track, value;
     track.addCentredArc (centre.x, centre.y, trackRadius, trackRadius, 0.0f,
                          rotaryStartAngle, rotaryEndAngle, true);
     value.addCentredArc (centre.x, centre.y, trackRadius, trackRadius, 0.0f,
                          rotaryStartAngle, angle, true);
-    const juce::PathStrokeType arcStroke (1.0f + 0.35f * visualWeight,
-        juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    const juce::PathStrokeType arcStroke (1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
     graphics.setColour (colours::nickel.withAlpha (0.14f * opacity));
     graphics.strokePath (track, arcStroke);
     if (engaged)
     {
-        graphics.setColour (colours::accent.withAlpha (0.10f));
-        graphics.strokePath (value, juce::PathStrokeType (3.2f));
+        graphics.setColour (colours::accent.withAlpha (0.12f));
+        graphics.strokePath (value, juce::PathStrokeType (3.0f));
     }
-    graphics.setColour (colours::accentBright.withAlpha ((engaged ? 1.0f : 0.78f) * opacity));
+    graphics.setColour (colours::accentBright.withAlpha ((engaged ? 1.0f : 0.80f) * opacity));
     graphics.strokePath (value, arcStroke);
 
-    // One continuous metal bevel around a satin-black cap; no ornamental rings.
     const auto metalRadius = radius * 0.75f;
     const auto metalBounds = juce::Rectangle<float> (
         centre.x - metalRadius, centre.y - metalRadius,
         2.0f * metalRadius, 2.0f * metalRadius);
     graphics.setColour (juce::Colours::black.withAlpha (0.36f * opacity));
-    graphics.fillEllipse (metalBounds.expanded (0.8f).translated (0.0f, 2.0f));
+    graphics.fillEllipse (metalBounds.expanded (0.8f).translated (0.0f, 1.8f));
     juce::ColourGradient bevel (colours::nickel.withAlpha (0.62f * opacity),
         metalBounds.getX(), metalBounds.getY(),
         colours::bakeliteEdge.withAlpha (opacity),
         metalBounds.getRight(), metalBounds.getBottom(), false);
     bevel.addColour (0.35, juce::Colour (0xff40464b).withAlpha (opacity));
     bevel.addColour (0.66, juce::Colour (0xff111417).withAlpha (opacity));
-    bevel.addColour (0.90, juce::Colour (0xff3c4247).withAlpha (opacity));
     graphics.setGradientFill (bevel);
     graphics.fillEllipse (metalBounds);
 
-    const auto capBounds = metalBounds.reduced (juce::jmax (1.1f, metalRadius * 0.065f));
+    const auto capBounds = metalBounds.reduced (juce::jmax (1.0f, metalRadius * 0.07f));
     const auto capRadius = capBounds.getWidth() * 0.5f;
     juce::ColourGradient cap (juce::Colour (0xff2c3136).withAlpha (opacity),
         centre.x - capRadius * 0.5f, capBounds.getY(),
@@ -402,16 +284,12 @@ void ElectryLookAndFeel::drawRotarySlider (juce::Graphics& graphics, int x, int 
     cap.addColour (0.54, colours::knobFace.withAlpha (opacity));
     graphics.setGradientFill (cap);
     graphics.fillEllipse (capBounds);
-    graphics.setColour (juce::Colours::black.withAlpha (0.55f * opacity));
-    graphics.drawEllipse (capBounds, 0.7f);
 
     const auto pointerOuter = centre.getPointOnCircumference (capRadius * 0.81f, angle);
-    const auto pointerInner = centre.getPointOnCircumference (capRadius * 0.40f, angle);
-    graphics.setColour (juce::Colours::black.withAlpha (0.70f * opacity));
-    graphics.drawLine ({ pointerInner, pointerOuter }, 3.0f);
+    const auto pointerInner = centre.getPointOnCircumference (capRadius * 0.38f, angle);
+    const auto pointerTip = centre.getPointOnCircumference (capRadius * 0.64f, angle);
     graphics.setColour ((enabled ? colours::text : colours::binding).withAlpha (0.92f * opacity));
     graphics.drawLine ({ pointerInner, pointerOuter }, 1.6f);
-    const auto pointerTip = centre.getPointOnCircumference (capRadius * 0.68f, angle);
     graphics.setColour (colours::accentBright.withAlpha (opacity));
     graphics.drawLine ({ pointerTip, pointerOuter }, 1.6f);
     if (slider.hasKeyboardFocus (true) && enabled)
@@ -431,52 +309,42 @@ void ElectryLookAndFeel::drawButtonBackground (juce::Graphics& graphics,
     const bool on = button.getToggleState();
     const bool enabled = button.isEnabled();
     if (! enabled)
-        graphics.beginTransparencyLayer (0.58f);
-    const auto cut = juce::jmin (4.0f, bounds.getHeight() * 0.17f);
-    const auto chamfered = [] (juce::Rectangle<float> area, float corner)
-    {
-        juce::Path path;
-        path.startNewSubPath (area.getX() + corner, area.getY());
-        path.lineTo (area.getRight() - corner, area.getY());
-        path.lineTo (area.getRight(), area.getY() + corner);
-        path.lineTo (area.getRight(), area.getBottom() - corner);
-        path.lineTo (area.getRight() - corner, area.getBottom());
-        path.lineTo (area.getX() + corner, area.getBottom());
-        path.lineTo (area.getX(), area.getBottom() - corner);
-        path.lineTo (area.getX(), area.getY() + corner);
-        path.closeSubPath();
-        return path;
-    };
-    const auto shape = chamfered (bounds, cut);
-    auto fill = on ? backgroundColour.interpolatedWith (colours::oxblood, enabled ? 0.64f : 0.35f)
-                   : backgroundColour;
+        graphics.beginTransparencyLayer (0.55f);
+    const auto cut = juce::jmin (3.5f, bounds.getHeight() * 0.17f);
+    juce::Path shape;
+    shape.startNewSubPath (bounds.getX() + cut, bounds.getY());
+    shape.lineTo (bounds.getRight() - cut, bounds.getY());
+    shape.lineTo (bounds.getRight(), bounds.getY() + cut);
+    shape.lineTo (bounds.getRight(), bounds.getBottom() - cut);
+    shape.lineTo (bounds.getRight() - cut, bounds.getBottom());
+    shape.lineTo (bounds.getX() + cut, bounds.getBottom());
+    shape.lineTo (bounds.getX(), bounds.getBottom() - cut);
+    shape.lineTo (bounds.getX(), bounds.getY() + cut);
+    shape.closeSubPath();
+
+    auto fill = on ? backgroundColour.interpolatedWith (colours::oxblood, 0.64f) : backgroundColour;
     if (enabled && isDown) fill = fill.darker (0.10f);
     else if (enabled && isHighlighted) fill = fill.brighter (0.08f);
 
-    graphics.setColour (juce::Colours::black.withAlpha (0.50f));
-    graphics.fillPath (shape, juce::AffineTransform::translation (0.0f, 1.0f));
     graphics.setGradientFill (juce::ColourGradient (
-        fill.brighter (on && enabled ? 0.08f : 0.035f), bounds.getCentreX(), bounds.getY(),
+        fill.brighter (on && enabled ? 0.08f : 0.03f), bounds.getCentreX(), bounds.getY(),
         fill.darker (0.18f), bounds.getCentreX(), bounds.getBottom(), false));
     graphics.fillPath (shape);
-    graphics.setColour (on ? colours::accent.withAlpha (enabled ? 0.78f : 0.30f)
-        : colours::panelOutline.withAlpha (isHighlighted && enabled ? 0.78f : 0.43f));
+    graphics.setColour (on ? colours::accent.withAlpha (enabled ? 0.80f : 0.30f)
+                           : colours::panelOutline.withAlpha (isHighlighted && enabled ? 0.78f : 0.45f));
     graphics.strokePath (shape, juce::PathStrokeType (on ? 1.0f : 0.75f));
-    graphics.setColour (colours::nickel.withAlpha (enabled ? 0.10f : 0.055f));
-    graphics.drawLine (bounds.getX() + cut + 1.0f, bounds.getY() + 1.0f,
-                       bounds.getRight() - cut - 1.0f, bounds.getY() + 1.0f, 0.65f);
+
     if (on)
     {
-        const auto indicatorWidth = juce::jmin (17.0f, bounds.getWidth() * 0.26f);
+        const auto iw = juce::jmin (16.0f, bounds.getWidth() * 0.28f);
         graphics.setColour (colours::accentBright.withAlpha (enabled ? 0.94f : 0.38f));
-        graphics.fillRoundedRectangle (bounds.getCentreX() - indicatorWidth * 0.5f,
-            bounds.getBottom() - 2.1f, indicatorWidth, 1.1f, 0.55f);
+        graphics.fillRoundedRectangle (bounds.getCentreX() - iw * 0.5f,
+            bounds.getBottom() - 2.1f, iw, 1.1f, 0.55f);
     }
     if (enabled && button.hasKeyboardFocus (true))
     {
         graphics.setColour (colours::binding.withAlpha (0.90f));
-        graphics.strokePath (chamfered (bounds.reduced (2.5f), juce::jmax (1.0f, cut - 1.5f)),
-                             juce::PathStrokeType (0.8f));
+        graphics.drawRect (bounds.reduced (2.0f), 0.8f);
     }
     if (! enabled)
         graphics.endTransparencyLayer();
@@ -485,242 +353,609 @@ void ElectryLookAndFeel::drawButtonBackground (juce::Graphics& graphics,
 void ElectryLookAndFeel::drawButtonText (juce::Graphics& graphics, juce::TextButton& button,
                                          bool isHighlighted, bool)
 {
-    const auto font = getTextButtonFont (button, button.getHeight());
-    graphics.setFont (font);
-    const auto textColour = colours::text.withAlpha (button.isEnabled()
-        ? (button.getToggleState() || isHighlighted ? 1.0f : 0.87f) : 0.62f);
-    graphics.setColour (textColour);
-    auto area = button.getLocalBounds().reduced (5, 2);
-    const auto label = button.getButtonText();
-    const auto* parent = button.getParentComponent();
-    const bool stroke = parent != nullptr && parent->getComponentID() == "pickStyleStrip";
-    const bool amp = parent != nullptr && parent->getComponentID() == "ampModel";
-    const bool power = button.getComponentID() == electry::parameters::fxEnabled;
-    const float textWidth = juce::GlyphArrangement::getStringWidth (font, label);
-    const int iconWidth = stroke ? 12 : (power ? 13 : 15);
-    const int iconGap = stroke ? 4 : 6;
-    const int preferredGroupWidth = static_cast<int> (std::ceil (textWidth))
-                                 + iconWidth + iconGap;
-    // All pick directions share the same compact icon slot, including DOWN.
-    if (stroke || power || (amp && area.getWidth() >= preferredGroupWidth))
-    {
-        const auto groupWidth = juce::jmin (area.getWidth(), preferredGroupWidth);
-        area = area.withSizeKeepingCentre (groupWidth, area.getHeight());
-        const auto iconArea = area.removeFromLeft (iconWidth).toFloat();
-        area.removeFromLeft (iconGap);
-        const auto mid = iconArea.getCentre();
-        juce::Path icon;
-        if (stroke)
-        {
-            const bool up = label.containsIgnoreCase ("UP");
-            const bool alternate = label.containsIgnoreCase ("ALT");
-            const auto arrow = [&] (float horizontal, bool pointsUp)
-            {
-                const auto top = mid.y - 5.0f, bottom = mid.y + 5.0f;
-                const auto tip = pointsUp ? top : bottom;
-                const auto wing = pointsUp ? top + 3.0f : bottom - 3.0f;
-                icon.startNewSubPath (horizontal, pointsUp ? bottom : top);
-                icon.lineTo (horizontal, tip);
-                icon.startNewSubPath (horizontal - 2.6f, wing);
-                icon.lineTo (horizontal, tip);
-                icon.lineTo (horizontal + 2.6f, wing);
-            };
-            arrow (mid.x - (alternate ? 3.0f : 0.0f), up);
-            if (alternate) arrow (mid.x + 3.0f, true);
-        }
-        else if (power)
-        {
-            icon.addCentredArc (mid.x, mid.y + 0.35f, 4.15f, 4.15f, 0.0f,
-                0.68f, juce::MathConstants<float>::twoPi - 0.68f, true);
-            icon.startNewSubPath (mid.x, mid.y - 5.0f);
-            icon.lineTo (mid.x, mid.y - 0.4f);
-        }
-        else if (label.containsIgnoreCase ("CLEAN"))
-        {
-            icon.startNewSubPath (mid.x - 6.0f, mid.y);
-            icon.cubicTo (mid.x - 3.0f, mid.y - 9.0f, mid.x - 1.0f, mid.y - 4.0f, mid.x, mid.y);
-            icon.cubicTo (mid.x + 2.0f, mid.y + 8.0f, mid.x + 4.0f, mid.y + 4.0f, mid.x + 6.0f, mid.y);
-        }
-        else
-        {
-            const bool modern = label.containsIgnoreCase ("MODERN");
-            icon.startNewSubPath (mid.x - 6.0f, mid.y + 4.0f);
-            icon.lineTo (mid.x - (modern ? 5.0f : 3.0f), mid.y - 4.0f);
-            icon.lineTo (mid.x - 1.0f, mid.y - 4.0f);
-            icon.lineTo (mid.x + (modern ? 0.0f : 2.0f), mid.y + 4.0f);
-            icon.lineTo (mid.x + 5.0f, mid.y + 4.0f);
-            icon.lineTo (mid.x + 6.0f, mid.y - 4.0f);
-        }
-        graphics.setColour ((button.getToggleState() ? colours::accentBright : colours::binding)
-            .withAlpha (button.isEnabled() ? 0.90f : 0.46f));
-        graphics.strokePath (icon, juce::PathStrokeType (1.15f,
-            juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        graphics.setColour (textColour);
-    }
-    graphics.drawFittedText (label, area, juce::Justification::centred, 1);
+    graphics.setFont (getTextButtonFont (button, button.getHeight()));
+    graphics.setColour (colours::text.withAlpha (button.isEnabled()
+        ? (button.getToggleState() || isHighlighted ? 1.0f : 0.88f) : 0.60f));
+    graphics.drawFittedText (button.getButtonText(), button.getLocalBounds().reduced (4, 1),
+                             juce::Justification::centred, 1, 0.75f);
 }
 
 void ElectryLookAndFeel::drawLabel (juce::Graphics& graphics, juce::Label& label)
 {
-    const bool caption = static_cast<bool> (label.getProperties().getWithDefault (
-        "electryControlCaption", false));
-    const bool sliderValue = static_cast<bool> (label.getProperties().getWithDefault (
-        "electrySliderValue", false));
-    if (sliderValue && label.isEnabled() && label.isMouseOverOrDragging()
-        && ! label.isBeingEdited())
+    if (dynamic_cast<juce::Slider*> (label.getParentComponent()) != nullptr && label.hasKeyboardFocus (true))
     {
-        graphics.setColour (colours::nickel.withAlpha (0.055f));
-        graphics.fillRoundedRectangle (label.getLocalBounds().toFloat().reduced (1.0f),
-                                       2.0f);
+        graphics.setColour (colours::accentDark.withAlpha (0.35f));
+        graphics.fillRoundedRectangle (label.getLocalBounds().toFloat(), 3.0f);
     }
-    graphics.setColour (label.findColour (juce::Label::textColourId)
-        .withMultipliedAlpha (label.isEnabled() ? 1.0f : 0.67f));
-    graphics.setFont (label.getFont());
-    if (! label.isBeingEdited())
-        graphics.drawFittedText (label.getText(), label.getLocalBounds(),
-            label.getJustificationType(), sliderValue ? 1 : 2, label.getMinimumHorizontalScale());
-    if (! caption && label.hasKeyboardFocus (true) && label.isEnabled())
-    {
-        graphics.setColour (colours::accentBright.withAlpha (0.8f));
-        graphics.drawRoundedRectangle (label.getLocalBounds().toFloat().reduced (0.6f),
-                                        2.0f, 0.75f);
-    }
+    LookAndFeel_V4::drawLabel (graphics, label);
 }
 
-void ElectryLookAndFeel::drawComboBox (juce::Graphics& graphics, int width,
-                                        int height, bool isButtonDown,
-                                        int, int, int, int, juce::ComboBox& box)
+void ElectryLookAndFeel::drawComboBox (juce::Graphics& graphics, int width, int height,
+                                       bool, int, int, int, int, juce::ComboBox& box)
 {
-    auto bounds = juce::Rectangle<float> (0.5f, 0.5f,
-                                           static_cast<float> (width) - 1.0f,
-                                           static_cast<float> (height) - 1.0f);
-    const bool engaged = box.isEnabled()
-        && (isButtonDown || box.isMouseOverOrDragging() || box.hasKeyboardFocus (true));
-    const auto fill = colours::knobFace.brighter (engaged ? 0.08f : 0.015f);
-    juce::ColourGradient gradient (fill.brighter (0.045f), bounds.getX(),
-                                   bounds.getY(), fill.darker (0.16f),
-                                   bounds.getX(), bounds.getBottom(), false);
-    juce::Path shape;
-    constexpr float chamfer = 3.5f;
-    shape.startNewSubPath (bounds.getX() + chamfer, bounds.getY());
-    shape.lineTo (bounds.getRight() - chamfer, bounds.getY());
-    shape.lineTo (bounds.getRight(), bounds.getY() + chamfer);
-    shape.lineTo (bounds.getRight(), bounds.getBottom() - chamfer);
-    shape.lineTo (bounds.getRight() - chamfer, bounds.getBottom());
-    shape.lineTo (bounds.getX() + chamfer, bounds.getBottom());
-    shape.lineTo (bounds.getX(), bounds.getBottom() - chamfer);
-    shape.lineTo (bounds.getX(), bounds.getY() + chamfer);
-    shape.closeSubPath();
-    graphics.setGradientFill (gradient);
-    graphics.fillPath (shape);
-    graphics.setColour (engaged ? colours::binding.withAlpha (0.64f)
-                               : colours::panelOutline.withAlpha (0.48f));
-    graphics.strokePath (shape, juce::PathStrokeType (0.8f));
-    graphics.setColour (colours::nickel.withAlpha (0.10f));
-    graphics.drawLine (bounds.getX() + chamfer + 1.0f, bounds.getY() + 1.0f,
-                       bounds.getRight() - chamfer - 1.0f, bounds.getY() + 1.0f, 0.6f);
-    graphics.setColour (colours::nickel.withAlpha (0.12f));
-    graphics.drawVerticalLine (width - 31, bounds.getY() + 8.0f, bounds.getBottom() - 8.0f);
+    const auto bounds = juce::Rectangle<int> (0, 0, width, height).toFloat().reduced (0.5f);
+    graphics.setColour (colours::knobFace);
+    graphics.fillRoundedRectangle (bounds, 4.0f);
+    graphics.setColour (box.hasKeyboardFocus (true) ? colours::binding : colours::panelOutline);
+    graphics.drawRoundedRectangle (bounds, 4.0f, 1.0f);
 
-    const auto arrowX = bounds.getRight() - 18.0f;
-    const auto arrowY = bounds.getCentreY();
+    const float arrowX = static_cast<float> (width - 14);
+    const float arrowY = static_cast<float> (height) * 0.5f;
     juce::Path arrow;
-    arrow.startNewSubPath (arrowX - 4.0f, arrowY - 2.0f);
-    arrow.lineTo (arrowX, arrowY + 2.0f);
-    arrow.lineTo (arrowX + 4.0f, arrowY - 2.0f);
-    graphics.setColour ((engaged ? colours::accentBright : colours::binding)
-        .withAlpha (box.isEnabled() ? 0.82f : 0.48f));
-    graphics.strokePath (arrow, juce::PathStrokeType (1.25f,
-        juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    arrow.addTriangle (arrowX - 3.5f, arrowY - 2.0f,
+                       arrowX + 3.5f, arrowY - 2.0f,
+                       arrowX, arrowY + 2.5f);
+    graphics.setColour (colours::accentBright.withAlpha (box.isEnabled() ? 0.9f : 0.45f));
+    graphics.fillPath (arrow);
 }
 
-void ElectryLookAndFeel::positionComboBoxText (juce::ComboBox& box,
-                                                juce::Label& label)
+void ElectryLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
-    label.setBounds (10, 1, juce::jmax (0, box.getWidth() - 40),
-                     juce::jmax (0, box.getHeight() - 2));
+    label.setBounds (8, 1, box.getWidth() - 24, box.getHeight() - 2);
     label.setFont (getComboBoxFont (box));
-    label.setJustificationType (juce::Justification::centredLeft);
 }
 
 juce::Font ElectryLookAndFeel::getComboBoxFont (juce::ComboBox&)
 {
-    return juce::Font (juce::FontOptions (12.5f, juce::Font::bold))
-        .withExtraKerningFactor (0.025f);
+    return juce::Font (juce::FontOptions (11.5f));
 }
 
 juce::Label* ElectryLookAndFeel::createSliderTextBox (juce::Slider& slider)
 {
-    auto* label = new ElectrySliderValueLabel;
-    label->getProperties().set ("electrySliderValue", true);
-    const bool linearBar = slider.getSliderStyle() == juce::Slider::LinearBar
-                        || slider.getSliderStyle() == juce::Slider::LinearBarVertical;
-    const auto background = slider.findColour (
-        juce::Slider::textBoxBackgroundColourId);
-    label->setKeyboardType (juce::TextInputTarget::decimalKeyboard);
-    label->setFont (juce::FontOptions (11.5f));
-    label->setColour (juce::Label::textColourId, colours::text.withAlpha (0.88f));
-    label->setColour (juce::Label::backgroundColourId,
-                      linearBar ? juce::Colours::transparentBlack : background);
-    label->setColour (juce::Label::outlineColourId,
-                      slider.findColour (juce::Slider::textBoxOutlineColourId));
-    label->setColour (juce::TextEditor::textColourId,
-                      slider.findColour (juce::Slider::textBoxTextColourId));
-    label->setColour (juce::TextEditor::backgroundColourId,
-                      linearBar ? background.withAlpha (0.7f) : colours::panel);
-    label->setColour (juce::TextEditor::outlineColourId,
-                      slider.findColour (juce::Slider::textBoxOutlineColourId));
-    label->setColour (juce::TextEditor::highlightColourId,
-                      slider.findColour (juce::Slider::textBoxHighlightColourId));
-    label->setColour (juce::TextEditor::highlightedTextColourId, colours::text);
-    label->setColour (juce::TextEditor::focusedOutlineColourId, colours::accentBright);
+    auto* label = new ElectrySliderValueLabel();
     label->setJustificationType (juce::Justification::centred);
+    label->setKeyboardType (juce::TextInputTarget::decimalKeyboard);
+    label->setFont (juce::FontOptions (10.5f));
+    label->setWantsKeyboardFocus (true);
+    label->setEditable (false, true, false);
+    label->setColour (juce::Label::textColourId, slider.findColour (juce::Slider::textBoxTextColourId));
+    label->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+    label->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
+    label->onTextChange = [label, &slider]
+    {
+        if (const auto help = slider.getTooltip(); help.isNotEmpty())
+        {
+            const auto name = slider.getTitle().isNotEmpty() ? slider.getTitle() : slider.getName();
+            label->setTooltip (name.isNotEmpty() ? name + ". " + help : help);
+        }
+    };
     return label;
 }
 
 juce::Font ElectryLookAndFeel::getTextButtonFont (juce::TextButton&, int buttonHeight)
 {
-    return juce::Font (juce::FontOptions (
-        juce::jmin (12.0f, static_cast<float> (buttonHeight) * 0.6f),
-        juce::Font::bold)).withExtraKerningFactor (0.025f);
+    return juce::Font (juce::FontOptions (juce::jlimit (9.0f, 11.5f, buttonHeight * 0.42f),
+                                          juce::Font::bold));
 }
 
-std::unique_ptr<juce::FocusOutline> ElectryLookAndFeel::createFocusOutlineForComponent (
-    juce::Component&)
+std::unique_ptr<juce::FocusOutline> ElectryLookAndFeel::createFocusOutlineForComponent (juce::Component&)
 {
-    // Keep JUCE's native focus tracking and accessibility surface; replace
-    // only the stock yellow outline with the instrument's metal/ember finish.
-    struct MetalFocusOutline final : public juce::FocusOutline::OutlineWindowProperties
+    return {};
+}
+
+// ---------------------------------------------------------------------------
+// TextButton / ChoiceStrip / Knob / StatusDisplay
+// ---------------------------------------------------------------------------
+
+void ElectryTextButton::paintButton (juce::Graphics& graphics, bool isHighlighted, bool isDown)
+{
+    getLookAndFeel().drawButtonBackground (
+        graphics, *this, findColour (buttonColourId), isHighlighted, isDown);
+    getLookAndFeel().drawButtonText (graphics, *this, isHighlighted, isDown);
+}
+
+bool ElectryTextButton::keyPressed (const juce::KeyPress& key)
+{
+    if (onNavigation != nullptr && onNavigation (key))
+        return true;
+    if (key == juce::KeyPress::spaceKey)
     {
-        juce::Rectangle<int> getOutlineBounds (juce::Component& component) override
+        triggerClick();
+        return true;
+    }
+    return juce::TextButton::keyPressed (key);
+}
+
+ElectryChoiceStrip::ElectryChoiceStrip (juce::String title, juce::StringArray choices,
+                                        int maximumColumns, juce::String accessibilityTitle)
+    : titleText (std::move (title)), maxColumns (juce::jmax (1, maximumColumns))
+{
+    setTitle (accessibilityTitle.isNotEmpty() ? accessibilityTitle : titleText);
+    for (int i = 0; i < choices.size(); ++i)
+    {
+        auto b = std::make_unique<ElectryTextButton> (choices[i]);
+        b->setClickingTogglesState (false);
+        b->setWantsKeyboardFocus (true);
+        b->onClick = [this, i] { activateChoice (i); };
+        b->onNavigation = [this, i] (const juce::KeyPress& key) -> bool
         {
-            return component.getScreenBounds().expanded (1);
+            const int count = static_cast<int> (buttons.size());
+            if (count == 0)
+                return false;
+            int next = -1;
+            if (key == juce::KeyPress::leftKey || key == juce::KeyPress::upKey)
+                next = (i - 1 + count) % count;
+            else if (key == juce::KeyPress::rightKey || key == juce::KeyPress::downKey)
+                next = (i + 1) % count;
+            if (next < 0)
+                return false;
+            activateChoice (next);
+            buttons[static_cast<std::size_t> (next)]->grabKeyboardFocus();
+            return true;
+        };
+        addAndMakeVisible (*b);
+        buttons.push_back (std::move (b));
+    }
+    setSelectedIndex (0);
+}
+
+void ElectryChoiceStrip::setSelectedIndex (int newIndex)
+{
+    if (buttons.empty())
+        return;
+    selectedIndex = juce::jlimit (0, static_cast<int> (buttons.size()) - 1, newIndex);
+    for (int i = 0; i < static_cast<int> (buttons.size()); ++i)
+        buttons[static_cast<std::size_t> (i)]->setToggleState (
+            i == selectedIndex, juce::dontSendNotification);
+}
+
+void ElectryChoiceStrip::setTooltipText (const juce::String& text)
+{
+    for (auto& b : buttons)
+        b->setTooltip (text);
+}
+
+void ElectryChoiceStrip::setEnabledState (bool enabled)
+{
+    setEnabled (enabled);
+    for (auto& b : buttons)
+        b->setEnabled (enabled);
+}
+
+ElectryTextButton* ElectryChoiceStrip::buttonAt (int index) const noexcept
+{
+    if (index < 0 || index >= static_cast<int> (buttons.size()))
+        return nullptr;
+    return buttons[static_cast<std::size_t> (index)].get();
+}
+
+void ElectryChoiceStrip::activateChoice (int index)
+{
+    setSelectedIndex (index);
+    if (onChoice != nullptr)
+        onChoice (index);
+}
+
+std::unique_ptr<juce::AccessibilityHandler> ElectryChoiceStrip::createAccessibilityHandler()
+{
+    return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::group);
+}
+
+void ElectryChoiceStrip::paint (juce::Graphics& graphics)
+{
+    if (titleText.isNotEmpty())
+    {
+        graphics.setColour (colours::dimText);
+        graphics.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        graphics.drawText (titleText, getLocalBounds().removeFromTop (14),
+                           juce::Justification::centredLeft);
+    }
+}
+
+void ElectryChoiceStrip::resized()
+{
+    if (buttons.empty())
+        return;
+    auto area = getLocalBounds();
+    if (titleText.isNotEmpty())
+        area.removeFromTop (15);
+    const int count = static_cast<int> (buttons.size());
+    const int cols = juce::jmin (maxColumns, count);
+    const int rows = (count + cols - 1) / cols;
+    const int gap = 3;
+    const int rowH = juce::jmax (18, (area.getHeight() - gap * (rows - 1)) / rows);
+    for (int r = 0; r < rows; ++r)
+    {
+        const int rowCount = juce::jmin (cols, count - r * cols);
+        const int colW = juce::jmax (18, (area.getWidth() - gap * (cols - 1)) / cols);
+        const int y = area.getY() + r * (rowH + gap);
+        for (int c = 0; c < rowCount; ++c)
+        {
+            const int idx = r * cols + c;
+            buttons[static_cast<std::size_t> (idx)]->setBounds (
+                area.getX() + c * (colW + gap), y, colW, rowH);
+        }
+    }
+}
+
+ElectryKnob::ElectryKnob (juce::String name)
+{
+    setName (name);
+    slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 16);
+    slider.setTitle (name);
+    slider.setName (name);
+    slider.setWantsKeyboardFocus (true);
+    addAndMakeVisible (slider);
+
+    label.setText (std::move (name), juce::dontSendNotification);
+    label.setJustificationType (juce::Justification::centred);
+    label.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+    label.setColour (juce::Label::textColourId, colours::dimText);
+    label.setAccessible (false);
+    addAndMakeVisible (label);
+}
+
+void ElectryKnob::parentHierarchyChanged()
+{
+    slider.sendLookAndFeelChange();
+}
+
+void ElectryKnob::resized()
+{
+    auto area = getLocalBounds();
+    label.setBounds (area.removeFromTop (15));
+    slider.setBounds (area);
+}
+
+void ElectryStatusDisplay::setStatus (bool tele, int pickupPos, bool ampOn, int channel,
+                                      int activeVoices, int sympatheticStrings,
+                                      bool ready, double sampleRate, int midiMute,
+                                      bool scheduleRepaint)
+{
+    if (isTele == tele && pickup == pickupPos && amp == ampOn && ampChan == channel
+        && voices == activeVoices && sympathetic == sympatheticStrings
+        && isReady == ready && rate == sampleRate && mutePressure == midiMute)
+        return;
+    isTele = tele;
+    pickup = pickupPos;
+    amp = ampOn;
+    ampChan = channel;
+    voices = activeVoices;
+    sympathetic = sympatheticStrings;
+    isReady = ready;
+    rate = sampleRate;
+    mutePressure = midiMute;
+    if (scheduleRepaint)
+        repaint();
+}
+
+juce::String ElectryStatusDisplay::getStatusText() const
+{
+    if (! isReady && rate <= 0.0)
+        return "INITIALISING";
+    static constexpr std::array<const char*, 5> stratPos { "BRG", "B+M", "MID", "M+N", "NCK" };
+    static constexpr std::array<const char*, 3> telePos { "BRG", "B+N", "NCK" };
+    static constexpr std::array<const char*, 3> ampCh { "CLEAN", "OD", "DIST" };
+
+    juce::String text = isTele ? "TELE " : "STRAT ";
+    text += isTele ? telePos[static_cast<std::size_t> (juce::jlimit (0, 2, pickup))]
+                   : stratPos[static_cast<std::size_t> (juce::jlimit (0, 4, pickup))];
+    text += amp ? juce::String ("  |  AMP ") + ampCh[static_cast<std::size_t> (juce::jlimit (0, 2, ampChan))]
+                : juce::String ("  |  DI");
+    text += "  |  " + juce::String (voices) + (voices == 1 ? " STR" : " STRS");
+    if (sympathetic > 0)
+        text += " +" + juce::String (sympathetic) + " SYM";
+    if (mutePressure > 0)
+        text += "  |  PALM " + juce::String (juce::roundToInt (mutePressure / 1.27f)) + "%";
+    return text;
+}
+
+std::unique_ptr<juce::AccessibilityHandler> ElectryStatusDisplay::createAccessibilityHandler()
+{
+    return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText);
+}
+
+void ElectryStatusDisplay::paint (juce::Graphics& graphics)
+{
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    graphics.setColour (colours::ebony);
+    graphics.fillRoundedRectangle (r, 4.0f);
+    graphics.setColour (colours::panelOutline);
+    graphics.drawRoundedRectangle (r, 4.0f, 1.0f);
+    graphics.setColour (isReady ? colours::binding : colours::dimText);
+    graphics.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+    graphics.drawFittedText (getStatusText(), getLocalBounds().reduced (8, 2),
+                             juce::Justification::centred, 1, 0.8f);
+}
+
+// ---------------------------------------------------------------------------
+// Fretboard (6-string Strat/Tele live view)
+// ---------------------------------------------------------------------------
+
+ElectryFretboardDisplay::ElectryFretboardDisplay()
+{
+    setWantsKeyboardFocus (true);
+    setTitle ("Live six-string fretboard");
+    setTooltip ("Displays sounding strings, fretted pitches, and active pickup coils. Click a string to pluck its open pitch.");
+}
+
+void ElectryFretboardDisplay::setGuitarModel (bool tele, int pickupPosition, bool scheduleRepaint)
+{
+    if (teleModel == tele && pickupPos == pickupPosition)
+        return;
+    teleModel = tele;
+    pickupPos = pickupPosition;
+    if (scheduleRepaint)
+        repaint();
+}
+
+bool ElectryFretboardDisplay::refresh (const ElectryAudioProcessor& processor, float frameSeconds)
+{
+    bool moving = false;
+    const auto newSolo = processor.getSoloStringMask();
+    if (newSolo != soloMask)
+    {
+        soloMask = newSolo;
+        moving = true;
+    }
+
+    for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)
+    {
+        auto& row = rows[static_cast<std::size_t> (s)];
+        const auto next = processor.getStringDisplaySnapshot (s);
+        if (next.note != row.state.note || next.fret != row.state.fret
+            || next.sounding != row.state.sounding || next.driven != row.state.driven)
+        {
+            if ((next.driven && ! row.wasDriven) || (next.note >= 0 && next.note != row.state.note))
+                row.level = 1.0f;
+            moving = true;
+        }
+        row.wasDriven = next.driven;
+        row.state = next;
+
+        const float target = next.sounding ? (next.note >= 0 ? 0.65f : 0.30f) : 0.0f;
+        const float rate = target > row.level ? 24.0f : 3.5f;
+        const float alpha = 1.0f - std::exp (-rate * frameSeconds);
+        const float prevLevel = row.level;
+        row.level += alpha * (target - row.level);
+        if (row.level < 0.002f && target == 0.0f)
+            row.level = 0.0f;
+        if (std::abs (row.level - prevLevel) > 1.0e-4f || row.level > 0.01f)
+            moving = true;
+
+        row.phase = std::fmod (row.phase + frameSeconds * 42.0f + 0.15f * s, 6.2831853f);
+    }
+
+    updateAccessibilityTitle();
+    return moving;
+}
+
+void ElectryFretboardDisplay::updateAccessibilityTitle()
+{
+    int active = 0;
+    for (const auto& row : rows)
+        if (row.state.sounding)
+            ++active;
+    setDescription (juce::String (active) + " strings active on " + (teleModel ? "Telecaster" : "Stratocaster"));
+}
+
+int ElectryFretboardDisplay::stringAtY (float y) const noexcept
+{
+    const auto inner = getLocalBounds().toFloat().reduced (12.0f, 12.0f);
+    if (! inner.contains (inner.getCentreX(), y))
+        return -1;
+    // Top row = string 5 (high E), bottom row = string 0 (low E).
+    const float norm = (y - inner.getY()) / juce::jmax (1.0f, inner.getHeight());
+    const int row = juce::jlimit (0, ElectryAudioProcessor::stringCount - 1,
+                                  static_cast<int> (norm * ElectryAudioProcessor::stringCount));
+    return ElectryAudioProcessor::stringCount - 1 - row;
+}
+
+void ElectryFretboardDisplay::mouseMove (const juce::MouseEvent& event)
+{
+    const int s = stringAtY (event.position.y);
+    if (s != hoveredString)
+    {
+        hoveredString = s;
+        repaint();
+    }
+}
+
+void ElectryFretboardDisplay::mouseExit (const juce::MouseEvent&)
+{
+    if (hoveredString >= 0)
+    {
+        hoveredString = -1;
+        repaint();
+    }
+}
+
+void ElectryFretboardDisplay::mouseDown (const juce::MouseEvent& event)
+{
+    const int s = stringAtY (event.position.y);
+    if (s >= 0)
+        triggerString (s);
+}
+
+bool ElectryFretboardDisplay::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::upKey)
+    {
+        selectedString = selectedString < 0 ? 0 : juce::jmin (5, selectedString + 1);
+        repaint();
+        return true;
+    }
+    if (key == juce::KeyPress::downKey)
+    {
+        selectedString = selectedString < 0 ? 5 : juce::jmax (0, selectedString - 1);
+        repaint();
+        return true;
+    }
+    if ((key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey) && selectedString >= 0)
+    {
+        triggerString (selectedString);
+        return true;
+    }
+    return false;
+}
+
+void ElectryFretboardDisplay::triggerString (int stringIndex)
+{
+    selectedString = stringIndex;
+    if (onStringTrigger != nullptr)
+        onStringTrigger (stringIndex);
+    repaint();
+}
+
+std::unique_ptr<juce::AccessibilityHandler> ElectryFretboardDisplay::createAccessibilityHandler()
+{
+    return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::group);
+}
+
+void ElectryFretboardDisplay::paint (juce::Graphics& graphics)
+{
+    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    graphics.setColour (colours::rosewoodDark);
+    graphics.fillRoundedRectangle (bounds, 6.0f);
+    graphics.setColour (colours::panelOutline);
+    graphics.drawRoundedRectangle (bounds, 6.0f, 1.0f);
+
+    const float leftMargin = 46.0f;
+    const float bridgeWidth = 170.0f;
+    const auto neckArea = bounds.withTrimmedLeft (leftMargin).withTrimmedRight (bridgeWidth).reduced (0.0f, 8.0f);
+    const auto bridgeArea = bounds.withLeft (neckArea.getRight() + 4.0f).reduced (6.0f, 8.0f);
+
+    graphics.setGradientFill (juce::ColourGradient (
+        colours::rosewood.brighter (0.04f), neckArea.getX(), neckArea.getY(),
+        colours::rosewoodDark, neckArea.getX(), neckArea.getBottom(), false));
+    graphics.fillRoundedRectangle (neckArea, 3.0f);
+
+    // Fret positions (nut at x0 -> 21st fret).
+    constexpr int frets = electry::StratPerformer::frets;
+    auto fretX = [&] (int fret) -> float
+    {
+        const double ratio = 1.0 - std::pow (2.0, -static_cast<double> (fret) / 12.0);
+        const double maxRatio = 1.0 - std::pow (2.0, -static_cast<double> (frets) / 12.0);
+        return neckArea.getX() + static_cast<float> ((ratio / maxRatio) * neckArea.getWidth());
+    };
+
+    // Pearl dot inlays.
+    for (int f : { 3, 5, 7, 9, 12, 15, 17, 19, 21 })
+    {
+        const float cx = 0.5f * (fretX (f - 1) + fretX (f));
+        const float cy = neckArea.getCentreY();
+        graphics.setColour (colours::warmBone.withAlpha (0.28f));
+        if (f == 12)
+        {
+            graphics.fillEllipse (cx - 3.5f, cy - 22.0f, 7.0f, 7.0f);
+            graphics.fillEllipse (cx - 3.5f, cy + 15.0f, 7.0f, 7.0f);
+        }
+        else
+        {
+            graphics.fillEllipse (cx - 3.5f, cy - 3.5f, 7.0f, 7.0f);
+        }
+    }
+
+    // Nut and frets.
+    graphics.setColour (colours::warmBone);
+    graphics.fillRect (neckArea.getX() - 2.0f, neckArea.getY(), 4.0f, neckArea.getHeight());
+    for (int f = 1; f <= frets; ++f)
+    {
+        const float x = fretX (f);
+        graphics.setColour (colours::fretWire.withAlpha (0.65f));
+        graphics.drawLine (x, neckArea.getY(), x, neckArea.getBottom(), 1.1f);
+        if (f == 3 || f == 5 || f == 7 || f == 9 || f == 12 || f == 15 || f == 17 || f == 21)
+        {
+            graphics.setColour (colours::dimText.withAlpha (0.65f));
+            graphics.setFont (juce::FontOptions (8.5f));
+            graphics.drawText (juce::String (f), static_cast<int> (x - 10),
+                               static_cast<int> (bounds.getBottom() - 12), 20, 10,
+                               juce::Justification::centred);
+        }
+    }
+
+    // Pickup coils at bridge area.
+    const auto drawCoil = [&] (float xPos, float width, bool active, bool slanted)
+    {
+        const auto cr = juce::Rectangle<float> (xPos - width * 0.5f, bridgeArea.getY() + 6.0f,
+                                                width, bridgeArea.getHeight() - 12.0f);
+        juce::Path p;
+        p.addRoundedRectangle (cr, 4.0f);
+        if (slanted)
+            p.applyTransform (juce::AffineTransform::rotation (-0.16f, cr.getCentreX(), cr.getCentreY()));
+        graphics.setColour (active ? colours::accentDark.interpolatedWith (colours::ebony, 0.3f) : colours::ebony);
+        graphics.fillPath (p);
+        graphics.setColour (active ? colours::accentBright : colours::panelOutline);
+        graphics.strokePath (p, juce::PathStrokeType (active ? 1.5f : 0.9f));
+    };
+
+    const bool brgOn = pickupPos == 0 || pickupPos == 1 || (teleModel && pickupPos == 5);
+    const bool midOn = ! teleModel && (pickupPos == 1 || pickupPos == 2 || pickupPos == 3);
+    const bool nckOn = pickupPos == 4 || (! teleModel && pickupPos == 3) || (teleModel && pickupPos == 5);
+    drawCoil (bridgeArea.getX() + 34.0f, 18.0f, nckOn, false);
+    if (! teleModel)
+        drawCoil (bridgeArea.getX() + 78.0f, 18.0f, midOn, false);
+    drawCoil (bridgeArea.getRight() - 36.0f, 18.0f, brgOn, true);
+
+    static constexpr std::array<const char*, 6> stringLabels { "E2", "A2", "D3", "G3", "B3", "E4" };
+    for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)
+    {
+        const int visualRow = ElectryAudioProcessor::stringCount - 1 - s;
+        const float rowY = neckArea.getY()
+            + (static_cast<float> (visualRow) + 0.5f) * (neckArea.getHeight() / 6.0f);
+        const auto& row = rows[static_cast<std::size_t> (s)];
+        const bool soloed = ((soloMask >> s) & 1u) != 0;
+
+        graphics.setColour (soloed ? colours::soloKeys : colours::dimText);
+        graphics.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        graphics.drawText (stringLabels[static_cast<std::size_t> (s)],
+                           4, static_cast<int> (rowY - 7), 34, 14, juce::Justification::centred);
+
+        const float thickness = 2.6f - 0.30f * static_cast<float> (s);
+        const float startX = (row.state.sounding && row.state.note >= 0 && row.state.fret > 0)
+            ? fretX (row.state.fret) : neckArea.getX();
+        const float endX = bridgeArea.getRight() - 12.0f;
+
+        // Dead nut segment when fretted.
+        if (startX > neckArea.getX() + 1.0f)
+        {
+            graphics.setColour (colours::nickel.withAlpha (0.28f));
+            graphics.drawLine (neckArea.getX(), rowY, startX, rowY, thickness * 0.7f);
         }
 
-        void drawOutline (juce::Graphics& graphics, int width, int height) override
+        const float vibAmp = row.level * (s == hoveredString ? 2.4f : 1.9f);
+        const auto strCol = soloed ? colours::soloKeys
+            : (row.state.note >= 0 ? colours::accentBright
+                                   : (row.state.sounding ? colours::sympatheticRing : colours::nickel.withAlpha (0.62f)));
+        if (vibAmp > 0.08f)
         {
-            const auto bounds = juce::Rectangle<int> (0, 0, width, height)
-                .toFloat().reduced (0.85f);
-            const auto cut = juce::jmin (3.0f, bounds.getHeight() * 0.18f);
-            juce::Path shape;
-            shape.startNewSubPath (bounds.getX() + cut, bounds.getY());
-            shape.lineTo (bounds.getRight() - cut, bounds.getY());
-            shape.lineTo (bounds.getRight(), bounds.getY() + cut);
-            shape.lineTo (bounds.getRight(), bounds.getBottom() - cut);
-            shape.lineTo (bounds.getRight() - cut, bounds.getBottom());
-            shape.lineTo (bounds.getX() + cut, bounds.getBottom());
-            shape.lineTo (bounds.getX(), bounds.getBottom() - cut);
-            shape.lineTo (bounds.getX(), bounds.getY() + cut);
-            shape.closeSubPath();
-            graphics.setColour (colours::binding.withAlpha (0.95f));
-            graphics.strokePath (shape, juce::PathStrokeType (1.5f));
-            const float markWidth = juce::jmin (12.0f, bounds.getWidth() * 0.25f);
-            graphics.setColour (colours::accentBright.withAlpha (0.88f));
-            graphics.drawLine (bounds.getCentreX() - markWidth * 0.5f, bounds.getBottom(),
-                               bounds.getCentreX() + markWidth * 0.5f, bounds.getBottom(), 1.5f);
+            juce::Path wave;
+            wave.startNewSubPath (startX, rowY);
+            constexpr int segs = 24;
+            for (int k = 1; k <= segs; ++k)
+            {
+                const float t = static_cast<float> (k) / segs;
+                const float env = std::sin (t * 3.1415926f);
+                const float dy = vibAmp * env * std::sin (row.phase + t * 9.42f);
+                wave.lineTo (startX + t * (endX - startX), rowY + dy);
+            }
+            graphics.setColour (strCol.withAlpha (0.30f * row.level));
+            graphics.strokePath (wave, juce::PathStrokeType (thickness + 2.5f));
+            graphics.setColour (strCol);
+            graphics.strokePath (wave, juce::PathStrokeType (thickness));
         }
-    };
-    return std::make_unique<juce::FocusOutline> (std::make_unique<MetalFocusOutline>());
+        else
+        {
+            graphics.setColour (strCol);
+            graphics.drawLine (startX, rowY, endX, rowY, thickness);
+        }
+
+        // Fretted finger marker & pitch badge.
+        if (row.state.note >= 0)
+        {
+            const float markerX = row.state.fret > 0
+                ? 0.5f * (fretX (row.state.fret - 1) + fretX (row.state.fret))
+                : neckArea.getX() + 8.0f;
+            graphics.setColour (colours::accentBright);
+            graphics.fillEllipse (markerX - 6.0f, rowY - 6.0f, 12.0f, 12.0f);
+            graphics.setColour (colours::background);
+            graphics.setFont (juce::FontOptions (8.0f, juce::Font::bold));
+            graphics.drawText (midiNoteName (row.state.note),
+                               static_cast<int> (markerX - 12), static_cast<int> (rowY - 6),
+                               24, 12, juce::Justification::centred);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -728,1745 +963,625 @@ std::unique_ptr<juce::FocusOutline> ElectryLookAndFeel::createFocusOutlineForCom
 // ---------------------------------------------------------------------------
 
 ElectryKeyboardComponent::ElectryKeyboardComponent (juce::MidiKeyboardState& state)
-    : MidiKeyboardComponent (state, horizontalKeyboard)
+    : juce::MidiKeyboardComponent (state, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
+    setAvailableRange (firstKeyboardNote, lastKeyboardNote);
+    setScrollButtonsVisible (false);
+    setWantsKeyboardFocus (true);
+    setKeyWidth (25.0f);
+    setBlackNoteLengthProportion (0.62f);
+    setLowestVisibleKey (firstKeyboardNote);
 }
 
-void ElectryKeyboardComponent::setSelectedKeyswitches (int pickIndex,
-                                                       int styleIndex)
+void ElectryKeyboardComponent::setStateDisplay (int strokeIdx, int articulationIdx,
+                                                bool dampDown, bool fingerPluck,
+                                                std::uint8_t soloMask)
 {
-    const auto pickCount = electry::ElectryEngine::pickStyleKeyswitchCount;
-    const auto clampedPick = juce::jlimit (0, pickCount - 1, pickIndex);
-    const auto clampedStyle = juce::jlimit (
-        0, electry::ElectryEngine::playStyleKeyswitchCount - 1, styleIndex);
-    if (selectedPickIndex == clampedPick && selectedStyleIndex == clampedStyle)
+    if (selectedStroke == strokeIdx && selectedArticulation == articulationIdx
+        && dampActive == dampDown && fingersActive == fingerPluck
+        && activeSoloMask == soloMask)
         return;
-
-    selectedPickIndex = clampedPick;
-    selectedStyleIndex = clampedStyle;
+    selectedStroke = strokeIdx;
+    selectedArticulation = articulationIdx;
+    dampActive = dampDown;
+    fingersActive = fingerPluck;
+    activeSoloMask = soloMask;
     repaint();
 }
 
-void ElectryKeyboardComponent::setSoloStringMask (std::uint8_t mask)
+void ElectryKeyboardComponent::drawWhiteNote (int midiNoteNumber, juce::Graphics& graphics,
+                                              juce::Rectangle<float> area,
+                                              bool isDown, bool isOver,
+                                              juce::Colour lineColour, juce::Colour textColour)
 {
-    if (activeSoloMask == mask)
+    KeyFunctionBadge badge;
+    if (badgeForMidiNote (midiNoteNumber, selectedStroke, selectedArticulation,
+                          dampActive, fingersActive, activeSoloMask, badge))
+    {
+        auto c = badge.selected ? badge.colour.interpolatedWith (colours::warmBone, 0.25f)
+                                : colours::rosewood.interpolatedWith (badge.colour, 0.16f);
+        if (isDown) c = badge.colour;
+        else if (isOver) c = c.brighter (0.12f);
+        graphics.setColour (c);
+        graphics.fillRect (area);
+        graphics.setColour (lineColour);
+        graphics.drawRect (area, 0.7f);
+        drawFunctionDecoration (graphics, area, badge.text, badge.selected, false, badge.colour);
         return;
-    activeSoloMask = mask;
-    repaint();
+    }
+
+    if (midiNoteNumber < electry::StratPerformer::lowestNote)
+    {
+        graphics.setColour (colours::panel);
+        graphics.fillRect (area);
+        graphics.setColour (lineColour);
+        graphics.drawRect (area, 0.7f);
+        return;
+    }
+
+    juce::MidiKeyboardComponent::drawWhiteNote (midiNoteNumber, graphics, area,
+                                                isDown, isOver, lineColour, textColour);
 }
 
-bool ElectryKeyboardComponent::isKeyswitchSelected (int keyswitchIndex) const noexcept
+void ElectryKeyboardComponent::drawBlackNote (int midiNoteNumber, juce::Graphics& graphics,
+                                              juce::Rectangle<float> area,
+                                              bool isDown, bool isOver,
+                                              juce::Colour noteFillColour)
 {
-    const auto pickCount = electry::ElectryEngine::pickStyleKeyswitchCount;
-    return keyswitchIndex < pickCount
-        ? keyswitchIndex == selectedPickIndex
-        : keyswitchIndex - pickCount == selectedStyleIndex;
-}
+    KeyFunctionBadge badge;
+    if (badgeForMidiNote (midiNoteNumber, selectedStroke, selectedArticulation,
+                          dampActive, fingersActive, activeSoloMask, badge))
+    {
+        auto c = badge.selected ? badge.colour.interpolatedWith (colours::ebony, 0.35f)
+                                : colours::keyswitchBlack;
+        if (isDown) c = badge.colour;
+        else if (isOver) c = c.brighter (0.14f);
+        graphics.setColour (c);
+        graphics.fillRect (area);
+        graphics.setColour (colours::ebony);
+        graphics.drawRect (area, 0.8f);
+        drawFunctionDecoration (graphics, area, badge.text, badge.selected, true, badge.colour);
+        return;
+    }
 
-bool ElectryKeyboardComponent::isSoloStringSelected (int stringIndex) const noexcept
-{
-    return stringIndex >= 0 && stringIndex < electry::ElectryEngine::stringCount
-        && (activeSoloMask & (1u << stringIndex)) != 0;
+    if (midiNoteNumber < electry::StratPerformer::lowestNote)
+    {
+        graphics.setColour (colours::ebony.withAlpha (0.65f));
+        graphics.fillRect (area);
+        return;
+    }
+
+    juce::MidiKeyboardComponent::drawBlackNote (midiNoteNumber, graphics, area,
+                                                isDown, isOver, noteFillColour);
 }
 
 juce::String ElectryKeyboardComponent::getWhiteNoteText (int midiNoteNumber)
 {
-    if (isKeyswitch (midiNoteNumber) || isSoloStringKeyswitch (midiNoteNumber)
-        || isSoloClearKeyswitch (midiNoteNumber) || isDeadZoneNote (midiNoteNumber))
-        return {};
-
-    if (midiNoteNumber == firstPlayableNote || midiNoteNumber % 12 == 0)
-        return juce::MidiMessage::getMidiNoteName (
-            midiNoteNumber, true, true, getOctaveForMiddleC());
-
+    if (midiNoteNumber == 40) return "E2";
+    if (midiNoteNumber == 60) return "C4";
+    if (midiNoteNumber == 76) return "E5";
     return {};
-}
-
-void ElectryKeyboardComponent::drawWhiteNote (
-    int midiNoteNumber, juce::Graphics& graphics, juce::Rectangle<float> area,
-    bool isDown, bool isOver, juce::Colour lineColour, juce::Colour textColour)
-{
-    juce::ignoreUnused (lineColour, textColour);
-    const bool keyswitch = isKeyswitch (midiNoteNumber);
-    const bool tremoloGesture = isTremoloGesture (midiNoteNumber);
-    const bool soloKey = isSoloStringKeyswitch (midiNoteNumber);
-    const bool soloClr = isSoloClearKeyswitch (midiNoteNumber);
-    const bool deadZone = isDeadZoneNote (midiNoteNumber);
-    const bool functionKey = keyswitch || tremoloGesture || soloKey || soloClr;
-    const int soloIndex = soloKey
-        ? midiNoteNumber - electry::ElectryEngine::firstMidiSoloStringNote : -1;
-    const bool soloSelected = soloKey && isSoloStringSelected (soloIndex);
-    const bool selected = soloSelected || (keyswitch
-        && isKeyswitchSelected (midiNoteNumber - firstKeyboardNote));
-    const auto groupColour = functionKeyColour (midiNoteNumber);
-
-    // Group tint remains visible even when no key in that group is active.
-    // The pitched range retains its familiar ivory/black piano silhouette.
-    const auto face = deadZone ? colours::ebony.brighter (0.035f)
-                    : functionKey ? colours::rosewood.interpolatedWith (
-                        groupColour, selected ? 0.34f : 0.19f)
-                    : colours::warmBone;
-    graphics.setGradientFill ({ face.brighter (functionKey ? 0.04f : 0.10f),
-                                area.getCentreX(), area.getY(),
-                                face.darker (functionKey ? 0.16f : 0.055f),
-                                area.getCentreX(), area.getBottom(), false });
-    graphics.fillRect (area);
-    if (isOver && ! deadZone)
-    {
-        graphics.setColour (groupColour.withAlpha (functionKey ? 0.12f : 0.08f));
-        graphics.fillRect (area);
-    }
-    if (isDown && ! deadZone)
-    {
-        graphics.setColour (functionKey ? groupColour.withAlpha (0.24f)
-                                       : colours::accent.withAlpha (0.38f));
-        graphics.fillRect (area);
-    }
-    graphics.setColour (colours::ebony.withAlpha (functionKey ? 0.95f : 0.70f));
-    graphics.fillRect (area.withRight (area.getX() + 0.8f));
-    graphics.setColour (juce::Colours::white.withAlpha (functionKey ? 0.06f : 0.34f));
-    graphics.fillRect (area.withTrimmedLeft (1.0f).withHeight (0.8f));
-    graphics.setColour (colours::ebony.withAlpha (functionKey ? 0.50f : 0.16f));
-    graphics.fillRect (area.withTop (area.getBottom() - 3.0f));
-
-    if (functionKey || (isDown && ! deadZone))
-    {
-        graphics.setColour (groupColour.withAlpha (selected || isDown ? 1.0f : 0.45f));
-        graphics.fillRect (area.reduced (1.0f, 0.0f).withTop (area.getBottom() - 3.0f));
-    }
-
-    if (keyswitch)
-        drawKeyswitchDecoration (graphics, area, midiNoteNumber - firstKeyboardNote,
-                                 selected, false);
-    else if (tremoloGesture)
-        drawTremoloDecoration (graphics, area, isDown);
-    else if (soloKey)
-        drawSoloDecoration (graphics, area, soloIndex, soloSelected, false);
-    else if (soloClr)
-        drawSoloClearDecoration (graphics, area, false, isDown);
-    else if (! deadZone)
-    {
-        graphics.setColour (colours::ebony.withAlpha (0.85f));
-        graphics.setFont (juce::FontOptions (9.0f, juce::Font::bold));
-        graphics.drawFittedText (getWhiteNoteText (midiNoteNumber),
-            area.withTop (area.getBottom() - 20.0f).reduced (1.0f, 2.0f)
-                .getSmallestIntegerContainer(), juce::Justification::centred, 1, 0.75f);
-    }
-
-    if (midiNoteNumber == firstPlayableNote)
-    {
-        graphics.setColour (colours::accent);
-        graphics.fillRect (area.withWidth (2.0f));
-    }
-}
-
-void ElectryKeyboardComponent::drawBlackNote (
-    int midiNoteNumber, juce::Graphics& graphics, juce::Rectangle<float> area,
-    bool isDown, bool isOver, juce::Colour noteFillColour)
-{
-    juce::ignoreUnused (noteFillColour);
-    const bool keyswitch = isKeyswitch (midiNoteNumber);
-    const bool vibratoGesture = isVibratoGesture (midiNoteNumber);
-    const bool soloKey = isSoloStringKeyswitch (midiNoteNumber);
-    const bool soloClr = isSoloClearKeyswitch (midiNoteNumber);
-    const bool deadZone = isDeadZoneNote (midiNoteNumber);
-    const bool functionKey = keyswitch || vibratoGesture || soloKey || soloClr;
-    const int soloIndex = soloKey
-        ? midiNoteNumber - electry::ElectryEngine::firstMidiSoloStringNote : -1;
-    const bool soloSelected = soloKey && isSoloStringSelected (soloIndex);
-    const bool selected = soloSelected || (keyswitch
-        && isKeyswitchSelected (midiNoteNumber - firstKeyboardNote));
-    const auto groupColour = functionKeyColour (midiNoteNumber);
-    const auto face = functionKey
-        ? colours::rosewoodDark.interpolatedWith (groupColour, selected ? 0.27f : 0.16f)
-        : colours::rosewoodDark;
-
-    graphics.setColour (juce::Colours::black.withAlpha (0.42f));
-    graphics.fillRect (area.translated (1.2f, 2.0f));
-    graphics.setGradientFill ({ face.brighter (0.07f),
-                                area.getCentreX(), area.getY(),
-                                functionKey ? face.darker (0.24f) : colours::ebony,
-                                area.getCentreX(), area.getBottom(), false });
-    graphics.fillRect (area);
-    // The bevel is confined to the front lip so adjacent raised keys remain
-    // clearly distinct without glossy highlights over the function labels.
-    graphics.setColour (colours::nickel.withAlpha (deadZone ? 0.04f : 0.11f));
-    graphics.fillRect (area.reduced (1.0f, 0.0f)
-                          .withTop (area.getBottom() - 5.0f));
-    if (isOver && ! deadZone)
-    {
-        graphics.setColour (groupColour.withAlpha (0.12f));
-        graphics.fillRect (area);
-    }
-    if (isDown && ! deadZone)
-    {
-        graphics.setColour (functionKey ? groupColour.withAlpha (0.28f)
-                                       : colours::accentDark.withAlpha (0.84f));
-        graphics.fillRect (area);
-    }
-    graphics.setColour (colours::nickel.withAlpha (deadZone ? 0.08f : 0.26f));
-    graphics.drawLine (area.getX() + 0.6f, area.getY(),
-                       area.getX() + 0.6f, area.getBottom() - 1.0f, 0.6f);
-    if (functionKey || (isDown && ! deadZone))
-    {
-        graphics.setColour (groupColour.withAlpha (selected || isDown ? 1.0f : 0.50f));
-        graphics.fillRect (area.reduced (0.6f, 0.0f)
-                              .withTop (area.getBottom() - 2.0f));
-    }
-
-    if (keyswitch)
-        drawKeyswitchDecoration (graphics, area, midiNoteNumber - firstKeyboardNote,
-                                 selected, true);
-    else if (vibratoGesture)
-        drawVibratoDecoration (graphics, area, isDown);
-    else if (soloKey)
-        drawSoloDecoration (graphics, area, soloIndex, soloSelected, true);
-    else if (soloClr)
-        drawSoloClearDecoration (graphics, area, true, isDown);
-}
-
-// ---------------------------------------------------------------------------
-// Choice strip
-// ---------------------------------------------------------------------------
-
-void ElectryTextButton::paintButton (juce::Graphics& graphics,
-                                     bool isHighlighted, bool isDown)
-{
-    // Draw disabled materials and text at their individual contrast levels.
-    juce::TextButton::paintButton (graphics, isHighlighted, isDown);
-}
-
-bool ElectryTextButton::keyPressed (const juce::KeyPress& key)
-{
-    if (isEnabled() && onNavigation != nullptr
-        && (key.isKeyCode (juce::KeyPress::leftKey)
-            || key.isKeyCode (juce::KeyPress::rightKey)
-            || key.isKeyCode (juce::KeyPress::upKey)
-            || key.isKeyCode (juce::KeyPress::downKey)))
-        return onNavigation (key);
-
-    return juce::TextButton::keyPressed (
-        key.isKeyCode (juce::KeyPress::spaceKey)
-            ? juce::KeyPress { juce::KeyPress::returnKey }
-            : key);
-}
-
-ElectryChoiceStrip::ElectryChoiceStrip (juce::String title,
-                                        juce::StringArray choices,
-                                        int maximumColumns,
-                                        juce::String accessibilityTitle)
-    : titleText (std::move (title)),
-      maxColumns (juce::jmax (1, maximumColumns))
-{
-    const auto choiceContext = accessibilityTitle.isNotEmpty()
-        ? std::move (accessibilityTitle)
-        : titleText;
-    setTitle (choiceContext);
-
-    for (int index = 0; index < choices.size(); ++index)
-    {
-        auto button = std::make_unique<ElectryTextButton> (choices[index]);
-        button->setTitle (choiceContext + ": " + choices[index]);
-        button->setClickingTogglesState (true);
-        button->setRadioGroupId (1, juce::dontSendNotification);
-        button->setHasFocusOutline (true);
-        button->onClick = [this, index]
-        {
-            activateChoice (index);
-        };
-        button->onNavigation = [this, index] (const juce::KeyPress& key)
-        {
-            const auto count = static_cast<int> (buttons.size());
-            if (count < 2)
-                return false;
-
-            const int direction = key.isKeyCode (juce::KeyPress::leftKey)
-                               || key.isKeyCode (juce::KeyPress::upKey)
-                ? -1 : 1;
-            int next = index;
-            for (int attempt = 1; attempt < count; ++attempt)
-            {
-                next = (next + direction + count) % count;
-                if (buttons[static_cast<std::size_t> (next)]->isEnabled())
-                {
-                    activateChoice (next);
-                    return true;
-                }
-            }
-            return false;
-        };
-        addAndMakeVisible (*button);
-        buttons.push_back (std::move (button));
-    }
-    if (! buttons.empty())
-        setSelectedIndex (0);
-}
-
-std::unique_ptr<juce::AccessibilityHandler>
-ElectryChoiceStrip::createAccessibilityHandler()
-{
-    return std::make_unique<juce::AccessibilityHandler> (
-        *this, juce::AccessibilityRole::group);
-}
-
-void ElectryChoiceStrip::activateChoice (int index)
-{
-    if (index < 0 || index >= static_cast<int> (buttons.size()))
-        return;
-
-    auto& target = *buttons[static_cast<std::size_t> (index)];
-    if (! target.isEnabled())
-        return;
-
-    setSelectedIndex (index);
-    if (target.isShowing())
-        target.grabKeyboardFocus();
-    if (onChoice != nullptr)
-        onChoice (index);
-}
-
-void ElectryChoiceStrip::setSelectedIndex (int newIndex)
-{
-    selectedIndex = juce::jlimit (0, static_cast<int> (buttons.size()) - 1, newIndex);
-    for (int index = 0; index < static_cast<int> (buttons.size()); ++index)
-    {
-        auto& button = *buttons[static_cast<std::size_t> (index)];
-        const bool selected = index == selectedIndex;
-        button.setToggleState (selected, juce::dontSendNotification);
-        button.setWantsKeyboardFocus (selected);
-    }
-}
-
-void ElectryChoiceStrip::setTooltipText (const juce::String& text)
-{
-    for (auto& button : buttons)
-        button->setTooltip (text);
-}
-
-void ElectryChoiceStrip::paint (juce::Graphics& graphics)
-{
-    if (titleText.isEmpty())
-        return;
-
-    graphics.setColour (colours::dimText.withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
-    graphics.setFont (juce::Font (juce::FontOptions (10.8f, juce::Font::bold))
-                          .withExtraKerningFactor (0.07f));
-    graphics.drawFittedText (titleText,
-                             getLocalBounds().removeFromTop (17).reduced (3, 0),
-                             juce::Justification::centredLeft, 1, 0.94f);
-}
-
-void ElectryChoiceStrip::resized()
-{
-    auto area = getLocalBounds();
-    if (titleText.isNotEmpty())
-        area.removeFromTop (19);
-    if (buttons.empty())
-        return;
-
-    constexpr int gap = 4;
-    const int buttonCount = static_cast<int> (buttons.size());
-    const int rowCount = (buttonCount + maxColumns - 1) / maxColumns;
-    const int usableHeight = juce::jmax (0, area.getHeight() - gap * (rowCount - 1));
-
-    for (int index = 0; index < buttonCount; ++index)
-    {
-        const int row = index / maxColumns;
-        const int firstInRow = row * maxColumns;
-        const int columnsInRow = juce::jmin (maxColumns, buttonCount - firstInRow);
-        const int usableWidth = juce::jmax (0,
-            area.getWidth() - gap * (columnsInRow - 1));
-        const int column = index - firstInRow;
-        // Divide edge positions, rather than truncating each button's size,
-        // so every row closes cleanly against its panel at any host scale.
-        const int left = column * usableWidth / columnsInRow + column * gap;
-        const int right = (column + 1) * usableWidth / columnsInRow + column * gap;
-        const int top = row * usableHeight / rowCount + row * gap;
-        const int bottom = (row + 1) * usableHeight / rowCount + row * gap;
-        buttons[static_cast<std::size_t> (index)]->setBounds (
-            area.getX() + left, area.getY() + top, right - left, bottom - top);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Knob
-// ---------------------------------------------------------------------------
-
-ElectryKnob::ElectryKnob (juce::String name)
-{
-    setName (name + " control");
-    slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 78, 20);
-    slider.setName (name);
-    slider.setTitle (name);
-    slider.setWantsKeyboardFocus (true);
-    slider.setHasFocusOutline (true);
-    addAndMakeVisible (slider);
-
-    label.setText (name, juce::dontSendNotification);
-    label.setJustificationType (juce::Justification::centred);
-    label.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-    label.setColour (juce::Label::textColourId, colours::dimText);
-    label.getProperties().set ("electryControlCaption", true);
-    label.setMinimumHorizontalScale (0.94f);
-    label.setAccessible (false);
-    addAndMakeVisible (label);
-}
-
-void ElectryKnob::parentHierarchyChanged()
-{
-    // The slider is constructed before this knob joins the editor. JUCE does
-    // not recreate its text box merely because the inherited LookAndFeel
-    // changed with that parent, so install the instrument's editable label
-    // now rather than depending on a later text-box width change to do it.
-    slider.lookAndFeelChanged();
-}
-
-void ElectryKnob::resized()
-{
-    const auto visualWeight = static_cast<float> (
-        slider.getProperties().getWithDefault (visualWeightProperty, 0.82f));
-    const bool compact = visualWeight < compactKnobWeight;
-    const bool hero = visualWeight >= 0.9f;
-
-    auto area = getLocalBounds();
-    constexpr int labelHeight = 26;
-    label.setFont (juce::Font (juce::FontOptions (
-        hero ? 11.5f : (compact ? 10.5f : 11.0f), juce::Font::bold))
-                       .withExtraKerningFactor (0.025f));
-    label.setColour (juce::Label::textColourId,
-                     hero ? colours::binding : colours::dimText);
-    label.setBounds (area.removeFromTop (labelHeight).reduced (2, 0));
-    area.removeFromTop (2);
-    slider.setTextBoxStyle (
-        juce::Slider::TextBoxBelow, false,
-        juce::jlimit (48, hero ? 88 : 78, juce::jmax (48, getWidth() - 4)),
-        20);
-    slider.setBounds (area);
-}
-
-// ---------------------------------------------------------------------------
-// Status display
-// ---------------------------------------------------------------------------
-
-void ElectryStatusDisplay::setStatus (int activeVoices, int sympatheticStrings,
-                                      bool ready, double sampleRate,
-                                      int midiMutePressure, int vibratoGesture,
-                                      int tremoloGesture,
-                                      bool scheduleRepaint)
-{
-    midiMutePressure = juce::jlimit (0, 127, midiMutePressure);
-    vibratoGesture = juce::jlimit (0, 127, vibratoGesture);
-    tremoloGesture = juce::jlimit (0, 127, tremoloGesture);
-    if (voices == activeVoices && sympathetic == sympatheticStrings
-        && isReady == ready && juce::approximatelyEqual (rate, sampleRate)
-        && mutePressure == midiMutePressure && vibrato == vibratoGesture
-        && tremolo == tremoloGesture)
-        return;
-    voices = activeVoices;
-    sympathetic = sympatheticStrings;
-    isReady = ready;
-    rate = sampleRate;
-    mutePressure = midiMutePressure;
-    vibrato = vibratoGesture;
-    tremolo = tremoloGesture;
-    const auto status = getStatusText();
-    if (status != getTitle())
-    {
-        setTitle (status);
-        if (auto* handler = getAccessibilityHandler())
-            handler->notifyAccessibilityEvent (juce::AccessibilityEvent::titleChanged);
-    }
-    if (scheduleRepaint)
-        repaint();
-}
-
-juce::String ElectryStatusDisplay::getStatusText() const
-{
-    if (! isReady)
-        return "ENGINE STANDBY";
-
-    juce::String status = juce::String (voices)
-                        + (voices == 1 ? " STRING" : " STRINGS");
-    if (sympathetic > 0)
-        status += " +" + juce::String (sympathetic) + " RING";
-    if (vibrato > 0)
-        status += "  |  VIB " + juce::String (juce::roundToInt (
-            100.0f * static_cast<float> (vibrato) / 127.0f)) + "%";
-    if (tremolo > 0)
-        status += "  |  TRM " + juce::String (juce::roundToInt (
-            100.0f * static_cast<float> (tremolo) / 127.0f)) + "%";
-    if (vibrato == 0 && tremolo == 0)
-    {
-        if (mutePressure > 0)
-            status += "  |  CC2 MUTE +" + juce::String (juce::roundToInt (
-                100.0f * static_cast<float> (mutePressure) / 127.0f)) + "%";
-        else if (rate > 0.0)
-            status += "  |  " + juce::String (rate / 1000.0, 1) + " kHz";
-    }
-    return status;
-}
-
-std::unique_ptr<juce::AccessibilityHandler>
-ElectryStatusDisplay::createAccessibilityHandler()
-{
-    return std::make_unique<juce::AccessibilityHandler> (
-        *this, juce::AccessibilityRole::staticText);
-}
-
-void ElectryStatusDisplay::paint (juce::Graphics& graphics)
-{
-    auto bounds = getLocalBounds().toFloat();
-    graphics.setColour (colours::background.withAlpha (0.72f));
-    graphics.fillRoundedRectangle (bounds, 3.5f);
-    graphics.setColour (colours::panelOutline.withAlpha (0.40f));
-    graphics.drawRoundedRectangle (bounds.reduced (0.5f), 3.5f, 0.8f);
-
-    graphics.setColour (isReady ? colours::accentBright : colours::dimText);
-    graphics.fillEllipse (11.0f, bounds.getCentreY() - 1.8f, 3.6f, 3.6f);
-    graphics.setColour (isReady ? colours::binding : colours::dimText);
-    graphics.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-    graphics.drawFittedText (getStatusText(),
-                             getLocalBounds().withTrimmedLeft (23)
-                                 .withTrimmedRight (10).reduced (0, 1),
-                             juce::Justification::centredLeft, 1, 0.72f);
-}
-
-// ---------------------------------------------------------------------------
-// Fretboard display
-// ---------------------------------------------------------------------------
-
-ElectryFretboardDisplay::ElectryFretboardDisplay()
-{
-    setInterceptsMouseClicks (true, false);
-    setName ("Fretboard display");
-    setWantsKeyboardFocus (true);
-    setMouseClickGrabsKeyboardFocus (true);
-    setHasFocusOutline (true);
-    setHelpText ("Use Up and Down or number keys 1 through 8 to select a "
-                 "physical string, then press Space or Return to repick it.");
-    setTooltip ("Click any held string row, or use Up/Down or 1-8 then "
-                "Space/Return, for one hard repick. Host MIDI "
-                "E7 through B7 provides the same eight-string trigger lane "
-                "with velocity control.");
-    selectString (0);
-}
-
-void ElectryFretboardDisplay::selectString (int stringIndex)
-{
-    const int next = juce::jlimit (
-        0, electry::ElectryEngine::stringCount - 1, stringIndex);
-    if (next == selectedString)
-        return;
-
-    selectedString = next;
-    updateAccessibilityTitle();
-    repaint();
-}
-
-void ElectryFretboardDisplay::updateAccessibilityTitle()
-{
-    if (selectedString < 0
-        || selectedString >= electry::ElectryEngine::stringCount)
-        return;
-
-    const auto& state = rows[static_cast<std::size_t> (selectedString)].state;
-    juce::String title = juce::String ("Live fretboard: physical string ")
-                       + juce::String (
-                           electry::ElectryEngine::stringCount - selectedString)
-                       + " selected, ";
-    if (state.sounding)
-    {
-        if (state.fret == 0)
-            title += "open ";
-        else if (state.fret > 0)
-            title += "fret " + juce::String (state.fret) + " ";
-        if (state.midiNote >= 0)
-            title += juce::MidiMessage::getMidiNoteName (
-                state.midiNote, true, true, 4) + ", ";
-        title += (state.strokeUp ? "upstroke, " : "downstroke, ");
-        // `sounding` also covers a MIDI-held string whose delayed attack has
-        // not begun or whose voice has already retired. "Held" is the exact
-        // invariant and does not promise audible output in either case.
-        title += (state.releasing ? "releasing" : "held");
-    }
-    else if (state.sympathetic)
-    {
-        if (state.midiNote >= 0)
-            title += "open " + juce::MidiMessage::getMidiNoteName (
-                state.midiNote, true, true, 4) + ", ";
-        title += "sympathetic ring";
-    }
-    else
-    {
-        title += "silent";
-    }
-    title += ".";
-    setTitle (title);
-    if (auto* handler = getAccessibilityHandler())
-        handler->notifyAccessibilityEvent (juce::AccessibilityEvent::titleChanged);
-}
-
-int ElectryFretboardDisplay::stringAtY (float y) const noexcept
-{
-    const auto height = static_cast<float> (getHeight());
-    if (height <= 0.0f || y < 0.0f || y >= height)
-        return -1;
-
-    constexpr float inset = 0.085f;
-    const auto first = electry::visuals::stringRowFraction (
-        0, electry::ElectryEngine::stringCount, inset);
-    const auto second = electry::visuals::stringRowFraction (
-        1, electry::ElectryEngine::stringCount, inset);
-    const auto spacing = second - first;
-    const auto fraction = y / height;
-    const int stringIndex = juce::roundToInt ((fraction - first) / spacing);
-    if (stringIndex < 0
-        || stringIndex >= electry::ElectryEngine::stringCount)
-        return -1;
-
-    const auto row = electry::visuals::stringRowFraction (
-        stringIndex, electry::ElectryEngine::stringCount, inset);
-    return std::abs (fraction - row) <= spacing * 0.48f ? stringIndex : -1;
-}
-
-void ElectryFretboardDisplay::mouseMove (const juce::MouseEvent& event)
-{
-    const int next = stringAtY (event.position.y);
-    if (next == hoveredString)
-        return;
-
-    hoveredString = next;
-    setMouseCursor (next >= 0 ? juce::MouseCursor::PointingHandCursor
-                              : juce::MouseCursor::NormalCursor);
-    repaint();
-}
-
-void ElectryFretboardDisplay::mouseExit (const juce::MouseEvent&)
-{
-    if (hoveredString < 0)
-        return;
-
-    hoveredString = -1;
-    setMouseCursor (juce::MouseCursor::NormalCursor);
-    repaint();
-}
-
-void ElectryFretboardDisplay::mouseDown (const juce::MouseEvent& event)
-{
-    if (! event.mods.isLeftButtonDown())
-        return;
-
-    const int stringIndex = stringAtY (event.position.y);
-    if (stringIndex >= 0)
-    {
-        selectString (stringIndex);
-        if (onRepick)
-            onRepick (stringIndex);
-    }
-}
-
-bool ElectryFretboardDisplay::keyPressed (const juce::KeyPress& key)
-{
-    if (key == juce::KeyPress::upKey)
-        selectString (selectedString - 1);
-    else if (key == juce::KeyPress::downKey)
-        selectString (selectedString + 1);
-    else if (key.getKeyCode() >= '1' && key.getKeyCode() <= '8')
-        selectString (electry::ElectryEngine::stringCount
-                      - (key.getKeyCode() - '0'));
-    else if (key == juce::KeyPress::spaceKey
-             || key == juce::KeyPress::returnKey)
-    {
-        if (onRepick)
-            onRepick (selectedString);
-        return true;
-    }
-    else
-    {
-        return false;
-    }
-
-    return true;
-}
-
-std::unique_ptr<juce::AccessibilityHandler>
-ElectryFretboardDisplay::createAccessibilityHandler()
-{
-    auto actions = juce::AccessibilityActions().addAction (
-        juce::AccessibilityActionType::press,
-        [this]
-        {
-            if (onRepick)
-                onRepick (selectedString);
-        });
-    return std::make_unique<juce::AccessibilityHandler> (
-        *this, juce::AccessibilityRole::button, std::move (actions));
-}
-
-bool ElectryFretboardDisplay::refresh (const ElectryAudioProcessor& processor,
-                                       float frameSeconds)
-{
-    bool moving = false;
-    bool selectedStateChanged = false;
-    for (int stringIndex = 0;
-         stringIndex < electry::ElectryEngine::stringCount; ++stringIndex)
-    {
-        auto& row = rows[static_cast<std::size_t> (stringIndex)];
-        const auto next = processor.getStringVisualState (stringIndex);
-        const bool changed = next.midiNote != row.state.midiNote
-                          || next.fret != row.state.fret
-                          || next.sounding != row.state.sounding
-                          || next.sympathetic != row.state.sympathetic
-                          || next.releasing != row.state.releasing
-                          || next.strokeUp != row.state.strokeUp;
-        selectedStateChanged = selectedStateChanged
-                            || (stringIndex == selectedString && changed);
-        row.state = next;
-
-        const float previousLevel = row.level;
-        row.level = electry::visuals::meterBallistics (row.level, next.level,
-                                                       0.55f, 0.18f);
-        if (row.level > 0.004f)
-        {
-            // A visible wobble rate per string. It is deliberately not the
-            // audio pitch, which would alias into nonsense at any frame rate a
-            // GUI can sustain; it only has to read as "this string is moving".
-            row.phase += juce::MathConstants<float>::twoPi
-                       * (4.5f + 0.8f * static_cast<float> (stringIndex))
-                       * frameSeconds;
-            while (row.phase > juce::MathConstants<float>::twoPi)
-                row.phase -= juce::MathConstants<float>::twoPi;
-            moving = true;
-        }
-        else if (previousLevel > 0.0f)
-        {
-            row.level = 0.0f;
-            row.phase = 0.0f;
-            moving = true;
-        }
-
-        moving = moving || changed;
-    }
-    const auto currentSoloMask = processor.getSoloStringMask();
-    const bool soloMaskChanged = currentSoloMask != soloMask;
-    soloMask = currentSoloMask;
-    moving = moving || soloMaskChanged;
-    if (selectedStateChanged)
-        updateAccessibilityTitle();
-    return moving;
-}
-
-void ElectryFretboardDisplay::paint (juce::Graphics& graphics)
-{
-    auto bounds = getLocalBounds().toFloat();
-    if (bounds.getWidth() < 120.0f || bounds.getHeight() < 40.0f)
-        return;
-
-    // These partitions and row coordinates also define the established
-    // physical-string interaction surface. Styling does not move a hit target.
-    auto tuningArea = bounds.removeFromLeft (42.0f);
-    auto meterArea = bounds.removeFromRight (54.0f);
-    bounds.removeFromLeft (4.0f);
-    meterArea.removeFromLeft (8.0f);
-    const auto neck = bounds;
-    const auto neckX = neck.getX();
-    const auto neckWidth = neck.getWidth();
-    const auto neckSpan = electry::visuals::fretSpan (lastDrawnFret);
-    const auto fretX = [neckX, neckWidth, neckSpan] (int fret)
-    {
-        return neckX + neckWidth
-             * electry::visuals::fretWireFraction (fret, lastDrawnFret, neckSpan);
-    };
-
-    juce::Path fingerboard;
-    constexpr float bevel = 3.0f;
-    fingerboard.startNewSubPath (neck.getX(), neck.getY() + bevel);
-    fingerboard.lineTo (neck.getX() + bevel, neck.getY());
-    fingerboard.lineTo (neck.getRight() - bevel, neck.getY());
-    fingerboard.lineTo (neck.getRight(), neck.getY() + bevel);
-    fingerboard.lineTo (neck.getRight(), neck.getBottom() - bevel);
-    fingerboard.lineTo (neck.getRight() - bevel, neck.getBottom());
-    fingerboard.lineTo (neck.getX() + bevel, neck.getBottom());
-    fingerboard.lineTo (neck.getX(), neck.getBottom() - bevel);
-    fingerboard.closeSubPath();
-    graphics.setGradientFill ({ colours::rosewoodDark, neck.getCentreX(), neck.getY(),
-                                colours::ebony, neck.getCentreX(),
-                                neck.getBottom(), false });
-    graphics.fillPath (fingerboard);
-    graphics.setColour (colours::panelOutline.withAlpha (0.60f));
-    graphics.strokePath (fingerboard, juce::PathStrokeType (0.7f));
-    graphics.setColour (colours::nickel.withAlpha (0.11f));
-    graphics.drawLine (neck.getX() + bevel, neck.getY() + 1.0f,
-                       neck.getRight() - bevel, neck.getY() + 1.0f, 0.7f);
-
-    const auto firstRow = electry::visuals::stringRowFraction (
-        0, electry::ElectryEngine::stringCount, 0.085f);
-    const auto secondRow = electry::visuals::stringRowFraction (
-        1, electry::ElectryEngine::stringCount, 0.085f);
-    const auto rowSpacing = neck.getHeight() * (secondRow - firstRow);
-    const auto rowBounds = [&] (int stringIndex)
-    {
-        const auto rowY = neck.getY() + neck.getHeight()
-            * electry::visuals::stringRowFraction (
-                  stringIndex, electry::ElectryEngine::stringCount, 0.085f);
-        return juce::Rectangle<float> (0.0f, rowY - rowSpacing * 0.46f,
-                                       static_cast<float> (getWidth()),
-                                       rowSpacing * 0.92f);
-    };
-
-    for (int stringIndex = 0; stringIndex < electry::ElectryEngine::stringCount;
-         ++stringIndex)
-    {
-        const bool selected = stringIndex == selectedString;
-        const bool soloed = soloMask != 0 && (soloMask & (1u << stringIndex)) != 0;
-        const bool hovered = stringIndex == hoveredString;
-        if (! (selected || soloed || hovered))
-            continue;
-        const auto row = rowBounds (stringIndex);
-        const bool focused = selected && hasKeyboardFocus (true);
-        graphics.setColour (colours::accentBright.withAlpha (
-            focused ? 0.12f : selected || soloed ? 0.075f : 0.045f));
-        graphics.fillRect (row);
-        graphics.setColour (colours::accentBright.withAlpha (
-            focused ? 0.95f : selected || soloed ? 0.68f : 0.28f));
-        graphics.fillRect (row.withWidth (2.0f));
-        if (focused)
-            graphics.drawRect (row.reduced (0.5f), 0.8f);
-    }
-
-    // Slender split-diamond inlays: the established fret positions remain
-    // legible, while the neck reads as a precise ebony-and-titanium surface.
-    const auto drawInlay = [&graphics, &fretX, &neck] (int fret, bool doubled)
-    {
-        const auto x = 0.5f * (fretX (fret - 1) + fretX (fret));
-        const auto halfWidth = juce::jmin (2.5f, (fretX (fret) - fretX (fret - 1)) * 0.22f);
-        const auto halfHeight = juce::jmin (4.3f, neck.getHeight() * 0.045f);
-        const auto drawDiamond = [&] (float y)
-        {
-            juce::Path inlay;
-            inlay.startNewSubPath (x, y - halfHeight);
-            inlay.lineTo (x + halfWidth, y);
-            inlay.lineTo (x, y + halfHeight);
-            inlay.lineTo (x - halfWidth, y);
-            inlay.closeSubPath();
-            graphics.setColour (colours::nickel.withAlpha (0.36f));
-            graphics.fillPath (inlay);
-            graphics.setColour (colours::ebony.withAlpha (0.75f));
-            graphics.drawLine (x, y - halfHeight, x, y + halfHeight, 0.7f);
-        };
-        if (doubled)
-        {
-            drawDiamond (neck.getCentreY() - neck.getHeight() * 0.24f);
-            drawDiamond (neck.getCentreY() + neck.getHeight() * 0.24f);
-        }
-        else
-            drawDiamond (neck.getCentreY());
-    };
-    for (const int fret : electry::visuals::inlayFrets)
-        drawInlay (fret, false);
-    drawInlay (electry::visuals::octaveInlayFret, true);
-    drawInlay (electry::visuals::upperOctaveInlayFret, true);
-
-    graphics.setColour (colours::nickel.withAlpha (0.86f));
-    graphics.fillRect (neck.getX(), neck.getY() + 2.0f, 2.4f, neck.getHeight() - 4.0f);
-    graphics.setColour (colours::text.withAlpha (0.46f));
-    graphics.fillRect (neck.getX() + 0.5f, neck.getY() + 2.0f, 0.6f,
-                       neck.getHeight() - 4.0f);
-    for (int fret = 1; fret <= lastDrawnFret; ++fret)
-    {
-        const auto x = fretX (fret);
-        graphics.setColour (juce::Colours::black.withAlpha (0.40f));
-        graphics.drawLine (x + 0.8f, neck.getY() + 2.0f,
-                           x + 0.8f, neck.getBottom() - 2.0f, 1.0f);
-        graphics.setColour (colours::fretWire.withAlpha (0.31f));
-        graphics.drawLine (x, neck.getY() + 2.0f, x,
-                           neck.getBottom() - 2.0f, 0.7f);
-    }
-
-    static constexpr std::array<const char*, electry::ElectryEngine::stringCount>
-        tuningNames { "E1", "B1", "E2", "A2", "D3", "G3", "B3", "E4" };
-
-    for (int stringIndex = 0;
-         stringIndex < electry::ElectryEngine::stringCount; ++stringIndex)
-    {
-        const auto& row = rows[static_cast<std::size_t> (stringIndex)];
-        const auto y = neck.getY() + neck.getHeight()
-            * electry::visuals::stringRowFraction (
-                  stringIndex, electry::ElectryEngine::stringCount, 0.085f);
-        const auto thickness = electry::visuals::stringThickness (
-            stringIndex, 0.65f, 2.15f);
-        const auto heat = electry::visuals::levelHeat (row.level);
-        const bool ringing = row.state.sounding || row.state.sympathetic;
-        const bool soloed = soloMask != 0 && (soloMask & (1u << stringIndex)) != 0;
-        const auto activeColour = row.state.sympathetic ? colours::sympatheticRing
-            : row.state.releasing ? colours::accent : colours::accentBright;
-        const auto stoppedFraction = row.state.sounding && row.state.fret > 0
-            ? electry::visuals::fretWireFraction (row.state.fret, lastDrawnFret,
-                                                 neckSpan)
-            : 0.0f;
-        const auto swing = std::sin (row.phase) * heat
-                         * juce::jmin (4.0f, neck.getHeight() * 0.045f);
-
-        juce::Path string;
-        constexpr int steps = 40;
-        for (int step = 0; step <= steps; ++step)
-        {
-            const auto u = static_cast<float> (step) / static_cast<float> (steps);
-            const auto x = neck.getX() + neckWidth * u;
-            const auto offset = ringing ? swing
-                * electry::visuals::vibrationShape (u, stoppedFraction) : 0.0f;
-            if (step == 0)
-                string.startNewSubPath (x, y + offset);
-            else
-                string.lineTo (x, y + offset);
-        }
-        graphics.setColour (juce::Colours::black.withAlpha (0.55f));
-        graphics.strokePath (string, juce::PathStrokeType (thickness + 1.4f));
-        graphics.setColour (colours::nickel.withAlpha (ringing ? 0.20f : 0.55f));
-        graphics.strokePath (string, juce::PathStrokeType (thickness));
-        if (ringing)
-        {
-            // Only the bridge-side speaking section carries the ember path;
-            // the finger-to-nut segment remains the same quiet metal string.
-            juce::Graphics::ScopedSaveState save (graphics);
-            graphics.reduceClipRegion (juce::Rectangle<float> (
-                neckX + neckWidth * stoppedFraction, neck.getY(),
-                neckWidth * (1.0f - stoppedFraction), neck.getHeight())
-                    .getSmallestIntegerContainer());
-            graphics.setColour (activeColour.withAlpha (0.10f + 0.12f * heat));
-            graphics.strokePath (string, juce::PathStrokeType (thickness + 3.0f));
-            graphics.setColour (activeColour.withAlpha (0.60f + 0.40f * heat));
-            graphics.strokePath (string, juce::PathStrokeType (thickness));
-        }
-        else if (thickness > 1.1f)
-        {
-            graphics.setColour (colours::text.withAlpha (0.14f));
-            graphics.drawLine (neckX, y - thickness * 0.23f, neck.getRight(),
-                               y - thickness * 0.23f, 0.45f);
-        }
-
-        if (row.state.sounding && row.state.midiNote >= 0 && row.state.fret > 0)
-        {
-            const auto x = neckX + neckWidth
-                * electry::visuals::fretCentreFraction (row.state.fret,
-                                                        lastDrawnFret, neckSpan);
-            const auto halfHeight = juce::jmin (6.0f, rowSpacing * 0.46f);
-            constexpr float halfWidth = 10.0f;
-            constexpr float cut = 2.0f;
-            juce::Path marker;
-            marker.startNewSubPath (x - halfWidth + cut, y - halfHeight);
-            marker.lineTo (x + halfWidth, y - halfHeight);
-            marker.lineTo (x + halfWidth, y + halfHeight - cut);
-            marker.lineTo (x + halfWidth - cut, y + halfHeight);
-            marker.lineTo (x - halfWidth, y + halfHeight);
-            marker.lineTo (x - halfWidth, y - halfHeight + cut);
-            marker.closeSubPath();
-            graphics.setColour (colours::ebony);
-            graphics.fillPath (marker);
-            graphics.setColour (activeColour.withAlpha (0.9f));
-            graphics.strokePath (marker, juce::PathStrokeType (0.8f));
-            graphics.setColour (colours::text);
-            graphics.setFont (juce::FontOptions (8.5f, juce::Font::bold));
-            graphics.drawText (
-                juce::MidiMessage::getMidiNoteName (row.state.midiNote, true, false, 4),
-                juce::Rectangle<float> (x - halfWidth, y - halfHeight,
-                                        halfWidth * 2.0f, halfHeight * 2.0f),
-                juce::Justification::centred);
-        }
-
-        auto labelBounds = juce::Rectangle<float> (
-            tuningArea.getX(), y - 6.0f, tuningArea.getWidth(), 12.0f);
-        auto stringNumberBounds = labelBounds.removeFromLeft (14.0f);
-        graphics.setColour (stringIndex == selectedString || soloed
-                                ? colours::accentBright : colours::dimText);
-        graphics.setFont (juce::FontOptions (8.8f, juce::Font::bold));
-        graphics.drawText (juce::String (
-                               electry::ElectryEngine::stringCount - stringIndex),
-                           stringNumberBounds, juce::Justification::centred);
-        graphics.setColour (ringing ? colours::text : colours::dimText);
-        graphics.setFont (juce::FontOptions (10.2f, juce::Font::bold));
-        graphics.drawText (tuningNames[static_cast<std::size_t> (stringIndex)],
-                           labelBounds, juce::Justification::centredRight);
-
-        const juce::Rectangle<float> meterTrack (
-            meterArea.getX(), y - 1.5f, meterArea.getWidth(), 3.0f);
-        graphics.setColour (colours::panelOutline.withAlpha (0.28f));
-        graphics.fillRect (meterTrack);
-        if (heat > 0.01f)
-        {
-            graphics.setColour (activeColour.withAlpha (0.90f));
-            graphics.fillRect (meterTrack.withWidth (
-                juce::jmax (2.0f, meterTrack.getWidth() * heat)));
-        }
-        // Three quiet cuts make the activity rail readable at a glance without
-        // introducing another animation or a decorative noise texture.
-        graphics.setColour (colours::ebony);
-        for (int divider = 1; divider < 4; ++divider)
-            graphics.fillRect (meterTrack.getX() + meterTrack.getWidth()
-                * static_cast<float> (divider) * 0.25f, meterTrack.getY(),
-                1.0f, meterTrack.getHeight());
-    }
 }
 
 // ---------------------------------------------------------------------------
 // Editor
 // ---------------------------------------------------------------------------
 
-ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor& p)
-    : AudioProcessorEditor (&p),
-      electryProcessor (p),
-      keyboard (p.keyboardState)
+ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor& processor)
+    : AudioProcessorEditor (&processor),
+      electryProcessor (processor),
+      keyboard (processor.keyboardState)
 {
     setLookAndFeel (&lookAndFeel);
 
     logoLabel.setText ("ELECTRY", juce::dontSendNotification);
-    logoLabel.setFont (juce::Font (juce::FontOptions (37.0f, juce::Font::bold | juce::Font::italic))
-                           .withExtraKerningFactor (0.08f));
+    logoLabel.setFont (juce::FontOptions (21.0f, juce::Font::bold));
     logoLabel.setColour (juce::Label::textColourId, colours::text);
-    logoLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (logoLabel);
 
-    editionLabel.setText ("EIGHT STRINGS  /  DROP E",
-                          juce::dontSendNotification);
-    editionLabel.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold))
-                              .withExtraKerningFactor (0.16f));
-    editionLabel.setColour (juce::Label::textColourId, colours::dimText);
-    editionLabel.setJustificationType (juce::Justification::centredLeft);
+    editionLabel.setText ("STRAT & TELE", juce::dontSendNotification);
+    editionLabel.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+    editionLabel.setColour (juce::Label::textColourId, colours::accentBright);
     addAndMakeVisible (editionLabel);
 
-    for (int index = 0; index < electryProcessor.getNumPrograms(); ++index)
-        factoryProgramSelector.addItem (
-            electryProcessor.getProgramName (index), index + 1);
-    factoryProgramSelector.setSelectedId (
-        electryProcessor.getCurrentProgram() + 1, juce::dontSendNotification);
-    factoryProgramSelector.setTooltip (
-        "Rigs initialize guitar, FX, Mute Tightness and Mute Pressure. They "
-        "never change the PICK STROKE or PLAY STYLE latches; choose Mute "
-        "or Dead below.");
-    factoryProgramSelector.setName ("Factory rig");
-    factoryProgramSelector.setTitle ("Factory rig");
-    factoryProgramSelector.setComponentID ("factoryProgram");
-    factoryProgramSelector.setHasFocusOutline (true);
+    for (int i = 0; i < processor.getNumPrograms(); ++i)
+        factoryProgramSelector.addItem (processor.getProgramName (i), i + 1);
+    factoryProgramSelector.setTitle ("Factory preset");
+    factoryProgramSelector.setTooltip ("Load a factory Stratocaster or Telecaster rig");
+    factoryProgramSelector.setWantsKeyboardFocus (true);
     factoryProgramSelector.onChange = [this]
     {
-        const int index = factoryProgramSelector.getSelectedId() - 1;
-        if (index >= 0)
-            electryProcessor.setCurrentProgram (index);
+        const int idx = factoryProgramSelector.getSelectedItemIndex();
+        if (idx >= 0 && idx != electryProcessor.getCurrentProgram())
+            electryProcessor.setCurrentProgram (idx);
     };
     addAndMakeVisible (factoryProgramSelector);
 
     addAndMakeVisible (statusDisplay);
 
+    fingerBendButton.setClickingTogglesState (true);
+    fingerBendButton.setWantsKeyboardFocus (true);
+    fingerBendButton.setTooltip ("Route positive pitch wheel to finger-bend the last played string");
+    addAndMakeVisible (fingerBendButton);
+    fingerBendAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::fingerBend, fingerBendButton);
+
+    lookaheadButton.setClickingTogglesState (true);
+    lookaheadButton.setWantsKeyboardFocus (true);
+    lookaheadButton.setTooltip ("50 ms lookahead for natural pre-fretting and hand positioning");
+    addAndMakeVisible (lookaheadButton);
+    lookaheadAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::lookahead, lookaheadButton);
+
     panicButton.setComponentID ("panic");
-    panicButton.setHasFocusOutline (true);
-    panicButton.setColour (juce::TextButton::buttonColourId,
-                           colours::oxblood.darker (0.12f));
+    panicButton.setColour (juce::TextButton::buttonColourId, colours::oxblood);
+    panicButton.setWantsKeyboardFocus (true);
     panicButton.setTooltip ("Immediately silence all strings");
     panicButton.onClick = [this] { electryProcessor.requestPanic(); };
     addAndMakeVisible (panicButton);
 
     aboutButton.setComponentID ("about");
-    aboutButton.setHasFocusOutline (true);
-    aboutButton.setTooltip ("Version and build");
+    aboutButton.setWantsKeyboardFocus (true);
+    aboutButton.setTooltip ("Show version and license details");
     aboutButton.onClick = [this]
     {
-        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-            .withIconType (juce::MessageBoxIconType::InfoIcon)
-            .withTitle ("About Electry")
-            .withMessage ("Electry " ELECTRY_BUILD_IDENTITY "\n"
-                          "Physically modelled eight-string electric guitar\n"
-                          "Protocodus")
-            .withButton ("OK")
-            .withAssociatedComponent (this),
-            nullptr);
+        juce::AlertWindow::showMessageBoxAsync (
+            juce::MessageBoxIconType::InfoIcon,
+            "Electry " ELECTRY_BUILD_IDENTITY,
+            "Physically modeled Stratocaster & Telecaster with ProtocodusDSP "
+            "tube amplifier, cabinet, dual microphone and room simulator.\n\n"
+            "Protocodus (protocodus.com)",
+            "OK", this);
     };
     addAndMakeVisible (aboutButton);
 
-    pickStyleStrip.onChoice = [this] (int index)
+    fretboardDisplay.onStringTrigger = [this] (int s)
     {
-        keyboard.setSelectedKeyswitches (
-            index, electryProcessor.getEffectivePlayStyleIndex());
-        electryProcessor.triggerArticulation (index);
-    };
-    pickStyleStrip.setTooltipText (
-        "Picking hand: Down, Up or Alternate (C0 to D0). The pick stroke "
-        "combines independently with every play style.");
-    pickStyleStrip.setComponentID ("pickStyleStrip");
-    addAndMakeVisible (pickStyleStrip);
-
-    playStyleStrip.onChoice = [this] (int index)
-    {
-        keyboard.setSelectedKeyswitches (
-            electryProcessor.getCurrentPickStyleIndex(),
-            electryProcessor.getEffectivePlayStyleIndex());
-        electryProcessor.triggerArticulation (
-            electry::ElectryEngine::pickStyleKeyswitchCount + index);
-    };
-    playStyleStrip.setTooltipText (
-        "Select the base style (D#0 to A0). Mute is the bridge hand; Dead is "
-        "the fretting hand. The selected pick stroke still applies.");
-    playStyleStrip.setComponentID ("playStyleStrip");
-    addAndMakeVisible (playStyleStrip);
-
-    playStyleKeyModeStrip.onChoice = [this] (int index)
-    {
-        electryProcessor.setPlayStyleKeysHold (index == 1);
-    };
-    playStyleKeyModeStrip.setTooltipText (
-        "LATCH leaves MIDI play-style keys selected. HOLD uses them only while pressed, then returns to the PLAY STYLE choice.");
-    playStyleKeyModeStrip.setComponentID ("playStyleKeyMode");
-    addAndMakeVisible (playStyleKeyModeStrip);
-
-    // The pickup selector strip binds to the choice parameter.
-    pickupStrip.onChoice = [this] (int index)
-    {
-        if (auto* parameter = electryProcessor.parameters.getParameter (
-                electry::parameters::pickupSelector))
-        {
-            parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (
-                parameter->convertTo0to1 (static_cast<float> (index)));
-            parameter->endChangeGesture();
-        }
-    };
-    if (auto* parameter = electryProcessor.parameters.getParameter (
-            electry::parameters::pickupSelector))
-    {
-        pickupAttachment = std::make_unique<juce::ParameterAttachment> (
-            *parameter,
-            [this] (float newValue)
-            {
-                pickupStrip.setSelectedIndex (juce::roundToInt (newValue));
-            },
-            nullptr);
-        pickupAttachment->sendInitialUpdate();
-    }
-    pickupStrip.setComponentID ("pickupSelector");
-    addAndMakeVisible (pickupStrip);
-
-    outputModeStrip.onChoice = [this] (int index)
-    {
-        auto* outputParameter = electryProcessor.parameters.getParameter (
-            electry::parameters::outputMode);
-        if (outputParameter == nullptr)
-            return;
-
-        outputParameter->beginChangeGesture();
-        outputParameter->setValueNotifyingHost (
-            outputParameter->convertTo0to1 (static_cast<float> (index)));
-        outputParameter->endChangeGesture();
-    };
-    if (auto* parameter = electryProcessor.parameters.getParameter (
-            electry::parameters::outputMode))
-    {
-        outputModeAttachment = std::make_unique<juce::ParameterAttachment> (
-            *parameter,
-            [this] (float newValue)
-            {
-                outputModeStrip.setSelectedIndex (juce::roundToInt (newValue));
-            },
-            nullptr);
-        outputModeAttachment->sendInitialUpdate();
-    }
-    outputModeStrip.setTooltipText (
-        "Mono is an authentic summed DI. Stereo spreads one guitar's eight "
-        "strings across the stereo field. DOUBLE runs "
-        "two independent Electry performances, one per channel. Choose DOUBLE "
-        "before the phrase; it does not clone notes already ringing.");
-    outputModeStrip.setComponentID (electry::parameters::outputMode);
-    addAndMakeVisible (outputModeStrip);
-
-    ampModelStrip.onChoice = [this] (int index)
-    {
-        auto* parameter = electryProcessor.parameters.getParameter (
-            electry::parameters::ampModel);
-        if (parameter == nullptr)
-            return;
-
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost (
-            parameter->convertTo0to1 (static_cast<float> (index)));
-        parameter->endChangeGesture();
-    };
-    if (auto* parameter = electryProcessor.parameters.getParameter (
-            electry::parameters::ampModel))
-    {
-        ampModelAttachment = std::make_unique<juce::ParameterAttachment> (
-            *parameter,
-            [this] (float newValue)
-            {
-                ampModelStrip.setSelectedIndex (juce::roundToInt (newValue));
-            },
-            nullptr);
-        ampModelAttachment->sendInitialUpdate();
-    }
-    ampModelStrip.setTooltipText (
-        "Selects the complete amplifier and cabinet voice: American clean, "
-        "British crunch, or modern high-gain.");
-    ampModelStrip.setComponentID (electry::parameters::ampModel);
-    addAndMakeVisible (ampModelStrip);
-
-    fxOversamplingStrip.onChoice = [this] (int index)
-    {
-        auto* parameter = electryProcessor.parameters.getParameter (
-            electry::parameters::fxOversampling);
-        if (parameter == nullptr)
-            return;
-
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost (
-            parameter->convertTo0to1 (static_cast<float> (index)));
-        parameter->endChangeGesture();
-    };
-    if (auto* parameter = electryProcessor.parameters.getParameter (
-            electry::parameters::fxOversampling))
-    {
-        fxOversamplingAttachment = std::make_unique<juce::ParameterAttachment> (
-            *parameter,
-            [this] (float newValue)
-            {
-                fxOversamplingStrip.setSelectedIndex (juce::roundToInt (newValue));
-            },
-            nullptr);
-        fxOversamplingAttachment->sendInitialUpdate();
-    }
-    fxOversamplingStrip.setTooltipText (
-        "STANDARD balances sound quality and CPU use. HIGH gives cleaner "
-        "high-gain processing at a higher CPU cost. At 44.1/48 kHz they use "
-        "4x and 8x oversampling; both adapt at higher sample rates.");
-    fxOversamplingStrip.setComponentID (electry::parameters::fxOversampling);
-    addAndMakeVisible (fxOversamplingStrip);
-
-    fxOversamplingLabel.setText ("QUALITY", juce::dontSendNotification);
-    fxOversamplingLabel.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-    fxOversamplingLabel.setColour (juce::Label::textColourId,
-                                    colours::binding.withAlpha (0.92f));
-    fxOversamplingLabel.setJustificationType (juce::Justification::centredRight);
-    fxOversamplingLabel.setAccessible (false);
-    addAndMakeVisible (fxOversamplingLabel);
-
-    using namespace electry::parameters;
-    const auto setup = [this] (ElectryKnob& knob, const char* parameterId,
-                               const char* tooltip)
-    {
-        const juce::String help = juce::String (tooltip)
-                                + " Double-click to reset to its default.";
-        knob.slider.setTooltip (help);
-        knob.slider.setHelpText (help);
-        knob.setComponentID (parameterId);
-        addAndMakeVisible (knob);
-        attachSlider (knob.slider, parameterId);
-    };
-
-#if ELECTRY_MEASURED_BODY_RESPONSE
-    setup (guitarBuildKnob, guitarBuild,
-           "Changes the body voice, scale length and string gauge together. "
-           "Pickups and playing controls remain independent.");
-    setup (bodyResonanceKnob, bodyResonance,
-           "Amount of quiet material-dependent structural pickup colour; zero "
-           "is an exact bypass");
-#else
-    setup (guitarBuildKnob, guitarBuild,
-           "Changes the body voice, scale length and string gauge together. "
-           "Pickups and playing controls remain independent.");
-    setup (bodyResonanceKnob, bodyResonance,
-           "How much solid-body structural colour reaches the pickups");
-#endif
-    setup (pickupTypeKnob, pickupType,
-           "Pickup construction: wide humbucker toward narrow single coil");
-    setup (toneKnob, tone, "Passive tone control loading the pickup resonance");
-    setup (stringAgeKnob, stringAge, "String condition: fresh toward old and dead");
-    setup (pickPositionKnob, pickPosition,
-           "Picking spot: close to the bridge toward over the neck");
-    setup (pickHardnessKnob, pickHardness,
-           "Plectrum stiffness and edge: soft and round toward hard and sharp");
-    setup (bendTimeKnob, bendTime,
-           "Travel time of a pitch-wheel bend: how long the strings take to "
-           "reach the wheel rather than snapping to it");
-    setup (muteDampingKnob, muteDamping,
-           "Loose half-mute toward tight metal chug for the E0 Mute "
-           "play style");
-    setup (velocityKnob, velocity, "How strongly MIDI velocity drives the pluck");
-    setup (pickNoiseKnob, pickNoise, "Plectrum contact and scrape level");
-    setup (fingerNoiseKnob, fingerNoise, "Fretting-hand contact level");
-    setup (releaseNoiseKnob, releaseNoise, "String damping noise at note end");
-    setup (playerNoiseKnob, playerNoise,
-           "Pick-edge and fingertip contact, with a brief pitch rise as fretted notes land");
-    setup (artifactsKnob, artifacts,
-           "Amount of subtle deterministic hardware ring, fret buzz, and incidental collision");
-    setup (sympatheticKnob, sympathetic,
-           "Bridge-coupled sympathetic ring of the strings you are not fingering. "
-           "At 0% the coupled waveguides are bypassed exactly.");
-    setup (palmMuteKnob, palmMute,
-           "Continuous bridge-hand pressure across every play style, including "
-           "Dead; MIDI CC2 adds to it while you play.");
-    setup (strumSpreadKnob, strumSpread,
-           "Mean pick travel time per string crossed. At 0 ms a chord starts as "
-           "one block; any higher value groups cross-string arrivals for up to "
-           "35 ms from the first and adds a 20 ms assembly pre-roll.");
-    setup (tremoloRateKnob, tremoloRate,
-           "Free-running picking speed while B0 TRM is held (not transport "
-           "synced). 8, 12 and 16 strokes/s match the capture protocol; "
-           "12 strokes/s equals 180 BPM sixteenth notes.");
-    setup (resonanceKnob, resonanceDepth,
-           "Full-scale reach of the modulation-wheel (CC1) resonance: how far "
-           "the wheel can raise the sympathetic coupling and how much of the "
-           "amplified output may feed back into the strings. At 100% a "
-           "distorted tone self-resonates with the wheel up.");
-    setup (outputKnob, output, "Master output level");
-    setup (distortionKnob, distortion,
-           "Drive through the oversampled diode pedal; 0% is true bypass");
-    setup (ampKnob, amp,
-           "Drive through the tube, transformer and cabinet path; 0% is true bypass");
-    setup (compressorKnob, compressor, "Fast levelling for tight rhythm playing");
-    setup (delayKnob, delay, "Tempo-neutral 360 ms lead delay");
-    setup (roomKnob, room, "Compact stereo room ambience");
-
-    fxEnableButton.setName ("FX enabled");
-    fxEnableButton.setTitle ("FX enabled");
-    fxEnableButton.setComponentID (electry::parameters::fxEnabled);
-    fxEnableButton.setClickingTogglesState (true);
-    fxEnableButton.setWantsKeyboardFocus (true);
-    fxEnableButton.setHasFocusOutline (true);
-    fxEnableButton.setTooltip (
-        "Enable or bypass the complete effects chain. FX OFF plays the dry "
-        "guitar and keeps your amplifier and effects settings for next time.");
-    fxEnableButton.setHelpText (fxEnableButton.getTooltip());
-    fxEnableButton.onClick = [this]
-    {
-        if (auto* parameter = electryProcessor.parameters.getParameter (
-                electry::parameters::fxEnabled))
-        {
-            parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (
-                fxEnableButton.getToggleState() ? 1.0f : 0.0f);
-            parameter->endChangeGesture();
-        }
-    };
-    addAndMakeVisible (fxEnableButton);
-    if (auto* parameter = electryProcessor.parameters.getParameter (
-            electry::parameters::fxEnabled))
-    {
-        fxEnabledAttachment = std::make_unique<juce::ParameterAttachment> (
-            *parameter,
-            [this] (float enabled) { updateFxEnabledState (enabled >= 0.5f); },
-            nullptr);
-        fxEnabledAttachment->sendInitialUpdate();
-    }
-
-    fretboardDisplay.setComponentID ("fretboard");
-    fretboardDisplay.onRepick = [this] (int stringIndex)
-    {
-        electryProcessor.triggerStringRepick (stringIndex);
+        static constexpr std::array<int, 6> openNotes { 40, 45, 50, 55, 59, 64 };
+        const int note = openNotes[static_cast<std::size_t> (s)];
+        electryProcessor.triggerKeyswitch (note, true);
+        electryProcessor.triggerKeyswitch (note, false);
     };
     addAndMakeVisible (fretboardDisplay);
 
-    keyboard.setAvailableRange (firstKeyboardNote, lastKeyboardNote);
-    keyboard.setLowestVisibleKey (firstKeyboardNote);
-    keyboard.setScrollButtonsVisible (false);
-    keyboard.setKeyWidth (24.0f);
-    keyboard.setBlackNoteLengthProportion (0.64f);
-    keyboard.setOctaveForMiddleC (4);
-    keyboard.setTitle ("MIDI keyboard: " + juce::String (keyboardInstructions));
-    keyboard.setHelpText (keyboardInstructions);
-    keyboard.setComponentID ("keyboard");
-    keyboard.setHasFocusOutline (true);
+    // Articulation & stroke panel
+    strokeStrip.setComponentID ("strokeStrip");
+    strokeStrip.setTooltipText ("Pick direction (G1..A1) or Finger plucking (B1)");
+    strokeStrip.onChoice = [this] (int idx)
+    {
+        const int note = idx < 3 ? electry::StratPerformer::firstStrokeKey + idx
+                                 : electry::StratPerformer::fingerKey;
+        electryProcessor.triggerKeyswitch (note, true);
+        electryProcessor.triggerKeyswitch (note, false);
+    };
+    addAndMakeVisible (strokeStrip);
+
+    dampButton.setComponentID ("damp");
+    dampButton.setWantsKeyboardFocus (true);
+    dampButton.setTooltip ("Hold fretting-hand damp across all six strings (A#1)");
+    dampButton.onClick = [this]
+    {
+        const bool nextDown = ! electryProcessor.isDampingActive();
+        electryProcessor.triggerKeyswitch (electry::StratPerformer::dampKey, nextDown);
+    };
+    addAndMakeVisible (dampButton);
+
+    articulationStrip.setComponentID ("articulationStrip");
+    articulationStrip.setTooltipText ("Latch left-hand playing style (C1..F#1, C2..D2)");
+    articulationStrip.onChoice = [this] (int idx)
+    {
+        const int note = articulationMidiNoteForIndex (idx);
+        electryProcessor.triggerKeyswitch (note, true);
+        electryProcessor.triggerKeyswitch (note, false);
+    };
+    addAndMakeVisible (articulationStrip);
+
+    static constexpr std::array<const char*, 6> soloNames { "E2", "A2", "D3", "G3", "B3", "E4" };
+    for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)
+    {
+        auto b = std::make_unique<ElectryTextButton> (soloNames[static_cast<std::size_t> (s)]);
+        b->setWantsKeyboardFocus (true);
+        b->setTooltip (juce::String ("Solo string ") + soloNames[static_cast<std::size_t> (s)]
+                       + " (hold C0..F0)");
+        b->onClick = [this, s]
+        {
+            const bool active = ((electryProcessor.getSoloStringMask() >> s) & 1u) != 0;
+            electryProcessor.triggerKeyswitch (electry::StratPerformer::firstSoloKey + s, ! active);
+        };
+        addAndMakeVisible (*b);
+        soloButtons[static_cast<std::size_t> (s)] = std::move (b);
+    }
+
+    // Guitar & pickup strips
+    guitarStrip.setComponentID (electry::parameters::guitar);
+    guitarStrip.setTooltipText ("Switch between Vintage Stratocaster and Telecaster models");
+    addAndMakeVisible (guitarStrip);
+    guitarAttachment = std::make_unique<juce::ParameterAttachment> (
+        *processor.parameters.getParameter (electry::parameters::guitar),
+        [this] (float v) { guitarStrip.setSelectedIndex (juce::roundToInt (v)); syncUiState(); });
+    guitarStrip.onChoice = [this] (int idx)
+    {
+        guitarAttachment->setValueAsCompleteGesture (static_cast<float> (idx));
+    };
+
+    stratPickupStrip.setComponentID (electry::parameters::pickupSelector);
+    stratPickupStrip.setTooltipText ("Stratocaster 5-way pickup selector switch");
+    addAndMakeVisible (stratPickupStrip);
+    stratPickupAttachment = std::make_unique<juce::ParameterAttachment> (
+        *processor.parameters.getParameter (electry::parameters::pickupSelector),
+        [this] (float v) { stratPickupStrip.setSelectedIndex (juce::roundToInt (v)); });
+    stratPickupStrip.onChoice = [this] (int idx)
+    {
+        stratPickupAttachment->setValueAsCompleteGesture (static_cast<float> (idx));
+    };
+
+    telePickupStrip.setComponentID (electry::parameters::telePickup);
+    telePickupStrip.setTooltipText ("Telecaster 3-way pickup selector switch");
+    addAndMakeVisible (telePickupStrip);
+    telePickupAttachment = std::make_unique<juce::ParameterAttachment> (
+        *processor.parameters.getParameter (electry::parameters::telePickup),
+        [this] (float v) { telePickupStrip.setSelectedIndex (juce::roundToInt (v)); });
+    telePickupStrip.onChoice = [this] (int idx)
+    {
+        telePickupAttachment->setValueAsCompleteGesture (static_cast<float> (idx));
+    };
+
+    attachSlider (volumeKnob, electry::parameters::volume, 0.88f);
+    attachSlider (toneNeckKnob, electry::parameters::toneNeck, 0.80f);
+    attachSlider (toneMiddleKnob, electry::parameters::toneMiddle, 0.72f);
+    attachSlider (pickPositionKnob, electry::parameters::pickPosition, 0.85f);
+    attachSlider (pickKnob, electry::parameters::pick, 0.78f);
+    attachSlider (strumKnob, electry::parameters::strum, 0.72f);
+    attachSlider (releaseNoiseKnob, electry::parameters::releaseNoise, 0.56f);
+    attachSlider (playerNoiseKnob, electry::parameters::playerNoise, 0.56f);
+
+    // Amplifier & cabinet
+    ampEnableButton.setComponentID (electry::parameters::ampEnabled);
+    ampEnableButton.setClickingTogglesState (true);
+    ampEnableButton.setWantsKeyboardFocus (true);
+    ampEnableButton.setTooltip ("Bypass or engage the Hot Rod tube amp, cabinet, microphones and room");
+    addAndMakeVisible (ampEnableButton);
+    ampEnableAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::ampEnabled, ampEnableButton);
+
+    ampChannelStrip.setComponentID (electry::parameters::ampChannel);
+    ampChannelStrip.setTooltipText ("Select Clean, Overdrive, or Distortion preamp channel");
+    addAndMakeVisible (ampChannelStrip);
+    ampChannelAttachment = std::make_unique<juce::ParameterAttachment> (
+        *processor.parameters.getParameter (electry::parameters::ampChannel),
+        [this] (float v) { ampChannelStrip.setSelectedIndex (juce::roundToInt (v)); });
+    ampChannelStrip.onChoice = [this] (int idx)
+    {
+        ampChannelAttachment->setValueAsCompleteGesture (static_cast<float> (idx));
+    };
+
+    cabinetStrip.setComponentID (electry::parameters::cabinet);
+    cabinetStrip.setTooltipText ("Choose speaker cabinet: 1x12 Open Combo, 4x12 Classic, or 4x12 Modern");
+    addAndMakeVisible (cabinetStrip);
+    cabinetAttachment = std::make_unique<juce::ParameterAttachment> (
+        *processor.parameters.getParameter (electry::parameters::cabinet),
+        [this] (float v) { cabinetStrip.setSelectedIndex (juce::roundToInt (v)); });
+    cabinetStrip.onChoice = [this] (int idx)
+    {
+        cabinetAttachment->setValueAsCompleteGesture (static_cast<float> (idx));
+    };
+
+    attachSlider (ampGainKnob, electry::parameters::ampGain, 0.94f);
+    attachSlider (ampBassKnob, electry::parameters::ampBass, 0.78f);
+    attachSlider (ampMiddleKnob, electry::parameters::ampMiddle, 0.78f);
+    attachSlider (ampTrebleKnob, electry::parameters::ampTreble, 0.78f);
+    attachSlider (ampPresenceKnob, electry::parameters::ampPresence, 0.78f);
+    attachSlider (ampMasterKnob, electry::parameters::ampMaster, 0.94f);
+    attachSlider (outputKnob, electry::parameters::output, 1.00f);
+
+    // Mics & room
+    const auto setupMicBox = [&] (juce::ComboBox& box, const char* paramId)
+    {
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (
+                processor.parameters.getParameter (paramId)))
+        {
+            for (int i = 0; i < choice->choices.size(); ++i)
+                box.addItem (choice->choices[i], i + 1);
+        }
+        box.setWantsKeyboardFocus (true);
+        addAndMakeVisible (box);
+    };
+
+    micLeftButton.setComponentID (electry::parameters::micLeftEnabled);
+    micLeftButton.setClickingTogglesState (true);
+    micLeftButton.setWantsKeyboardFocus (true);
+    micLeftButton.setTooltip ("Enable left microphone channel");
+    addAndMakeVisible (micLeftButton);
+    micLeftEnableAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::micLeftEnabled, micLeftButton);
+    setupMicBox (micLeftTypeBox, electry::parameters::micLeftType);
+    micLeftTypeBox.setTitle ("Mic L type");
+    micLeftTypeAttachment = std::make_unique<ComboBoxAttachment> (
+        processor.parameters, electry::parameters::micLeftType, micLeftTypeBox);
+    attachSlider (micLeftPosKnob, electry::parameters::micLeftPosition, 0.62f);
+    attachSlider (micLeftDistKnob, electry::parameters::micLeftDistance, 0.62f);
+    attachSlider (micLeftAngleKnob, electry::parameters::micLeftAngle, 0.62f);
+
+    micRightButton.setComponentID (electry::parameters::micRightEnabled);
+    micRightButton.setClickingTogglesState (true);
+    micRightButton.setWantsKeyboardFocus (true);
+    micRightButton.setTooltip ("Enable right microphone channel");
+    addAndMakeVisible (micRightButton);
+    micRightEnableAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::micRightEnabled, micRightButton);
+    setupMicBox (micRightTypeBox, electry::parameters::micRightType);
+    micRightTypeBox.setTitle ("Mic R type");
+    micRightTypeAttachment = std::make_unique<ComboBoxAttachment> (
+        processor.parameters, electry::parameters::micRightType, micRightTypeBox);
+    attachSlider (micRightPosKnob, electry::parameters::micRightPosition, 0.62f);
+    attachSlider (micRightDistKnob, electry::parameters::micRightDistance, 0.62f);
+    attachSlider (micRightAngleKnob, electry::parameters::micRightAngle, 0.62f);
+
+    attachSlider (roomKnob, electry::parameters::room, 0.88f);
+
     addAndMakeVisible (keyboard);
 
-    setSize (editorWidth, editorHeight);
-    // The fretboard animates string motion, so the editor runs at a display
-    // rate rather than the old status-only 12 Hz. Only the fretboard repaints,
-    // and only while something is actually moving.
-    startTimerHz (timerHz);
+    guitarAttachment->sendInitialUpdate();
+    stratPickupAttachment->sendInitialUpdate();
+    telePickupAttachment->sendInitialUpdate();
+    ampChannelAttachment->sendInitialUpdate();
+    cabinetAttachment->sendInitialUpdate();
 
-    // Populate the status readout and articulation strip immediately so the
-    // panel opens in its real state instead of waiting up to a timer tick.
-    timerCallback();
+    setSize (editorWidth, editorHeight);
+    resized();
+    syncUiState();
+    startTimerHz (timerHz);
 }
 
 ElectryAudioProcessorEditor::~ElectryAudioProcessorEditor()
 {
+    stopTimer();
     setLookAndFeel (nullptr);
 }
 
-void ElectryAudioProcessorEditor::updateFxEnabledState (bool enabled)
+void ElectryAudioProcessorEditor::attachSlider (ElectryKnob& knob, const char* parameterId, float weight)
 {
-    // Keep stored FX settings intact while exposing bypass as a single,
-    // always-reachable control. Disabled descendants retain their canonical
-    // accessible names and use the same dimmed treatment as other controls.
-    const std::array<juce::Component*, 8> controls {
-        &ampModelStrip, &fxOversamplingStrip, &fxOversamplingLabel,
-        &distortionKnob, &ampKnob, &compressorKnob, &delayKnob, &roomKnob
-    };
-    bool returnFocus = false;
-    for (auto* control : controls)
-        returnFocus = returnFocus || (! enabled && control->hasKeyboardFocus (true));
-
-    fxEnableButton.setToggleState (enabled, juce::dontSendNotification);
-    fxEnableButton.setButtonText (enabled ? "FX ON" : "FX OFF");
-    for (auto* control : controls)
-        control->setEnabled (enabled);
-    if (returnFocus && fxEnableButton.isShowing())
-        fxEnableButton.grabKeyboardFocus();
+    knob.setComponentID (parameterId);
+    knob.slider.getProperties().set (visualWeightProperty, weight);
+    if (auto* p = electryProcessor.parameters.getParameter (parameterId))
+    {
+        const auto name = p->getName (100);
+        knob.slider.setTitle (name);
+        knob.slider.setName (name);
+        const auto tip = name + ": adjust setting. Double-click to reset to its default.";
+        knob.slider.setTooltip (tip);
+        knob.slider.setHelpText (tip);
+    }
+    addAndMakeVisible (knob);
+    sliderAttachments.push_back (
+        std::make_unique<SliderAttachment> (electryProcessor.parameters, parameterId, knob.slider));
 }
 
-void ElectryAudioProcessorEditor::attachSlider (juce::Slider& slider,
-                                                const char* parameterId)
+void ElectryAudioProcessorEditor::syncUiState()
 {
-    // Double-click resets a knob to its parameter's own default rather than
-    // to whatever JUCE's built-in fallback would pick, so it stays correct
-    // for every knob without maintaining a second table of defaults here.
-    if (auto* parameter = electryProcessor.parameters.getParameter (parameterId))
-    {
-        // Keep the compact panel label while exposing the complete canonical
-        // parameter name to accessibility clients (for example, "Mute
-        // pressure" rather than the visible "MUTE").
-        const auto parameterName = parameter->getName (100);
-        slider.setTitle (parameterName);
-        slider.setTooltip (parameterName + ". " + slider.getTooltip());
-        slider.setHelpText (slider.getTooltip());
-        for (auto* child : slider.getChildren())
-            if (auto* label = dynamic_cast<juce::Label*> (child);
-                label != nullptr && label->isEditable())
-                label->setTooltip (slider.getTooltip());
-        slider.setDoubleClickReturnValue (
-            true, parameter->convertFrom0to1 (parameter->getDefaultValue()));
-    }
+    const int prog = electryProcessor.getCurrentProgram();
+    if (factoryProgramSelector.getSelectedItemIndex() != prog)
+        factoryProgramSelector.setSelectedItemIndex (prog, juce::dontSendNotification);
 
-    sliderAttachments.push_back (std::make_unique<SliderAttachment> (
-        electryProcessor.parameters, parameterId, slider));
+    const bool isTele = electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::guitar)->load (std::memory_order_relaxed) >= 0.5f;
+    stratPickupStrip.setEnabledState (! isTele);
+    telePickupStrip.setEnabledState (isTele);
+    toneMiddleKnob.setEnabled (! isTele);
+
+    const bool ampOn = electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::ampEnabled)->load (std::memory_order_relaxed) >= 0.5f;
+    ampEnableButton.setButtonText (ampOn ? "AMP ON" : "AMP OFF");
+    ampChannelStrip.setEnabledState (ampOn);
+    cabinetStrip.setEnabledState (ampOn);
+    for (auto* k : { &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
+                     &ampPresenceKnob, &ampMasterKnob,
+                     &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob,
+                     &micRightPosKnob, &micRightDistKnob, &micRightAngleKnob,
+                     &roomKnob })
+        k->setEnabled (ampOn);
+    micLeftButton.setEnabled (ampOn);
+    micLeftTypeBox.setEnabled (ampOn);
+    micRightButton.setEnabled (ampOn);
+    micRightTypeBox.setEnabled (ampOn);
+
+    const int strokeIdx = electryProcessor.getCurrentStrokeIndex();
+    const int artIdx = electryProcessor.getCurrentArticulationIndex();
+    const bool damp = electryProcessor.isDampingActive();
+    const bool fingers = electryProcessor.isFingerPluckingActive();
+    const auto solo = electryProcessor.getSoloStringMask();
+
+    strokeStrip.setSelectedIndex (fingers ? 3 : strokeIdx);
+    dampButton.setToggleState (damp, juce::dontSendNotification);
+    articulationStrip.setSelectedIndex (artIdx);
+    for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)
+        soloButtons[static_cast<std::size_t> (s)]->setToggleState (
+            ((solo >> s) & 1u) != 0, juce::dontSendNotification);
+
+    const int pickupRaw = isTele
+        ? (juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
+              electry::parameters::telePickup)->load (std::memory_order_relaxed)))
+        : juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
+              electry::parameters::pickupSelector)->load (std::memory_order_relaxed));
+    const int chanRaw = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::ampChannel)->load (std::memory_order_relaxed));
+
+    fretboardDisplay.setGuitarModel (
+        isTele,
+        isTele ? (pickupRaw == 0 ? 0 : (pickupRaw == 1 ? 5 : 4)) : pickupRaw,
+        true);
+
+    statusDisplay.setStatus (isTele, pickupRaw, ampOn, chanRaw,
+                             electryProcessor.getActiveVoiceCount(),
+                             electryProcessor.getSympatheticStringCount(),
+                             electryProcessor.isEngineReady(),
+                             electryProcessor.getCurrentSampleRateForDisplay(),
+                             electryProcessor.getMidiMutePressureForDisplay());
+
+    keyboard.setStateDisplay (strokeIdx, artIdx, damp, fingers, solo);
 }
 
 void ElectryAudioProcessorEditor::timerCallback()
 {
-    statusDisplay.setStatus (electryProcessor.getActiveVoiceCount(),
-                             electryProcessor.getSympatheticStringCount(),
-                             electryProcessor.isEngineReady(),
-                             electryProcessor.getCurrentSampleRateForDisplay(),
-                             electryProcessor.getMidiMutePressureForDisplay(),
-                             electryProcessor.getVibratoGestureForDisplay(),
-                             electryProcessor.getTremoloGestureForDisplay());
-    const int programId = electryProcessor.getCurrentProgram() + 1;
-    if (factoryProgramSelector.getSelectedId() != programId)
-        factoryProgramSelector.setSelectedId (programId, juce::dontSendNotification);
-    const auto pickIndex = electryProcessor.getCurrentPickStyleIndex();
-    const auto baseStyleIndex = electryProcessor.getCurrentPlayStyleIndex();
-    const auto effectiveStyleIndex =
-        electryProcessor.getEffectivePlayStyleIndex();
-    pickStyleStrip.setSelectedIndex (pickIndex);
-    playStyleStrip.setSelectedIndex (baseStyleIndex);
-    playStyleKeyModeStrip.setSelectedIndex (
-        electryProcessor.getPlayStyleKeysHold() ? 1 : 0);
-    keyboard.setSelectedKeyswitches (pickIndex, effectiveStyleIndex);
-    keyboard.setSoloStringMask (electryProcessor.getSoloStringMask());
-
     if (fretboardDisplay.refresh (electryProcessor, 1.0f / static_cast<float> (timerHz)))
         fretboardDisplay.repaint();
+    syncUiState();
 }
 
 void ElectryAudioProcessorEditor::paint (juce::Graphics& graphics)
 {
-    const auto chassis = getLocalBounds().toFloat();
-    juce::ColourGradient metal (juce::Colour (0xff1b2026), 0.0f, 0.0f,
-                                colours::background, chassis.getWidth() * 0.7f,
-                                chassis.getHeight(), false);
-    metal.addColour (0.35, juce::Colour (0xff0f1216));
-    graphics.setGradientFill (metal);
-    graphics.fillAll();
+    graphics.fillAll (colours::background);
 
-    // Broad satin surfaces and one fine edge keep the controls in focus.
-    graphics.setColour (colours::nickel.withAlpha (0.16f));
-    graphics.drawRoundedRectangle (chassis.reduced (0.5f), 7.0f, 1.0f);
-    graphics.setColour (juce::Colours::black.withAlpha (0.7f));
-    graphics.drawRoundedRectangle (chassis.reduced (3.0f), 5.0f, 1.0f);
+    drawPanelBox (graphics, articulationBounds, "PERFORMANCE & SOLOS");
+    drawPanelBox (graphics, guitarBounds, "GUITAR & HANDS");
+    drawPanelBox (graphics, ampBounds, "AMPLIFIER & CABINET");
+    drawPanelBox (graphics, micLeftBounds, "LEFT MICROPHONE");
+    drawPanelBox (graphics, micRightBounds, "RIGHT MICROPHONE");
+    drawPanelBox (graphics, roomBounds, "ROOM");
 
-    // The cut-steel E mark and forward rake echo a plectrum's sharp edge.
-    for (int bar = 0; bar < 3; ++bar)
+    auto legend = juce::Rectangle<int> (16, 738, editorWidth - 32, 20);
+    const auto item = [&] (const char* label, const char* range, juce::Colour c)
     {
-        const float y = 30.0f + 8.0f * static_cast<float> (bar);
-        const float x = 24.0f - 2.0f * static_cast<float> (bar);
-        juce::Path cut;
-        cut.startNewSubPath (x + 3.0f, y);
-        cut.lineTo (x + 26.0f - 3.0f * static_cast<float> (bar), y);
-        cut.lineTo (x + 20.0f - 3.0f * static_cast<float> (bar), y + 5.0f);
-        cut.lineTo (x, y + 5.0f); cut.closeSubPath();
-        graphics.setColour (bar == 1 ? colours::text : colours::accentBright);
-        graphics.fillPath (cut);
-    }
-    graphics.setColour (colours::nickel.withAlpha (0.12f));
-    graphics.drawLine (307.0f, 30.0f, 307.0f, 69.0f, 1.0f);
-    graphics.drawLine (18.0f, 84.0f, chassis.getRight() - 18.0f, 84.0f, 1.0f);
-
-    const auto cutPanel = [] (juce::Rectangle<float> r)
-    {
-        constexpr float corner = 5.0f;
-        juce::Path path;
-        path.startNewSubPath (r.getX() + corner, r.getY());
-        path.lineTo (r.getRight() - corner, r.getY());
-        path.lineTo (r.getRight(), r.getY() + corner);
-        path.lineTo (r.getRight(), r.getBottom() - corner);
-        path.lineTo (r.getRight() - corner, r.getBottom());
-        path.lineTo (r.getX() + corner, r.getBottom());
-        path.lineTo (r.getX(), r.getBottom() - corner);
-        path.lineTo (r.getX(), r.getY() + corner);
-        path.closeSubPath();
-        return path;
+        graphics.setColour (c);
+        graphics.fillRoundedRectangle (static_cast<float> (legend.getX()),
+                                       static_cast<float> (legend.getCentreY() - 2), 8.0f, 4.0f, 1.0f);
+        legend.removeFromLeft (12);
+        graphics.setColour (c.interpolatedWith (colours::text, 0.3f));
+        graphics.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        graphics.drawText (juce::String (label) + " " + range, legend.removeFromLeft (165),
+                           juce::Justification::centredLeft);
     };
-    const std::array<const char*, sectionCount> titles {
-        "", "FRETBOARD", "PERFORMANCE", "TONE & RESPONSE", "OUTPUT",
-        "INSTRUMENT", "CONTACT & TEXTURE", "AMPLIFIER & FX"
-    };
-    for (int section = 0; section < sectionCount; ++section)
-    {
-        const auto bounds = sectionBounds[static_cast<std::size_t> (section)];
-        if (bounds.isEmpty()) continue;
-        const auto r = bounds.toFloat();
-        graphics.setColour (juce::Colours::black.withAlpha (0.35f));
-        graphics.fillPath (cutPanel (r.translated (0, 2)));
-        juce::ColourGradient panelLight (colours::panelTop.interpolatedWith (
-                                            colours::panel, 0.62f),
-                                         r.getX(), r.getY(), colours::panel,
-                                         r.getRight(), r.getBottom(), false);
-        graphics.setGradientFill (panelLight);
-        graphics.fillPath (cutPanel (r));
-        graphics.setColour (colours::panelOutline.withAlpha (0.42f));
-        graphics.strokePath (cutPanel (r.reduced (0.5f)), juce::PathStrokeType (1.0f));
-        graphics.setColour (juce::Colours::white.withAlpha (0.042f));
-        graphics.drawLine (r.getX() + 6, r.getY() + 1,
-                           r.getRight() - 6, r.getY() + 1, 1.0f);
-
-        if (titles[static_cast<std::size_t> (section)][0] == '\0') continue;
-        const int captionHeight = section == effectsSection
-            ? effectsHeaderHeight : sectionTitleHeight;
-        const float dividerY = r.getY() + static_cast<float> (captionHeight) - 1.0f;
-        graphics.setColour (colours::nickel.withAlpha (0.09f));
-        graphics.drawLine (r.getX() + 14, dividerY,
-                           r.getRight() - 14, dividerY, 0.8f);
-
-        // Small engraved section symbols carry the same meaning as their text.
-        juce::Path symbol;
-        const float x = r.getX() + 14;
-        const float y = r.getY() + static_cast<float> (captionHeight - 12) * 0.5f;
-        if (section == fretboardSection || section == coreSection)
-        {
-            for (int i = 0; i < 3; ++i)
-            {
-                const float dx = static_cast<float> (i) * 4.0f;
-                symbol.startNewSubPath (x + dx, y);
-                symbol.lineTo (x + dx, y + 11);
-                symbol.startNewSubPath (x + dx - 1.5f, y + 3 + dx * 0.5f);
-                symbol.lineTo (x + dx + 1.5f, y + 3 + dx * 0.5f);
-            }
-        }
-        else if (section == effectsSection)
-        {
-            symbol.startNewSubPath (x + 8, y); symbol.lineTo (x + 2, y + 6);
-            symbol.lineTo (x + 7, y + 6); symbol.lineTo (x + 1, y + 12);
-        }
-        else if (section == buildSection || section == detailSection)
-        {
-            symbol.startNewSubPath (x, y + 2); symbol.lineTo (x + 10, y + 2);
-            symbol.lineTo (x + 5, y + 12); symbol.closeSubPath();
-        }
-        else
-        {
-            symbol.startNewSubPath (x, y + 6); symbol.lineTo (x + 2, y + 6);
-            symbol.lineTo (x + 4, y + 1); symbol.lineTo (x + 7, y + 11);
-            symbol.lineTo (x + 9, y + 6); symbol.lineTo (x + 12, y + 6);
-        }
-        graphics.setColour (colours::accentBright.withAlpha (0.78f));
-        graphics.strokePath (symbol, juce::PathStrokeType (1.2f,
-            juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        graphics.setColour (colours::binding);
-        graphics.setFont (juce::Font (juce::FontOptions (11.5f, juce::Font::bold))
-                              .withExtraKerningFactor (0.045f));
-        auto titleBounds = bounds.withHeight (captionHeight).withTrimmedLeft (34);
-        if (section == effectsSection)
-            titleBounds.setRight (fxEnableButton.getX() - 10);
-        graphics.drawText (titles[static_cast<std::size_t> (section)],
-                           titleBounds, juce::Justification::centredLeft);
-        if (section == fretboardSection)
-        {
-            graphics.setColour (colours::dimText);
-            graphics.setFont (juce::FontOptions (9.5f));
-            graphics.drawText ("SELECT A STRING / CLICK TO REPICK",
-                bounds.withHeight (sectionTitleHeight).reduced (14, 0),
-                juce::Justification::centredRight);
-        }
-    }
-    drawKeyboardLegend (graphics, keyboard.getBounds()
-        .withY (keyboard.getY() - keyboardLegendHeight).withHeight (keyboardLegendHeight));
+    item ("SOLO", "C0-F0", colours::soloKeys);
+    item ("ARTIC", "C1-F#1 / C2-D2", colours::styleKeys);
+    item ("STROKE", "G1-A1 / B1 FNG", colours::pickKeys);
+    item ("DAMP", "A#1", colours::gestureKeys);
+    graphics.setColour (colours::dimText);
+    graphics.setFont (juce::FontOptions (10.0f));
+    graphics.drawText ("PLAYABLE  E2-C#6 (40-85)", legend, juce::Justification::centredRight);
 }
 
 void ElectryAudioProcessorEditor::resized()
 {
-    auto area = getLocalBounds().reduced (18);
+    auto area = getLocalBounds().reduced (14, 10);
 
-    auto header = area.removeFromTop (64);
-    auto brand = header.removeFromLeft (292);
-    logoLabel.setBounds (brand.withTrimmedLeft (38).withHeight (43));
-    editionLabel.setBounds (brand.withTrimmedLeft (40).withTrimmedTop (42));
-    header.removeFromLeft (20);
-    panicButton.setBounds (header.removeFromRight (92).reduced (0, 14));
+    // Header
+    auto header = area.removeFromTop (38);
+    logoLabel.setBounds (header.removeFromLeft (108));
+    editionLabel.setBounds (header.removeFromLeft (106));
+    header.removeFromLeft (8);
+    factoryProgramSelector.setBounds (header.removeFromLeft (190).reduced (0, 5));
+    header.removeFromLeft (10);
+    statusDisplay.setBounds (header.removeFromLeft (310).reduced (0, 5));
+    header.removeFromLeft (10);
+    aboutButton.setBounds (header.removeFromRight (66).reduced (0, 5));
+    header.removeFromRight (6);
+    panicButton.setBounds (header.removeFromRight (66).reduced (0, 5));
     header.removeFromRight (8);
-    aboutButton.setBounds (header.removeFromRight (72).reduced (0, 14));
-    header.removeFromRight (16);
-    statusDisplay.setBounds (header.removeFromRight (statusDisplayWidth)
-                                 .reduced (0, 14));
-    header.removeFromRight (20);
-    factoryProgramSelector.setBounds (header.reduced (0, 14));
-    area.removeFromTop (10);
+    lookaheadButton.setBounds (header.removeFromRight (96).reduced (0, 5));
+    header.removeFromRight (6);
+    fingerBendButton.setBounds (header.removeFromRight (106).reduced (0, 5));
 
-    // The legend above the keyboard carries the ranges; no footer is needed.
-    keyboard.setBounds (area.removeFromBottom (100));
-    keyboard.setKeyWidth (static_cast<float> (keyboard.getWidth())
-                          / static_cast<float> (keyboardWhiteKeyCount));
-    area.removeFromBottom (keyboardLegendHeight);
-    area.removeFromBottom (12);
+    area.removeFromTop (8);
 
-    // The two keyswitch strips and their compact play-style operating mode.
-    auto articulationArea = area.removeFromTop (72);
-    sectionBounds[articulationSection] = articulationArea;
-    auto stripRow = articulationArea.reduced (12, 8);
-    const int pickWidth = 202;
-    const int modeWidth = 138;
-    pickStyleStrip.setBounds (stripRow.removeFromLeft (pickWidth));
-    stripRow.removeFromLeft (12);
-    playStyleKeyModeStrip.setBounds (stripRow.removeFromLeft (modeWidth));
-    stripRow.removeFromLeft (12);
-    playStyleStrip.setBounds (stripRow);
-    area.removeFromTop (10);
+    // Fretboard
+    fretboardDisplay.setBounds (area.removeFromTop (132));
+    area.removeFromTop (8);
 
-    // The live fretboard sits directly under the play styles, beside the five
-    // performance controls that change what it shows.
-    {
-        auto fretboardRow = area.removeFromTop (
-            juce::jmin (fretboardPanelHeight, juce::jmax (0, area.getHeight() - 260)));
-        area.removeFromTop (12);
-        auto performanceArea = fretboardRow.removeFromRight (
-            juce::jmin (520, fretboardRow.getWidth() / 2));
-        fretboardRow.removeFromRight (12);
-        sectionBounds[fretboardSection] = fretboardRow;
-        sectionBounds[performanceSection] = performanceArea;
-
-        fretboardDisplay.setBounds (
-            fretboardRow.reduced (12, 10).withTrimmedTop (sectionContentTrim));
-        // These frequently used controls share the wider performance panel
-        // evenly. Keep their compact dial height while giving full captions,
-        // especially PALM PRESSURE, a comfortable single-line width.
-        const auto controlsArea = performanceArea.reduced (10)
-            .withTrimmedTop (sectionContentTrim);
-        const std::array<ElectryKnob*, 5> performanceControls {
-            &sympatheticKnob, &palmMuteKnob, &strumSpreadKnob,
-            &tremoloRateKnob, &resonanceKnob
-        };
-        constexpr int controlGap = 10;
-        constexpr int controlCount = static_cast<int> (performanceControls.size());
-        const int usableWidth = controlsArea.getWidth() - controlGap * (controlCount - 1);
-        const auto metrics = metricsFor (KnobTier::detail);
-        const int height = juce::jmin (controlsArea.getHeight(), metrics.height);
-        for (int index = 0; index < controlCount; ++index)
-        {
-            auto& knob = *performanceControls[static_cast<std::size_t> (index)];
-            const int left = usableWidth * index / controlCount + controlGap * index;
-            const int right = usableWidth * (index + 1) / controlCount + controlGap * index;
-            knob.slider.getProperties().set (visualWeightProperty, metrics.visualWeight);
-            knob.setBounds (controlsArea.getX() + left,
-                            controlsArea.getCentreY() - height / 2,
-                            right - left, height);
-            knob.repaint();
-        }
-    }
-
-    // Give the primary tone controls a clear, aligned row, then reserve
-    // enough vertical room for the amp selector above the smaller FX dials.
-    const int mainHeight = juce::jmax (180, area.getHeight() - 228);
-    auto mainRow = area.removeFromTop (mainHeight);
-    area.removeFromTop (12);
-    auto secondaryRow = area;
-
-    // Output mode stays comfortably operable beside the primary tone panel.
-    auto masterArea = mainRow.removeFromRight (208);
-    mainRow.removeFromRight (12);
-    auto coreArea = mainRow;
-    sectionBounds[coreSection] = coreArea;
-    sectionBounds[masterSection] = masterArea;
+    // Band 1: Performance + Guitar
+    auto band1 = area.removeFromTop (202);
+    articulationBounds = band1.removeFromLeft (448);
+    band1.removeFromLeft (10);
+    guitarBounds = band1;
 
     {
-        auto inner = coreArea.reduced (16, 10)
-                             .withTrimmedTop (sectionContentTrim);
-        auto selectorArea = inner.removeFromLeft (juce::jmin (80, inner.getWidth()));
-        pickupStrip.setBounds (selectorArea);
-        inner.removeFromLeft (juce::jmin (6, inner.getWidth()));
-        layoutKnobRow (
-            inner,
-            { { &pickupTypeKnob, KnobTier::hero },
-              { &toneKnob, KnobTier::hero },
-              { &pickPositionKnob, KnobTier::hero },
-              { &pickHardnessKnob, KnobTier::hero },
-              { &stringAgeKnob, KnobTier::hero },
-              { &bodyResonanceKnob, KnobTier::hero },
-              { &velocityKnob, KnobTier::hero } },
-            10);
+        auto inner = articulationBounds.reduced (10, 6);
+        inner.removeFromTop (22);
+        auto topRow = inner.removeFromTop (40);
+        dampButton.setBounds (topRow.removeFromRight (72).withTrimmedTop (15));
+        topRow.removeFromRight (6);
+        strokeStrip.setBounds (topRow);
+        inner.removeFromTop (6);
+        articulationStrip.setBounds (inner.removeFromTop (76));
+        inner.removeFromTop (6);
+        auto soloRow = inner.removeFromTop (28);
+        const int soloW = (soloRow.getWidth() - 5 * 4) / 6;
+        for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)
+            soloButtons[static_cast<std::size_t> (s)]->setBounds (
+                soloRow.getX() + s * (soloW + 4), soloRow.getY(), soloW, soloRow.getHeight());
     }
 
     {
-        auto masterInner = masterArea.reduced (12, 10)
-                                     .withTrimmedTop (sectionContentTrim);
-        outputModeStrip.setBounds (masterInner.removeFromTop (34));
-        masterInner.removeFromTop (6);
-        layoutKnobRow (
-            masterInner,
-            { { &outputKnob, KnobTier::master } }, 0);
+        auto inner = guitarBounds.reduced (10, 6);
+        inner.removeFromTop (22);
+        auto stripRow = inner.removeFromTop (42);
+        guitarStrip.setBounds (stripRow.removeFromLeft (126));
+        stripRow.removeFromLeft (10);
+        stratPickupStrip.setBounds (stripRow.removeFromLeft (310));
+        stripRow.removeFromLeft (10);
+        telePickupStrip.setBounds (stripRow);
+        inner.removeFromTop (8);
+        layoutKnobRow (inner, {
+            &volumeKnob, &toneNeckKnob, &toneMiddleKnob, &pickPositionKnob,
+            &pickKnob, &strumKnob, &releaseNoiseKnob, &playerNoiseKnob
+        }, 4, 64, 84);
     }
 
-    const int secondaryContentWidth = juce::jmax (0, secondaryRow.getWidth() - 24);
-    const int buildWidth = juce::roundToInt (
-        static_cast<float> (secondaryContentWidth) * 0.11f);
-    auto buildArea = secondaryRow.removeFromLeft (buildWidth);
-    secondaryRow.removeFromLeft (juce::jmin (12, secondaryRow.getWidth()));
-    const int detailWidth = juce::roundToInt (
-        static_cast<float> (secondaryContentWidth) * 0.42f);
-    auto detailArea = secondaryRow.removeFromLeft (detailWidth);
-    secondaryRow.removeFromLeft (juce::jmin (12, secondaryRow.getWidth()));
-    auto effectsArea = secondaryRow;
-    sectionBounds[buildSection] = buildArea;
-    sectionBounds[detailSection] = detailArea;
-    sectionBounds[effectsSection] = effectsArea;
+    area.removeFromTop (8);
 
-    layoutKnobRow (
-        buildArea.reduced (12, 10).withTrimmedTop (sectionContentTrim),
-        { { &guitarBuildKnob, KnobTier::hero } }, 0);
+    // Band 2a: Amp & Cabinet
+    ampBounds = area.removeFromTop (152);
+    {
+        auto inner = ampBounds.reduced (10, 6);
+        inner.removeFromTop (22);
+        auto leftCol = inner.removeFromLeft (338);
+        auto topLeft = leftCol.removeFromTop (44);
+        ampEnableButton.setBounds (topLeft.removeFromLeft (92).withTrimmedTop (15));
+        topLeft.removeFromLeft (8);
+        ampChannelStrip.setBounds (topLeft);
+        leftCol.removeFromTop (8);
+        cabinetStrip.setBounds (leftCol.removeFromTop (44));
 
-    layoutKnobRow (
-        detailArea.reduced (12, 10).withTrimmedTop (sectionContentTrim),
-        { { &muteDampingKnob, KnobTier::contextual },
-          { &bendTimeKnob, KnobTier::detail },
-          { &pickNoiseKnob, KnobTier::detail },
-          { &fingerNoiseKnob, KnobTier::detail },
-          { &releaseNoiseKnob, KnobTier::detail },
-          { &artifactsKnob, KnobTier::detail },
-          { &playerNoiseKnob, KnobTier::detail } },
-        4);
+        inner.removeFromLeft (14);
+        layoutKnobRow (inner, {
+            &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
+            &ampPresenceKnob, &ampMasterKnob, &outputKnob
+        }, 10, 74, 102);
+    }
 
-    auto effectsInner = effectsArea.reduced (12, 8);
-    effectsInner.setTop (effectsArea.getY() + effectsHeaderHeight + 2);
-    // The global switch remains available in bypass. All header controls have
-    // a 28px hit area, a clear gap from their label, and room inside the panel.
-    auto effectsHeader = effectsArea.withHeight (effectsHeaderHeight).reduced (12, 7);
-    fxOversamplingStrip.setBounds (effectsHeader.removeFromRight (164));
-    effectsHeader.removeFromRight (8);
-    fxOversamplingLabel.setBounds (effectsHeader.removeFromRight (54));
-    effectsHeader.removeFromRight (14);
-    fxEnableButton.setBounds (effectsHeader.removeFromRight (84));
-    ampModelStrip.setBounds (effectsInner.removeFromTop (46));
-    effectsInner.removeFromTop (6);
-    layoutKnobRow (
-        effectsInner,
-        { { &distortionKnob, KnobTier::detail },
-          { &ampKnob, KnobTier::detail },
-          { &compressorKnob, KnobTier::detail },
-          { &delayKnob, KnobTier::detail },
-          { &roomKnob, KnobTier::detail } }, 12);
+    area.removeFromTop (8);
+
+    // Band 2b: Dual Mics & Room
+    auto band2b = area.removeFromTop (170);
+    micLeftBounds = band2b.removeFromLeft (484);
+    band2b.removeFromLeft (10);
+    micRightBounds = band2b.removeFromLeft (484);
+    band2b.removeFromLeft (10);
+    roomBounds = band2b;
+
+    const auto layoutMic = [] (juce::Rectangle<int> box, ElectryTextButton& onBtn,
+                               juce::ComboBox& typeBox,
+                               ElectryKnob& posK, ElectryKnob& distK, ElectryKnob& angleK)
+    {
+        auto inner = box.reduced (10, 6);
+        inner.removeFromTop (22);
+        auto top = inner.removeFromTop (24);
+        onBtn.setBounds (top.removeFromLeft (68));
+        top.removeFromLeft (8);
+        typeBox.setBounds (top);
+        inner.removeFromTop (4);
+        layoutKnobRow (inner, { &posK, &distK, &angleK }, 12, 82, 120);
+    };
+    layoutMic (micLeftBounds, micLeftButton, micLeftTypeBox,
+               micLeftPosKnob, micLeftDistKnob, micLeftAngleKnob);
+    layoutMic (micRightBounds, micRightButton, micRightTypeBox,
+               micRightPosKnob, micRightDistKnob, micRightAngleKnob);
+
+    {
+        auto inner = roomBounds.reduced (10, 6);
+        inner.removeFromTop (24);
+        layoutKnobRow (inner, { &roomKnob }, 0, 88, 120);
+    }
+
+    area.removeFromTop (24); // Legend strip
+    keyboard.setBounds (area);
 }

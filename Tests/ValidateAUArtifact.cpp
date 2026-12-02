@@ -84,24 +84,17 @@ bool setFxEnabled(AudioUnit unit, AudioUnitParameterID id, float value)
         && expectParameterValue(unit, id, value);
 }
 
-bool verifyFxEnabledContract(AudioUnit unit,
-                             const std::vector<AudioUnitParameterID>& parameterIDs,
-                             AudioUnitParameterID& fxEnabledID)
+bool verifyAmpEnabledContract(AudioUnit unit,
+                              const std::vector<AudioUnitParameterID>& parameterIDs,
+                              AudioUnitParameterID& ampEnabledID)
 {
-    // AU orders the exported list by version hint before parameter hash
-    // (JUCE's AU wrapper sorts the hashed IDs, then stable-sorts them by
-    // hint), so every newer hint follows all older automation slots. The
-    // version-3 FX enabled boolean follows every hint-1 and hint-2 slot, and
-    // Player Feel, appended with hint 4 in 2.4.8, follows it: FX enabled sits
-    // directly before Player Feel, which is last. Reordering either would move
-    // a slot hosts already recall automation by.
     const auto isAutomatable = [](const AudioUnitParameterInfo& info) {
         return (info.flags & kAudioUnitParameterFlag_IsReadable) != 0
             && (info.flags & kAudioUnitParameterFlag_IsWritable) != 0
             && (info.flags & kAudioUnitParameterFlag_NonRealTime) == 0;
     };
     int matches = 0;
-    int playerFeelMatches = 0;
+    int roomMatches = 0;
     for (std::size_t index = 0; index < parameterIDs.size(); ++index)
     {
         const auto id = parameterIDs[index];
@@ -116,47 +109,37 @@ bool verifyFxEnabledContract(AudioUnit unit,
         if ((info.flags & kAudioUnitParameterFlag_HasCFNameString) != 0
             && info.cfNameString != nullptr)
             CFRelease(info.cfNameString);
-        if (name == "Player Feel")
+        if (name == "Room")
         {
-            ++playerFeelMatches;
-            if (index + 1 != parameterIDs.size()
-                || std::abs(info.defaultValue) > 1.0e-6f
-                || !isAutomatable(info))
+            ++roomMatches;
+            if (std::abs(info.defaultValue - 1.0f) > 1.0e-6f || !isAutomatable(info))
             {
-                std::cerr << "error: AU Player Feel must be the last parameter, "
-                             "automatable, default 0\n";
+                std::cerr << "error: AU Room must be automatable with default 1.0\n";
                 return false;
             }
             continue;
         }
-        if (name != "FX enabled")
+        if (name != "Amp enabled")
             continue;
 
         ++matches;
-        fxEnabledID = id;
-        if (index + 2 != parameterIDs.size()
-            || info.unit != kAudioUnitParameterUnit_Boolean
+        ampEnabledID = id;
+        if (info.unit != kAudioUnitParameterUnit_Boolean
             || std::abs(info.minValue) > 1.0e-6f
             || std::abs(info.maxValue - 1.0f) > 1.0e-6f
             || std::abs(info.defaultValue) > 1.0e-6f
             || !isAutomatable(info))
         {
-            std::cerr << "error: AU FX enabled must directly precede Player Feel, "
-                         "boolean, automatable, default Off\n";
+            std::cerr << "error: AU Amp enabled must be boolean, automatable, default Off\n";
             return false;
         }
     }
-    if (matches != 1)
+    if (matches != 1 || roomMatches != 1)
     {
-        std::cerr << "error: AU must expose exactly one FX enabled parameter\n";
+        std::cerr << "error: AU must expose exactly one Amp enabled and one Room parameter\n";
         return false;
     }
-    if (playerFeelMatches != 1)
-    {
-        std::cerr << "error: AU must expose exactly one Player Feel parameter\n";
-        return false;
-    }
-    return expectParameterValue(unit, fxEnabledID, 0.0f);
+    return expectParameterValue(unit, ampEnabledID, 0.0f);
 }
 
 bool roundTripFxEnabledOn(AudioUnit unit, AudioUnitParameterID id)
@@ -301,9 +284,9 @@ int main(int argc, char** argv)
                                         &parameterBytes,
                                         &parameterListWritable),
                "get AU parameter-list size")
-        || parameterBytes != 31 * sizeof(AudioUnitParameterID))
+        || parameterBytes != 34 * sizeof(AudioUnitParameterID))
     {
-        std::cerr << "error: AU does not expose exactly 31 global parameters\n";
+        std::cerr << "error: AU does not expose exactly 34 global parameters\n";
         AudioUnitUninitialize(unit);
         AudioComponentInstanceDispose(unit);
         return 1;
@@ -323,9 +306,9 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    AudioUnitParameterID fxEnabledID = 0;
-    if (!verifyFxEnabledContract(unit, parameterIDs, fxEnabledID)
-        || !roundTripFxEnabledOn(unit, fxEnabledID))
+    AudioUnitParameterID ampEnabledID = 0;
+    if (!verifyAmpEnabledContract(unit, parameterIDs, ampEnabledID)
+        || !roundTripFxEnabledOn(unit, ampEnabledID))
     {
         AudioUnitUninitialize(unit);
         AudioComponentInstanceDispose(unit);
@@ -335,8 +318,10 @@ int main(int argc, char** argv)
     std::vector<AudioUnitParameterValue> savedParameterValues(parameterIDs.size());
     CFArrayRef factoryPresets = nullptr;
     UInt32 presetBytes = sizeof(factoryPresets);
-    const std::array<const char*, 4> expectedPresetNames {
-        "Factory Default", "Drop-E Metal", "Mute / Dead DI", "Blues Rock Lead"
+    const std::array<const char*, 11> expectedPresetNames {
+        "Init (Strat Neck)", "Bridge Twang", "Glassy Middle", "In Between",
+        "Quack Rhythm", "Neck Blues", "Tele Twang", "Clean Combo",
+        "Crunch Room", "Lead Stack", "Tele Clean Combo"
     };
     if (!check(AudioUnitGetProperty(unit,
                                     kAudioUnitProperty_FactoryPresets,
@@ -348,7 +333,7 @@ int main(int argc, char** argv)
         || factoryPresets == nullptr
         || CFArrayGetCount(factoryPresets) != static_cast<CFIndex>(expectedPresetNames.size()))
     {
-        std::cerr << "error: AU does not expose exactly four factory presets (got "
+        std::cerr << "error: AU does not expose 11 factory presets (got "
                   << (factoryPresets != nullptr ? CFArrayGetCount(factoryPresets) : 0) << ")\n";
         if (factoryPresets != nullptr)
             CFRelease(factoryPresets);
@@ -374,7 +359,7 @@ int main(int argc, char** argv)
     }
     CFRelease(factoryPresets);
 
-    const AUPreset savedPreset { 0, CFSTR("Factory Default") };
+    const AUPreset savedPreset { 0, CFSTR("Init (Strat Neck)") };
     if (!check(AudioUnitSetProperty(unit,
                                     kAudioUnitProperty_PresentPreset,
                                     kAudioUnitScope_Global,
@@ -383,7 +368,7 @@ int main(int argc, char** argv)
                                     sizeof(savedPreset)),
                "select AU factory default before saving state")
         || !expectCurrentPreset(unit, 0, expectedPresetNames[0])
-        || !expectParameterValue(unit, fxEnabledID, 0.0f))
+        || !expectParameterValue(unit, ampEnabledID, 0.0f))
     {
         AudioUnitUninitialize(unit);
         AudioComponentInstanceDispose(unit);
@@ -461,7 +446,7 @@ int main(int argc, char** argv)
     CFRelease(stateData);
     CFRelease(state);
 
-    const AUPreset changedPreset { 1, CFSTR("Drop-E Metal") };
+    const AUPreset changedPreset { 1, CFSTR("Bridge Twang") };
     if (!check(AudioUnitSetProperty(unit,
                                     kAudioUnitProperty_PresentPreset,
                                     kAudioUnitScope_Global,
@@ -470,8 +455,8 @@ int main(int argc, char** argv)
                                     sizeof(changedPreset)),
                "select a different AU factory preset")
         || !expectCurrentPreset(unit, 1, expectedPresetNames[1])
-        || !expectParameterValue(unit, fxEnabledID, 0.0f)
-        || !setFxEnabled(unit, fxEnabledID, 1.0f))
+        || !expectParameterValue(unit, ampEnabledID, 0.0f)
+        || !setFxEnabled(unit, ampEnabledID, 1.0f))
     {
         CFRelease(restoredState);
         AudioUnitUninitialize(unit);
@@ -562,7 +547,7 @@ int main(int argc, char** argv)
                    "verify restored AU parameter")
             || std::abs(restoredValue - savedParameterValues[i]) > tolerance)
         {
-            std::cerr << "error: serialised AU state did not restore all 31 parameters\n";
+            std::cerr << "error: serialised AU state did not restore all 34 parameters\n";
             AudioUnitUninitialize(unit);
             AudioComponentInstanceDispose(unit);
             return 1;

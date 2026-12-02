@@ -1,13 +1,5 @@
-// One demo per factory rig (G3), rendered from Docs/audio/midi through the
-// plug-in processor itself, so a demo plays exactly what loading the rig in a
-// host plays: the rig's parameters, MIDI handling, Performer and FX chain.
-//
-//   RenderElectryPresetDemos [--more] [--jobs N] Docs/audio/midi[/more] <out-dir>
-//   RenderElectryPresetDemos [--more] [--jobs N] --check Docs/audio/midi[/more]
-//
-// --more renders the README's More demos (G3d) instead: techniques the rig
-// demos do not feature, each from Docs/audio/midi/more/<NN>-<slug>.mid through
-// the rig named in the table below.
+// Curated factory rig demos (G3), rendered from Docs/audio/midi through
+// ElectryAudioProcessor so each demo reproduces the host plugin's exact output.
 #include "PluginProcessor.h"
 #include "PresetDemoRenderer.h"
 
@@ -18,23 +10,17 @@
 
 namespace
 {
-// Drop-E Metal and Blues Rock Lead are amplifier rigs; their phrases are
-// written for the amp. A host keeps FX off until the player turns it on, and
-// a rig does not change it, so the demo turns it on the way a player would.
-bool demoUsesFx(std::size_t preset) noexcept { return preset == 1 || preset == 3; }
-
 struct Showcase
 {
     const char* name;
     std::size_t preset;
 };
 
-// The order is the file numbering; renaming one renames its files.
 constexpr Showcase showcases[] {
     { "Full Range", 0 },
-    { "Picking-Hand Triggers", 3 }, // the lead rig's delay and room carry the pattern
-    { "Tremolo Picking", 1 },
-    { "Whammy and Feedback", 1 },   // feedback needs the amplified return
+    { "Strat Pickups", 3 },
+    { "Telecaster Twang", 6 },
+    { "Lead Stack", 9 },
 };
 
 class ElectryVoice final : public protocodus::demos::Voice
@@ -43,10 +29,6 @@ public:
     ElectryVoice(std::size_t preset, double rate, int maxBlockFrames)
     {
         processor.setCurrentProgram(static_cast<int>(preset));
-        for (auto* parameter : processor.getParameters())
-            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter);
-                ranged != nullptr && ranged->paramID == electry::parameters::fxEnabled)
-                ranged->setValueNotifyingHost(demoUsesFx(preset) ? 1.0f : 0.0f);
         processor.setRateAndBufferSizeDetails(rate, maxBlockFrames);
         processor.prepareToPlay(rate, maxBlockFrames);
         buffer.setSize(std::max({ 2, processor.getTotalNumInputChannels(),
@@ -104,9 +86,6 @@ int main(int argc, char** argv)
             presetFor.push_back(static_cast<std::size_t>(program));
         }
     }
-    // U7 perf budget: about 3x the slowest demo's median realtime factor on
-    // the CI runner, 0.131 (04-blues-rock-lead) in ci.yml run 82 (ubuntu-24.04,
-    // AMD EPYC 7763, three repeats), 2026-10-27.
     instrument.cpuBudget = 0.4;
     instrument.open = [presetFor](std::size_t demo, double rate, int maxBlockFrames, std::uint32_t) {
         return std::make_unique<ElectryVoice>(presetFor[demo], rate, maxBlockFrames);

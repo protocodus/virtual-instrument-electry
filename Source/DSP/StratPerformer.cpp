@@ -454,7 +454,7 @@ double fretPosMetres(int fret) noexcept
 
 double clamp(double value, double low, double high) noexcept
 {
-    return value < low ? low : (value > high ? high : value);
+    return sanitizeClamped(value, low, high, low);
 }
 
 // A uniform draw in (0, 1) from xorshift32 `state`.
@@ -579,6 +579,7 @@ StratPerformer::StratPerformer() : guitar(std::make_unique<StratEngine>()) {}
 
 void StratPerformer::prepare(double rate)
 {
+    rate = sanitizeSampleRate(rate);
     sampleRate = rate;
     // A fingertip takes time to load and unload the string. Two cascaded
     // stages give a continuous S-shaped response to a coarse wheel message.
@@ -663,12 +664,12 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
         lastArmMessage = now - static_cast<std::int64_t>(0.018 * sampleRate);
         playPitchBend(0, mainWheelPosition);
     }
-    current.pickMetres = clamp(controls.pickMetres, 0.025, 0.250);
-    current.pick = clamp(controls.pick, 0.0, 1.0);
-    current.strumSeconds = clamp(controls.strumSeconds, 0.0, 0.040);
-    current.releaseNoise = clamp(controls.releaseNoise, 0.0, 1.0);
-    current.playerNoise = clamp(controls.playerNoise, 0.0, 1.0);
-    current.outputDecibels = clamp(controls.outputDecibels, -24.0, 12.0);
+    current.pickMetres = sanitizeClamped(controls.pickMetres, 0.025, 0.250, 0.080);
+    current.pick = sanitizeClamped(controls.pick, 0.0, 1.0, 0.5);
+    current.strumSeconds = sanitizeClamped(controls.strumSeconds, 0.0, 0.040, 0.0);
+    current.releaseNoise = sanitizeClamped(controls.releaseNoise, 0.0, 1.0, 0.5);
+    current.playerNoise = sanitizeClamped(controls.playerNoise, 0.0, 1.0, 0.5);
+    current.outputDecibels = sanitizeClamped(controls.outputDecibels, -24.0, 12.0, 0.0);
     guitar->setControls(current.circuit);
     amp.setSettings(current.amp);
     outputGain = std::pow(10.0, current.outputDecibels / 20.0);
@@ -677,7 +678,8 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
 
 void StratPerformer::setMasterTune(double cents) noexcept
 {
-    guitar->setMasterTune(std::pow(2.0, clamp(cents, -100.0, 100.0) / 1200.0));
+    cents = sanitizeClamped(cents, -100.0, 100.0, 0.0);
+    guitar->setMasterTune(std::pow(2.0, cents / 1200.0));
 }
 
 int StratPerformer::stringNote(int s) const noexcept
@@ -1114,6 +1116,7 @@ double StratPerformer::strokeForce(int velocity) noexcept
 
 void StratPerformer::pitchBend(int channel, double position) noexcept
 {
+    position = sanitizeClamped(position, -1.0, 1.0, 0.0);
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::bend;
@@ -1126,7 +1129,7 @@ void StratPerformer::pitchBend(int channel, double position) noexcept
 void StratPerformer::playPitchBend(int channel, double position) noexcept
 {
     channel &= 15;
-    position = clamp(position, -1.0, 1.0);
+    position = sanitizeClamped(position, -1.0, 1.0, 0.0);
     if (channel == 0)
     {
         // A hand moves the arm continuously; MIDI sends where it is every
@@ -1165,7 +1168,7 @@ void StratPerformer::modWheel(double position) noexcept
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::wheel;
-    m.value = clamp(position, 0.0, 1.0);
+    m.value = sanitizeClamped(position, 0.0, 1.0, 0.0);
     if (!queue(m))
         dispatch(m);
 }
@@ -1175,7 +1178,7 @@ void StratPerformer::channelPressure(double position) noexcept
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::pressure;
-    m.value = clamp(position, 0.0, 1.0) * vibratoSemitones;
+    m.value = sanitizeClamped(position, 0.0, 1.0, 0.0) * vibratoSemitones;
     if (!queue(m))
         dispatch(m);
 }

@@ -93,7 +93,7 @@ constexpr double pickScrapeRefSeconds = 0.00075;
 
 double clamp(double value, double low, double high) noexcept
 {
-    return value < low ? low : (value > high ? high : value);
+    return sanitizeClamped(value, low, high, low);
 }
 
 } // namespace
@@ -334,8 +334,8 @@ void StratString::loopTapPair(double first, double second, LoopTap& a, LoopTap& 
 
 void StratString::prepare(double rate, int stringIndex, int updateSamples) noexcept
 {
-    sampleRate = rate;
-    rampSamples = updateSamples;
+    sampleRate = sanitizeSampleRate(rate);
+    rampSamples = updateSamples < 1 ? 1 : updateSamples;
     spec = &construction(stringIndex);
 
     designedLossShare = -1.0;
@@ -644,6 +644,10 @@ double StratString::fretMetres(double fret) const noexcept
 
 void StratString::setTuning(double newFret, double tensionRatio, bool glide) noexcept
 {
+    if (spec == nullptr)
+        return;
+    newFret = sanitizeClamped(newFret, -12.0, 36.0, 0.0);
+    tensionRatio = sanitizeClamped(tensionRatio, 0.1, 16.0, 1.0);
     // Leaving a lifted fretted note for the open string must drain the fretted
     // loop smoothly through an impedance-matched boundary before joining the
     // open rail, avoiding a 1-sample step click across the rail.
@@ -832,9 +836,10 @@ void StratString::setDamper(int damper, double metresFromBridge, double kilogram
     if (damper < 0 || damper >= damperCount)
         return;
     Damper& d = dampers[static_cast<size_t>(damper)];
-    d.metres = metresFromBridge;
-    d.resistance = kilogramsPerSecond;
-    d.width = widthMetres;
+    d.metres = sanitizeClamped(metresFromBridge, 0.0, 2.0, 0.0);
+    d.resistance = sanitizeClamped(kilogramsPerSecond, 0.0, 1.0e6, 0.0);
+    d.width = sanitizeClamped(widthMetres, 0.0, 1.0, 0.0);
+    rampSeconds = sanitizeClamped(rampSeconds, 0.0, 10.0, 0.0);
     if (rampSeconds > 0.0 && tuned)
     {
         const float before = d.absorption;
@@ -966,6 +971,8 @@ void StratString::placeDampers() noexcept
 
 void StratString::placeDampers(double lastUsable) noexcept
 {
+    if (!tuned || spec == nullptr || characteristicImpedance <= 0.0)
+        return;
     const double z = characteristicImpedance;
     const double usable = lastUsable < 1.0 ? 1.0 : lastUsable;
     for (Damper& d : dampers)
@@ -1142,6 +1149,8 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
                         double contactStiffnessNewtonsPerMetre,
                         double wrapScrapeScale) noexcept
 {
+    if (!tuned || spec == nullptr)
+        return;
     if (openJoinPending)
         finishOpenJoin();
     activeContactStiffness = contactStiffnessNewtonsPerMetre > 0.0
@@ -1217,6 +1226,8 @@ void StratString::startRelease(double from, double to, double seconds) noexcept
 
 void StratString::rub(double metresFromBridge, double speed, double newtons) noexcept
 {
+    if (!tuned || spec == nullptr)
+        return;
     if (speed == 0.0 && !isRubbing())
         return;
     if (speed != 0.0)

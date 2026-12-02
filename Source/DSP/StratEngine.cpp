@@ -318,6 +318,7 @@ void TeleCoils::process(double& neck, double& bridge) noexcept
 
 void StratEngine::prepare(double sampleRate) noexcept
 {
+    sampleRate = sanitizeSampleRate(sampleRate);
     oversampling = sampleRate < oversampleBelowHz ? 2 : 1;
     // The strings, the coils over them and the circuit run at this rate.
     stringRate = sampleRate * oversampling;
@@ -526,6 +527,7 @@ void StratEngine::liftFromFret(int stringIndex, double kilogramsPerSecond) noexc
 
 void StratEngine::setMasterTune(double pitchRatio) noexcept
 {
+    pitchRatio = sanitizeClamped(pitchRatio, 0.25, 4.0, 1.0);
     if (pitchRatio == masterTune)
         return;
     masterTune = pitchRatio;
@@ -536,6 +538,7 @@ void StratEngine::setMasterTune(double pitchRatio) noexcept
 
 void StratEngine::setArm(double position) noexcept
 {
+    position = sanitizeClamped(position, -1.0, 1.0, 0.0);
     if (guitar == StratCircuit::Guitar::tele)
         position = 0.0;
     tremolo.setArm(position);
@@ -546,6 +549,7 @@ void StratEngine::setBend(int stringIndex, double pitchRatio) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
+    pitchRatio = sanitizeClamped(pitchRatio, 1.0, 4.0, 1.0);
     tremolo.setBend(stringIndex, pitchRatio);
     pending[static_cast<size_t>(stringIndex)].changed = true;
     updateCoilGeometry(stringIndex);

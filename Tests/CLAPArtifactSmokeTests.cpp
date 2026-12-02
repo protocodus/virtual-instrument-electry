@@ -228,15 +228,15 @@ void testArtifact (const std::filesystem::path& path)
              "CLAP does not advertise MIDI input");
 
     const auto* params = extension<clap_plugin_params_t> (plugin.get(), CLAP_EXT_PARAMS);
-    require (params->count (plugin.get()) == 31, "CLAP must expose 31 product parameters");
+    require (params->count (plugin.get()) == 34, "CLAP must expose 34 product parameters");
     std::vector<clap_param_info_t> parameterInfo;
     std::unordered_set<clap_id> parameterIDs;
     clap_param_info_t outputLevel {};
-    clap_param_info_t oversampling {};
-    clap_param_info_t fxEnabled {};
+    clap_param_info_t cabinet {};
+    clap_param_info_t ampEnabled {};
     bool foundOutputLevel = false;
-    bool foundOversampling = false;
-    bool foundFxEnabled = false;
+    bool foundCabinet = false;
+    bool foundAmpEnabled = false;
     for (uint32_t index = 0; index < params->count (plugin.get()); ++index)
     {
         clap_param_info_t info {};
@@ -249,38 +249,31 @@ void testArtifact (const std::filesystem::path& path)
             outputLevel = info;
             foundOutputLevel = true;
         }
-        if (std::strcmp (info.name, "FX oversampling") == 0)
+        if (std::strcmp (info.name, "Cabinet") == 0)
         {
-            foundOversampling = true;
-            oversampling = info;
-            require (info.min_value == 0.0 && info.max_value == 1.0
-                         && info.default_value == 0.0
-                         && (info.flags & CLAP_PARAM_IS_AUTOMATABLE) == 0,
-                     "CLAP oversampling must be Standard/High, default Standard, not automatable; got range "
-                         + std::to_string (info.min_value) + ".." + std::to_string (info.max_value)
-                         + ", default " + std::to_string (info.default_value)
-                         + ", flags " + std::to_string (info.flags));
+            foundCabinet = true;
+            cabinet = info;
         }
-        if (std::strcmp (info.name, "FX enabled") == 0)
+        if (std::strcmp (info.name, "Amp enabled") == 0)
         {
-            require (! foundFxEnabled && index == 29,
-                     "CLAP FX enabled must be unique and appended at parameter index 29");
-            foundFxEnabled = true;
-            fxEnabled = info;
+            require (! foundAmpEnabled && index == 14,
+                     "CLAP Amp enabled must be unique at parameter index 14");
+            foundAmpEnabled = true;
+            ampEnabled = info;
             require (info.min_value == 0.0 && info.max_value == 1.0
                          && info.default_value == 0.0
                          && (info.flags & CLAP_PARAM_IS_AUTOMATABLE) != 0
                          && (info.flags & CLAP_PARAM_IS_STEPPED) != 0,
-                     "CLAP FX enabled must be a stepped, automatable 0/1 toggle, default Off");
+                     "CLAP Amp enabled must be a stepped, automatable 0/1 toggle, default Off");
             double value = 1.0;
             require (params->get_value (plugin.get(), info.id, &value)
                          && std::abs (value) < 1.0e-6,
-                     "CLAP FX enabled did not initialize Off");
+                     "CLAP Amp enabled did not initialize Off");
         }
     }
     require (foundOutputLevel, "CLAP does not expose Output level");
-    require (foundOversampling, "CLAP does not expose FX oversampling");
-    require (foundFxEnabled, "CLAP does not expose FX enabled");
+    require (foundCabinet, "CLAP does not expose Cabinet");
+    require (foundAmpEnabled, "CLAP does not expose Amp enabled");
     const auto setValue = [&] (const clap_param_info_t& info, double fraction)
     {
         clap_event_param_value_t change {};
@@ -299,29 +292,26 @@ void testArtifact (const std::filesystem::path& path)
                  && std::abs (actual - change.value) < 1.0e-5,
                  std::string ("CLAP parameter event did not set ") + info.name);
     };
-    // The pinned wrapper exposes JUCE choices in the normalised domain and
-    // reserves CLAP_PARAM_IS_STEPPED for booleans. Verify the effective choices
-    // and their state round trip through the exported ABI.
-    std::array<char, 64> qualityText {};
-    require (params->value_to_text (plugin.get(), oversampling.id, 0.0,
-                                    qualityText.data(), qualityText.size())
-                 && std::strcmp (qualityText.data(), "Standard") == 0,
-             "CLAP did not name the default oversampling choice Standard");
-    require (params->value_to_text (plugin.get(), oversampling.id, 1.0,
-                                    qualityText.data(), qualityText.size())
-                 && std::strcmp (qualityText.data(), "High") == 0,
-             "CLAP did not name the full oversampling choice High");
-    require (params->value_to_text (plugin.get(), fxEnabled.id, 0.0,
-                                    qualityText.data(), qualityText.size())
-                 && std::strcmp (qualityText.data(), "Off") == 0,
-             "CLAP did not name the disabled FX state Off");
-    require (params->value_to_text (plugin.get(), fxEnabled.id, 1.0,
-                                    qualityText.data(), qualityText.size())
-                 && std::strcmp (qualityText.data(), "On") == 0,
-             "CLAP did not name the enabled FX state On");
+    std::array<char, 64> textBuf {};
+    require (params->value_to_text (plugin.get(), cabinet.id, 0.0,
+                                    textBuf.data(), textBuf.size())
+                 && std::strcmp (textBuf.data(), "1x12 Open Combo") == 0,
+             "CLAP did not name the default cabinet 1x12 Open Combo");
+    require (params->value_to_text (plugin.get(), cabinet.id, 1.0,
+                                    textBuf.data(), textBuf.size())
+                 && std::strcmp (textBuf.data(), "4x12 Modern") == 0,
+             "CLAP did not name the last cabinet 4x12 Modern");
+    require (params->value_to_text (plugin.get(), ampEnabled.id, 0.0,
+                                    textBuf.data(), textBuf.size())
+                 && std::strcmp (textBuf.data(), "Off") == 0,
+             "CLAP did not name the disabled amp state Off");
+    require (params->value_to_text (plugin.get(), ampEnabled.id, 1.0,
+                                    textBuf.data(), textBuf.size())
+                 && std::strcmp (textBuf.data(), "On") == 0,
+             "CLAP did not name the enabled amp state On");
     setValue (outputLevel, 0.65);
-    setValue (oversampling, 1.0);
-    setValue (fxEnabled, 1.0);
+    setValue (cabinet, 1.0);
+    setValue (ampEnabled, 1.0);
     std::vector<double> savedValues;
     for (const auto& info : parameterInfo)
     {
@@ -334,8 +324,8 @@ void testArtifact (const std::filesystem::path& path)
     require (stateExtension->save (plugin.get(), &state.output) && ! state.bytes.empty(),
              "CLAP state save failed");
     setValue (outputLevel, 0.15);
-    setValue (oversampling, 0.0);
-    setValue (fxEnabled, 0.0);
+    setValue (cabinet, 0.0);
+    setValue (ampEnabled, 0.0);
     require (stateExtension->load (plugin.get(), &state.input), "CLAP state restore failed");
     host.serviceCallbacks (plugin.get());
     for (std::size_t index = 0; index < parameterInfo.size(); ++index)
@@ -346,18 +336,18 @@ void testArtifact (const std::filesystem::path& path)
                  std::string ("CLAP state did not restore parameter: ") + parameterInfo[index].name);
     }
 
-    setValue (fxEnabled, 0.0);
+    setValue (ampEnabled, 0.0);
     State offState;
     require (stateExtension->save (plugin.get(), &offState.output) && ! offState.bytes.empty(),
              "CLAP explicit-Off state save failed");
-    setValue (fxEnabled, 1.0);
+    setValue (ampEnabled, 1.0);
     require (stateExtension->load (plugin.get(), &offState.input),
              "CLAP explicit-Off state restore failed");
     host.serviceCallbacks (plugin.get());
-    double restoredFxEnabled = 1.0;
-    require (params->get_value (plugin.get(), fxEnabled.id, &restoredFxEnabled)
-                 && std::abs (restoredFxEnabled) < 1.0e-6,
-             "CLAP state restore did not preserve explicit FX Off");
+    double restoredAmpEnabled = 1.0;
+    require (params->get_value (plugin.get(), ampEnabled.id, &restoredAmpEnabled)
+                 && std::abs (restoredAmpEnabled) < 1.0e-6,
+             "CLAP state restore did not preserve explicit Amp Off");
 
     require (plugin->activate (plugin.get(), 48000.0, 256, 256), "CLAP activation failed");
     ProcessingLifetime processing { plugin.get() };
@@ -407,7 +397,7 @@ int main (int argc, char** argv)
     {
         require (argc == 2, "usage: ElectryCLAPArtifactSmokeTests <CLAP binary>");
         testArtifact (std::filesystem::absolute (argv[1]));
-        std::cout << "Electry built CLAP artifact smoke test passed (31 parameters, state restore, MIDI audio)\n";
+        std::cout << "Electry built CLAP artifact smoke test passed (34 parameters, state restore, MIDI audio)\n";
         return 0;
     }
     catch (const std::exception& error)

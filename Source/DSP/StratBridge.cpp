@@ -1,4 +1,5 @@
 #include "StratBridge.h"
+#include "DspCompatibility.h"
 
 #include <cmath>
 
@@ -39,11 +40,6 @@ constexpr double saddleHeight = 0.011;
 constexpr double floatGap = inch / 8.0;
 constexpr double plateRear = 0.056;
 
-double clamp(double value, double low, double high) noexcept
-{
-    return value < low ? low : (value > high ? high : value);
-}
-
 } // namespace
 
 double StratBridge::axialStiffness(int s) noexcept
@@ -79,7 +75,7 @@ StratBridge::StratBridge() noexcept
 
 void StratBridge::setArm(double position) noexcept
 {
-    arm = clamp(position, -1.0, 1.0);
+    arm = sanitizeClamped(position, -1.0, 1.0, 0.0);
     solve();
 }
 
@@ -87,7 +83,8 @@ void StratBridge::setBend(int stringIndex, double pitchRatio) noexcept
 {
     if (stringIndex < 0 || stringIndex >= count)
         return;
-    bend[static_cast<size_t>(stringIndex)] = pitchRatio > 1.0 ? pitchRatio : 1.0;
+    bend[static_cast<size_t>(stringIndex)]
+        = isFinite(pitchRatio) && pitchRatio > 1.0 ? pitchRatio : 1.0;
     solveString(stringIndex);
 }
 
@@ -95,7 +92,8 @@ void StratBridge::setPress(int stringIndex, double metres) noexcept
 {
     if (stringIndex < 0 || stringIndex >= count)
         return;
-    press[static_cast<size_t>(stringIndex)] = metres > 0.0 ? metres : 0.0;
+    press[static_cast<size_t>(stringIndex)]
+        = isFinite(metres) && metres > 0.0 ? metres : 0.0;
     solveString(stringIndex);
 }
 

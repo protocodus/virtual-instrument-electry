@@ -23,7 +23,7 @@ endif()
 # C is required in addition to C++: JUCE's macOS plug-in wrappers (AU, Standalone)
 # compile C/Objective-C sources. Restricting this to CXX breaks non-Xcode
 # generators (Ninja/Makefiles) with a missing CMAKE_C_COMPILE_OBJECT error.
-project(Electry VERSION 2.13.0 LANGUAGES C CXX)
+project(Electry VERSION 3.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,30 +48,7 @@ if(ELECTRY_ENABLE_SANITIZERS OR ELECTRY_BUILD_FUZZER)
         -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined,float-cast-overflow)
 endif()
-option(ELECTRY_MEASURED_BODY_RESPONSE
-    "Use the shipping matched-material modal body response" ON)
-option(ELECTRY_DECOUPLED_PICK_RELEASE
-    "Use the shipping force-decoupled plectrum release response" ON)
-option(ELECTRY_LOW_STRING_LOSS_CORRECTION_ORDER2
-    "Build the default-off fitted order-2 lowest-string loss correction" OFF)
-option(ELECTRY_ENERGY_ATTACK_PITCH
-    "Use the bounded energy-derived common attack-pitch relaxation" ON)
-option(ELECTRY_POSITIONED_FRET_COLLISION
-    "Build the default-off unilateral following-fret scatter experiment" OFF)
-option(ELECTRY_MEASURED_PICKUP_FLUX
-    "Build the default-off measurement-fitted pickup flux-linkage candidate" OFF)
-option(ELECTRY_PASSIVE_REPICK_SPRING
-    "Build the default-off passive dynamic repick-contact candidate" OFF)
-option(ELECTRY_REFERENCE_STRING_MASS
-    "Use the published XL wound-string reference mass" ON)
-option(ELECTRY_INTRINSIC_LOSS_FRESH
-    "Reference loss correction to a fresh string, preserving age increments" ON)
-option(ELECTRY_INTRINSIC_LOSS_LOWPASS
-    "Use maximally flat lowpass instead of bounded intrinsic shelf" OFF)
-option(ELECTRY_BUTTERWORTH_LOSS_SHELF
-    "Use the bounded fresh-string intrinsic loss correction" ON)
-option(ELECTRY_MODAL_DISPERSION_FIT
-    "Use the stretched-modal dispersion fitter" ON)
+
 set(ELECTRY_JUCE_PATH "" CACHE PATH
     "Optional path to a local JUCE 8.0.14 checkout (avoids downloading JUCE)")
 set(ELECTRY_CLAP_JUCE_EXTENSIONS_PATH "" CACHE PATH
@@ -80,10 +57,6 @@ set(ELECTRY_CLAP_JUCE_EXTENSIONS_PATH "" CACHE PATH
 include(CTest)
 
 set(ELECTRY_DSP_SOURCES
-    Source/DSP/ElectryEngine.cpp
-    Source/DSP/ElectryFx.cpp
-    Source/DSP/ElectryPerformer.cpp
-    Source/DSP/ElectryVisuals.cpp
     Source/DSP/StratAmp.cpp
     Source/DSP/StratBridge.cpp
     Source/DSP/StratCircuit.cpp
@@ -91,11 +64,8 @@ set(ELECTRY_DSP_SOURCES
     Source/DSP/StratPerformer.cpp
     Source/DSP/StratString.cpp)
 set(ELECTRY_DSP_HEADERS
-    Source/DSP/DspMath.h
-    Source/DSP/ElectryEngine.h
-    Source/DSP/ElectryFx.h
-    Source/DSP/ElectryPerformer.h
-    Source/DSP/ElectryVisuals.h
+    Source/DSP/DspCompatibility.h
+    Source/DSP/OutputStage.h
     Source/DSP/StratAmp.h
     Source/DSP/StratBridge.h
     Source/DSP/StratCircuit.h
@@ -126,48 +96,6 @@ if(ELECTRY_EMBEDDED_TARGET)
     endif()
 endif()
 
-if(ELECTRY_LOW_STRING_LOSS_CORRECTION_ORDER2)
-    target_compile_definitions(ElectryDSP PUBLIC
-        ELECTRY_LOW_STRING_LOSS_CORRECTION_ORDER2=1)
-endif()
-
-if(ELECTRY_ENERGY_ATTACK_PITCH)
-    target_compile_definitions(ElectryDSP PUBLIC
-        ELECTRY_ENERGY_ATTACK_PITCH=1)
-endif()
-
-if(ELECTRY_POSITIONED_FRET_COLLISION)
-    target_compile_definitions(ElectryDSP PUBLIC
-        ELECTRY_POSITIONED_FRET_COLLISION=1)
-endif()
-
-if(ELECTRY_MEASURED_PICKUP_FLUX)
-    target_compile_definitions(ElectryDSP PUBLIC
-        ELECTRY_MEASURED_PICKUP_FLUX=1)
-endif()
-
-if(ELECTRY_PASSIVE_REPICK_SPRING)
-    target_compile_definitions(ElectryDSP PUBLIC
-        ELECTRY_PASSIVE_REPICK_SPRING=1)
-endif()
-
-target_compile_definitions(ElectryDSP PUBLIC
-    ELECTRY_REFERENCE_STRING_MASS=$<BOOL:${ELECTRY_REFERENCE_STRING_MASS}>
-    ELECTRY_MODAL_DISPERSION_FIT=$<BOOL:${ELECTRY_MODAL_DISPERSION_FIT}>
-    ELECTRY_BUTTERWORTH_LOSS_SHELF=$<BOOL:${ELECTRY_BUTTERWORTH_LOSS_SHELF}>
-    ELECTRY_INTRINSIC_LOSS_FRESH=$<BOOL:${ELECTRY_INTRINSIC_LOSS_FRESH}>
-    ELECTRY_INTRINSIC_LOSS_LOWPASS=$<BOOL:${ELECTRY_INTRINSIC_LOSS_LOWPASS}>)
-
-if(ELECTRY_MEASURED_BODY_RESPONSE)
-    target_compile_definitions(ElectryDSP PUBLIC
-        ELECTRY_MEASURED_BODY_RESPONSE=1)
-endif()
-
-if(ELECTRY_DECOUPLED_PICK_RELEASE)
-    target_compile_definitions(ElectryDSP PUBLIC
-        ELECTRY_DECOUPLED_PICK_RELEASE=1)
-endif()
-
 if(MSVC)
     target_compile_options(ElectryDSP PRIVATE /W4 /permissive-)
 else()
@@ -176,18 +104,10 @@ endif()
 
 # The Rack Extension compiles these sources with the Jukebox SDK's C++17
 # toolchain and the flags in its build45.py; this target proves that build
-# here, with the same shipping feature defines, before a pin advances.
+# here before a pin advances.
 if(NOT MSVC)
     add_library(ElectryDSPCxx17 OBJECT
-        Source/DSP/ElectryEngine.cpp
-        Source/DSP/ElectryFx.cpp
-        Source/DSP/ElectryPerformer.cpp
-        Source/DSP/StratAmp.cpp
-        Source/DSP/StratBridge.cpp
-        Source/DSP/StratCircuit.cpp
-        Source/DSP/StratEngine.cpp
-        Source/DSP/StratPerformer.cpp
-        Source/DSP/StratString.cpp)
+        ${ELECTRY_DSP_SOURCES})
     target_include_directories(ElectryDSPCxx17
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
     target_link_libraries(ElectryDSPCxx17 PRIVATE Protocodus::DSP)
@@ -196,36 +116,30 @@ if(NOT MSVC)
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF)
     target_compile_definitions(ElectryDSPCxx17 PRIVATE
-        ELECTRY_EMBEDDED_TARGET=1
-        ELECTRY_MEASURED_BODY_RESPONSE=1
-        ELECTRY_DECOUPLED_PICK_RELEASE=1
-        ELECTRY_ENERGY_ATTACK_PITCH=1
-        ELECTRY_REFERENCE_STRING_MASS=$<BOOL:${ELECTRY_REFERENCE_STRING_MASS}>
-        ELECTRY_MODAL_DISPERSION_FIT=$<BOOL:${ELECTRY_MODAL_DISPERSION_FIT}>
-        ELECTRY_BUTTERWORTH_LOSS_SHELF=$<BOOL:${ELECTRY_BUTTERWORTH_LOSS_SHELF}>
-        ELECTRY_INTRINSIC_LOSS_FRESH=$<BOOL:${ELECTRY_INTRINSIC_LOSS_FRESH}>
-        ELECTRY_INTRINSIC_LOSS_LOWPASS=$<BOOL:${ELECTRY_INTRINSIC_LOSS_LOWPASS}>)
+        ELECTRY_EMBEDDED_TARGET=1)
     target_compile_options(ElectryDSPCxx17 PRIVATE
         -Wall -fno-exceptions -fno-rtti -fno-builtin)
 endif()
 
-add_executable(ElectryRenderStrat Tools/RenderStrat.cpp)
-target_link_libraries(ElectryRenderStrat PRIVATE ElectryDSP)
+option(ELECTRY_BUILD_TOOLS "Build the Strat CLI render and level tools" ON)
 
-add_executable(ElectryStratLevels Tools/StratLevels.cpp)
-target_link_libraries(ElectryStratLevels PRIVATE ElectryDSP)
-add_executable(ElectryRenderRealismComparison Tools/RenderRealismComparison.cpp)
-target_link_libraries(ElectryRenderRealismComparison PRIVATE ElectryDSP)
+if(ELECTRY_BUILD_TOOLS)
+    add_executable(ElectryRenderStrat Tools/RenderStrat.cpp)
+    target_link_libraries(ElectryRenderStrat PRIVATE ElectryDSP)
+
+    add_executable(ElectryStratLevels Tools/StratLevels.cpp)
+    target_link_libraries(ElectryStratLevels PRIVATE ElectryDSP)
+
+    if(MSVC)
+        target_compile_options(ElectryRenderStrat PRIVATE /W4 /permissive-)
+        target_compile_options(ElectryStratLevels PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(ElectryRenderStrat PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(ElectryStratLevels PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endif()
+
 if(BUILD_TESTING)
-    add_executable(ElectryLoopLossShelfTests Tests/LoopLossShelfTests.cpp)
-    target_link_libraries(ElectryLoopLossShelfTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.LoopLossShelf COMMAND ElectryLoopLossShelfTests)
-    add_executable(ElectryIdlePickupObservationTests Tests/IdlePickupObservationTests.cpp)
-    target_link_libraries(ElectryIdlePickupObservationTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.IdlePickupObservation COMMAND ElectryIdlePickupObservationTests)
-    add_executable(ElectryReferenceStringMassTests Tests/ReferenceStringMassTests.cpp)
-    target_link_libraries(ElectryReferenceStringMassTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.ReferenceStringMass COMMAND ElectryReferenceStringMassTests)
     add_executable(ElectryStratCircuitTests Tests/StratCircuitTests.cpp)
     target_link_libraries(ElectryStratCircuitTests PRIVATE ElectryDSP)
     add_test(NAME Electry.StratCircuit COMMAND ElectryStratCircuitTests)
@@ -245,10 +159,19 @@ if(BUILD_TESTING)
     add_executable(ElectryStratPerformerTests Tests/StratPerformerTests.cpp)
     target_link_libraries(ElectryStratPerformerTests PRIVATE ElectryDSP)
     add_test(NAME Electry.StratPerformer COMMAND ElectryStratPerformerTests)
+    set_tests_properties(Electry.StratPerformer PROPERTIES TIMEOUT 300)
 
     add_executable(ElectryStratAmpTests Tests/StratAmpTests.cpp)
     target_link_libraries(ElectryStratAmpTests PRIVATE ElectryDSP)
     add_test(NAME Electry.StratAmp COMMAND ElectryStratAmpTests)
+
+    add_executable(ElectryDspCompatibilityTests Tests/DspCompatibilityTests.cpp)
+    target_include_directories(ElectryDspCompatibilityTests PRIVATE Source)
+    target_compile_features(ElectryDspCompatibilityTests PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(ElectryDspCompatibilityTests PRIVATE -fno-builtin)
+    endif()
+    add_test(NAME Electry.DspCompatibility COMMAND ElectryDspCompatibilityTests)
 endif()
 
 if(ELECTRY_BUILD_FUZZER)
@@ -259,6 +182,7 @@ if(ELECTRY_BUILD_FUZZER)
     # implementation without making shipping targets depend on libFuzzer.
     add_executable(ElectryDspFuzz Tests/DspFuzz.cpp ${ELECTRY_DSP_SOURCES})
     target_include_directories(ElectryDspFuzz PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+    target_link_libraries(ElectryDspFuzz PRIVATE Protocodus::DSP)
     target_compile_definitions(ElectryDspFuzz PRIVATE
         $<TARGET_PROPERTY:ElectryDSP,COMPILE_DEFINITIONS>)
     target_compile_options(ElectryDspFuzz PRIVATE -fsanitize=fuzzer-no-link)
@@ -344,7 +268,7 @@ if(ELECTRY_BUILD_PLUGIN)
         PLUGIN_MANUFACTURER_CODE Eltr
         PLUGIN_CODE Elc1
         PRODUCT_NAME "Electry"
-        DESCRIPTION "Electry physically modeled dry electric guitar"
+        DESCRIPTION "Electry physically modeled Stratocaster & Telecaster with built-in amp simulator"
         FORMATS ${ELECTRY_PLUGIN_FORMATS}
         VST3_CATEGORIES Instrument Synth
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
@@ -388,222 +312,7 @@ if(ELECTRY_BUILD_PLUGIN)
     endif()
 endif()
 
-# The technique takes (local listening material, not committed) are rendered
-# by ElectryRenderDemos from the same JUCE-free path the plug-in uses, so they
-# cannot drift away from what Electry actually produces. It is built by
-# default, including on Linux CI, so it cannot rot unnoticed.
-option(ELECTRY_BUILD_TOOLS "Build the demo/evaluation renderers and FX benchmark" ON)
-
-if(ELECTRY_BUILD_TOOLS)
-    add_executable(ElectryRenderDryReferenceComparison Tools/RenderDryReferenceComparison.cpp)
-    target_link_libraries(ElectryRenderDryReferenceComparison PRIVATE ElectryDSP)
-    add_executable(ElectryRenderPerformanceComparison Tools/RenderPerformanceComparison.cpp)
-    target_link_libraries(ElectryRenderPerformanceComparison PRIVATE ElectryDSP)
-    find_package(Threads REQUIRED)
-    add_executable(ElectryRenderDemos Tools/RenderDemos.cpp)
-    target_link_libraries(ElectryRenderDemos PRIVATE ElectryDSP Threads::Threads)
-    target_compile_features(ElectryRenderDemos PRIVATE cxx_std_20)
-
-    add_executable(ElectryRenderEvaluation Tools/RenderEvaluation.cpp)
-    target_link_libraries(ElectryRenderEvaluation PRIVATE ElectryDSP)
-    target_compile_features(ElectryRenderEvaluation PRIVATE cxx_std_20)
-    target_compile_definitions(ElectryRenderEvaluation PRIVATE
-        ELECTRY_EVALUATION_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}/evaluation"
-        ELECTRY_EVALUATION_PROJECT_VERSION="${PROJECT_VERSION}")
-
-    add_executable(ElectryBenchmarkFx Tools/BenchmarkFx.cpp)
-    target_link_libraries(ElectryBenchmarkFx PRIVATE ElectryDSP)
-    target_compile_features(ElectryBenchmarkFx PRIVATE cxx_std_20)
-
-    if(MSVC)
-        target_compile_options(ElectryRenderDemos PRIVATE /W4 /permissive-)
-        target_compile_options(ElectryRenderEvaluation PRIVATE /W4 /permissive-)
-        target_compile_options(ElectryBenchmarkFx PRIVATE /W4 /permissive-)
-    else()
-        target_compile_options(ElectryRenderDemos PRIVATE
-            -Wall -Wextra -Wpedantic)
-        target_compile_options(ElectryRenderEvaluation PRIVATE
-            -Wall -Wextra -Wpedantic)
-        target_compile_options(ElectryBenchmarkFx PRIVATE
-            -Wall -Wextra -Wpedantic)
-    endif()
-endif()
-
 if(BUILD_TESTING)
-    add_executable(ElectryRealismTimingTests Tests/RealismTimingTests.cpp)
-    target_link_libraries(ElectryRealismTimingTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismTiming COMMAND ElectryRealismTimingTests)
-
-    add_executable(ElectryRealismExcitationTests Tests/RealismExcitationTests.cpp)
-    target_link_libraries(ElectryRealismExcitationTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismExcitation COMMAND ElectryRealismExcitationTests)
-
-    add_executable(ElectryRealismContactTests Tests/RealismContactTests.cpp)
-    target_link_libraries(ElectryRealismContactTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismContact COMMAND ElectryRealismContactTests)
-
-    add_executable(ElectryRealismEverydayContactTests Tests/RealismEverydayContactTests.cpp)
-    target_link_libraries(ElectryRealismEverydayContactTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismEverydayContact COMMAND ElectryRealismEverydayContactTests)
-
-    add_executable(ElectryRealismRhythmTests Tests/RealismRhythmTests.cpp)
-    target_link_libraries(ElectryRealismRhythmTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismRhythm COMMAND ElectryRealismRhythmTests)
-
-    add_executable(ElectryRealismTransitionControlsTests Tests/RealismTransitionControlsTests.cpp)
-    target_link_libraries(ElectryRealismTransitionControlsTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismTransitionControls COMMAND ElectryRealismTransitionControlsTests)
-
-    add_executable(ElectryRealismTextureTests Tests/RealismTextureTests.cpp)
-    target_link_libraries(ElectryRealismTextureTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismTexture COMMAND ElectryRealismTextureTests)
-
-    add_executable(ElectryRealismHarmonicTests Tests/RealismHarmonicTests.cpp)
-    target_link_libraries(ElectryRealismHarmonicTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismHarmonic COMMAND ElectryRealismHarmonicTests)
-
-    add_executable(ElectryRealismHarmonicAttackTests Tests/RealismHarmonicAttackTests.cpp)
-    target_link_libraries(ElectryRealismHarmonicAttackTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismHarmonicAttack COMMAND ElectryRealismHarmonicAttackTests)
-
-    add_executable(ElectryRealismPickAttackTests Tests/RealismPickAttackTests.cpp)
-    target_link_libraries(ElectryRealismPickAttackTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismPickAttack COMMAND ElectryRealismPickAttackTests)
-
-    add_executable(ElectryRealismGestureTests Tests/RealismGestureTests.cpp)
-    target_link_libraries(ElectryRealismGestureTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismGesture COMMAND ElectryRealismGestureTests)
-
-    add_executable(ElectryRealismLossTests Tests/RealismLossTests.cpp)
-    target_link_libraries(ElectryRealismLossTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismLoss COMMAND ElectryRealismLossTests)
-
-    add_executable(ElectryRealismSympatheticLossTests Tests/RealismSympatheticLossTests.cpp)
-    target_link_libraries(ElectryRealismSympatheticLossTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismSympatheticLoss COMMAND ElectryRealismSympatheticLossTests)
-
-    add_executable(ElectryRealismDecayTests Tests/RealismDecayTests.cpp)
-    target_link_libraries(ElectryRealismDecayTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismDecay COMMAND ElectryRealismDecayTests)
-
-    add_executable(ElectryRealismModalReleaseTests
-        Tests/RealismModalReleaseTests.cpp)
-    target_link_libraries(ElectryRealismModalReleaseTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.RealismModalRelease COMMAND ElectryRealismModalReleaseTests)
-
-    add_executable(ElectryReleaseRestorationTests
-        Tests/ElectryReleaseRestorationTests.cpp)
-    target_link_libraries(ElectryReleaseRestorationTests PRIVATE ElectryDSP)
-    add_test(NAME Electry.ReleaseRestoration COMMAND ElectryReleaseRestorationTests)
-
-    add_executable(ElectryEngineTests Tests/ElectryEngineTests.cpp)
-    target_link_libraries(ElectryEngineTests PRIVATE ElectryDSP)
-    target_compile_features(ElectryEngineTests PRIVATE cxx_std_20)
-
-    if(MSVC)
-        target_compile_options(ElectryEngineTests PRIVATE /W4 /permissive-)
-    else()
-        target_compile_options(ElectryEngineTests PRIVATE
-            -Wall -Wextra -Wpedantic)
-    endif()
-
-    add_test(NAME Electry.ElectryEngine COMMAND ElectryEngineTests)
-    # Sanitizer instrumentation slows the multi-rate render matrix by roughly
-    # an order of magnitude; keep the normal runaway guard tight while
-    # retaining full coverage under instrumentation.
-    # The unsanitized bound was 60 s. The picking-hand variation fixture added
-    # in the 2026-08-07 pass renders two sets of twelve strokes separated by
-    # twelve-second gaps, plus a rapid set, which put the suite at 54 s on a
-    # loaded four-core Linux box and past 60 s on slower runners — so the guard
-    # had started firing on ordinary growth rather than on the runaway it is
-    # for. Raised to 300 s, keeping roughly the same margin over the real
-    # runtime that the 60 s bound gave when it was chosen.
-    if(ELECTRY_ENABLE_SANITIZERS OR ELECTRY_BUILD_FUZZER
-       OR CMAKE_CXX_FLAGS MATCHES "fsanitize")
-        set(ELECTRY_ENGINE_TEST_TIMEOUT 600)
-    else()
-        set(ELECTRY_ENGINE_TEST_TIMEOUT 300)
-    endif()
-    set_tests_properties(Electry.ElectryEngine PROPERTIES
-        TIMEOUT ${ELECTRY_ENGINE_TEST_TIMEOUT})
-
-    add_executable(ElectryRefretTests Tests/ElectryRefretTests.cpp)
-    target_link_libraries(ElectryRefretTests PRIVATE ElectryDSP)
-    target_compile_features(ElectryRefretTests PRIVATE cxx_std_17)
-    add_test(NAME Electry.Refret COMMAND ElectryRefretTests)
-    set_tests_properties(Electry.Refret PROPERTIES
-        TIMEOUT ${ELECTRY_ENGINE_TEST_TIMEOUT})
-
-    add_executable(ElectryFxTests Tests/ElectryFxTests.cpp)
-    target_link_libraries(ElectryFxTests PRIVATE ElectryDSP)
-    target_compile_features(ElectryFxTests PRIVATE cxx_std_20)
-
-    if(MSVC)
-        target_compile_options(ElectryFxTests PRIVATE /W4 /permissive-)
-    else()
-        target_compile_options(ElectryFxTests PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-
-    add_test(NAME Electry.ElectryFx COMMAND ElectryFxTests)
-
-    add_executable(ElectryPerformerTests Tests/ElectryPerformerTests.cpp)
-    target_link_libraries(ElectryPerformerTests PRIVATE ElectryDSP)
-    set_target_properties(ElectryPerformerTests PROPERTIES CXX_STANDARD 17)
-    add_test(NAME Electry.Performer COMMAND ElectryPerformerTests)
-    set_tests_properties(Electry.Performer PROPERTIES TIMEOUT 120)
-
-    add_executable(ElectryDspCompatibilityTests Tests/DspCompatibilityTests.cpp)
-    target_include_directories(ElectryDspCompatibilityTests PRIVATE Source)
-    target_compile_features(ElectryDspCompatibilityTests PRIVATE cxx_std_20)
-    if(NOT MSVC)
-        target_compile_options(ElectryDspCompatibilityTests PRIVATE -fno-builtin)
-    endif()
-    add_test(NAME Electry.DspCompatibility COMMAND ElectryDspCompatibilityTests)
-    # This suite renders about 140 seconds of stereo audio across the normal
-    # rate matrix and every nonlinear oversampling boundary. Debug and
-    # instrumented builds need the wider guard; optimised builds still retain
-    # a three-minute runaway bound.
-    if(ELECTRY_ENABLE_SANITIZERS OR ELECTRY_BUILD_FUZZER
-       OR CMAKE_CXX_FLAGS MATCHES "fsanitize"
-       OR CMAKE_BUILD_TYPE STREQUAL "Debug"
-       OR NOT CMAKE_BUILD_TYPE)
-        set(ELECTRY_FX_TEST_TIMEOUT 600)
-    else()
-        set(ELECTRY_FX_TEST_TIMEOUT 300)
-    endif()
-    set_tests_properties(Electry.ElectryFx PROPERTIES
-        TIMEOUT ${ELECTRY_FX_TEST_TIMEOUT})
-
-    if(ELECTRY_BUILD_TOOLS)
-        # Guards the renderer that produces the technique takes:
-        # it renders a short take to a temporary directory and checks that the
-        # audio is finite, audible and written as a readable WAV.
-        add_test(NAME Electry.RenderDemos
-                 COMMAND ElectryRenderDemos --smoke
-                         "${CMAKE_CURRENT_BINARY_DIR}/demo-smoke")
-        set_tests_properties(Electry.RenderDemos PROPERTIES TIMEOUT 60)
-
-        # Render, exercise mutation-tested signal oracles, read every written
-        # float payload back, parse the JSON manifest with CMake's own reader,
-        # and inspect every WAV header and length.
-        add_test(NAME Electry.RenderEvaluation
-                 COMMAND ${CMAKE_COMMAND}
-                         -DELECTRY_EVALUATION_RENDERER=$<TARGET_FILE:ElectryRenderEvaluation>
-                         -DELECTRY_EVALUATION_DIR=${CMAKE_CURRENT_BINARY_DIR}/evaluation-test
-                         -DELECTRY_EXPECT_ANALYTIC_RELEASE_IC=OFF
-                         -DELECTRY_EXPECT_DECOUPLED_PICK_RELEASE=${ELECTRY_DECOUPLED_PICK_RELEASE}
-                         -DELECTRY_EXPECT_MEASURED_BODY_RESPONSE=${ELECTRY_MEASURED_BODY_RESPONSE}
-                         -DELECTRY_EXPECT_LOW_STRING_LOSS_CORRECTION_ORDER2=${ELECTRY_LOW_STRING_LOSS_CORRECTION_ORDER2}
-                         -DELECTRY_EXPECT_ENERGY_ATTACK_PITCH=${ELECTRY_ENERGY_ATTACK_PITCH}
-                         -DELECTRY_EXPECT_REFERENCE_STRING_MASS=${ELECTRY_REFERENCE_STRING_MASS}
-                         -DELECTRY_EXPECT_MODAL_DISPERSION_FIT=${ELECTRY_MODAL_DISPERSION_FIT}
-                         -DELECTRY_EXPECT_POSITIONED_FRET_COLLISION=${ELECTRY_POSITIONED_FRET_COLLISION}
-                         -DELECTRY_EXPECT_MEASURED_PICKUP_FLUX=${ELECTRY_MEASURED_PICKUP_FLUX}
-                         -DELECTRY_EXPECT_PASSIVE_REPICK_SPRING=${ELECTRY_PASSIVE_REPICK_SPRING}
-                         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ValidateEvaluation.cmake)
-        set_tests_properties(Electry.RenderEvaluation PROPERTIES TIMEOUT 60)
-    endif()
-
     if(ELECTRY_BUILD_PLUGIN)
         add_executable(ElectryPluginProcessorTests Tests/PluginProcessorTests.cpp)
         target_link_libraries(ElectryPluginProcessorTests PRIVATE Electry)
@@ -612,10 +321,6 @@ if(BUILD_TESTING)
             "$<TARGET_PROPERTY:Electry,JUCE_GENERATED_SOURCES_DIRECTORY>"
             "$<TARGET_PROPERTY:Electry,INCLUDE_DIRECTORIES>")
         target_compile_features(ElectryPluginProcessorTests PRIVATE cxx_std_20)
-        if(ELECTRY_MEASURED_BODY_RESPONSE)
-            target_compile_definitions(ElectryPluginProcessorTests PRIVATE
-                ELECTRY_MEASURED_BODY_RESPONSE=1)
-        endif()
 
         if(MSVC)
             target_compile_options(ElectryPluginProcessorTests PRIVATE /W4 /permissive-)
@@ -648,7 +353,7 @@ if(BUILD_TESTING)
         add_test(NAME Electry.ParameterReach COMMAND ElectryParameterMatrixTests --reach --jobs 4)
         set_tests_properties(Electry.ParameterReach PROPERTIES LABELS unit TIMEOUT 1800)
 
-        # One demo per factory rig (G3) and the More demos (G3d), played
+        # Curated factory demos (G3) and the More demos (G3d), played
         # through the processor itself.
         find_package(Threads REQUIRED)
         add_executable(RenderElectryPresetDemos Tools/RenderPresetDemos.cpp)
@@ -694,9 +399,6 @@ if(BUILD_TESTING)
             Tests/VST3ArtifactSmokeTests.cpp)
         target_link_libraries(ElectryVST3ArtifactSmokeTests PRIVATE
             juce::juce_audio_processors_headless)
-        # A plain executable gets none of the definitions juce_add_plugin
-        # injects, and JUCE otherwise enables curl on Linux, which would need
-        # libcurl headers and linking for networking this test never does.
         target_compile_definitions(ElectryVST3ArtifactSmokeTests PRIVATE
             JUCE_PLUGINHOST_VST3=1
             JUCE_USE_CURL=0
@@ -719,8 +421,6 @@ if(BUILD_TESTING)
             TIMEOUT 60)
 
         if(ELECTRY_BUILD_CLAP)
-            # Exercise the exported CLAP ABI from the actual binary, including
-            # MIDI rendering and state restore, without linking the processor.
             add_executable(ElectryCLAPArtifactSmokeTests
                 Tests/CLAPArtifactSmokeTests.cpp)
             target_link_libraries(ElectryCLAPArtifactSmokeTests PRIVATE
@@ -743,9 +443,6 @@ if(BUILD_TESTING)
         endif()
 
         if(APPLE)
-            # Load the exact AU binary through its exported factory and Core
-            # Audio's process-local registration API. This avoids validating a
-            # stale component discovered in the user's global AU directories.
             add_executable(ElectryAUArtifactSmokeTests
                 Tests/ValidateAUArtifact.cpp)
             target_link_libraries(ElectryAUArtifactSmokeTests PRIVATE
@@ -764,80 +461,24 @@ if(BUILD_TESTING)
         endif()
     endif()
 
-    # CI requires the interpreter, so a missing one cannot silently register
-    # fewer tests.
     if(ELECTRY_REQUIRE_PYTHON_TESTS)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
     else()
         find_package(Python3 COMPONENTS Interpreter QUIET)
     endif()
     if(Python3_Interpreter_FOUND)
-        # Offline NumPy/SciPy review tooling belongs to the normal tools build;
-        # embedded/fuzz/sanitizer configurations validate their selected DSP
-        # contracts without building or depending on these offline tools.
-        if(ELECTRY_BUILD_TOOLS AND NOT ELECTRY_ENABLE_SANITIZERS
-           AND NOT ELECTRY_BUILD_FUZZER AND NOT CMAKE_CXX_FLAGS MATCHES "fsanitize")
-            add_test(NAME Electry.PerformanceComparison
-                COMMAND "${Python3_EXECUTABLE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/PerformanceComparisonTests.py"
-                    $<TARGET_FILE:ElectryRenderPerformanceComparison>)
-            foreach(review IN ITEMS BuildDryReferenceComparisons AnalyzeDryReferenceComparisons BuildPhraseComparisons AnalyzeRefretComparisons)
-                add_test(NAME Electry.${review}
-                    COMMAND "${Python3_EXECUTABLE}"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/${review}Tests.py")
-            endforeach()
-        endif()
-        foreach(audit IN ITEMS AuditStringConstruction AuditDispersion AuditModalDecay BuildRealismComparisons)
-            add_test(NAME Electry.${audit}
-                COMMAND "${Python3_EXECUTABLE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/${audit}Tests.py")
-        endforeach()
-        if(ELECTRY_BUILD_TOOLS AND NOT ELECTRY_ENABLE_SANITIZERS
-           AND NOT ELECTRY_BUILD_FUZZER AND NOT CMAKE_CXX_FLAGS MATCHES "fsanitize")
-            add_test(NAME Electry.ParallelRender
-                COMMAND "${Python3_EXECUTABLE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ParallelRenderTests.py"
-                    $<TARGET_FILE:ElectryRenderDemos>)
-            set_tests_properties(Electry.ParallelRender PROPERTIES
-                LABELS audio
-                TIMEOUT 300)
-        endif()
         add_test(NAME Electry.RefreshGeneratedMedia
                  COMMAND "${Python3_EXECUTABLE}"
                          "${CMAKE_CURRENT_SOURCE_DIR}/Tests/RefreshGeneratedMediaTests.py")
-        add_test(NAME Electry.PrepareBlindListening
-                 COMMAND "${Python3_EXECUTABLE}"
-                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/PrepareBlindListeningTests.py")
-        add_test(NAME Electry.ScoreBlindListening
-                 COMMAND "${Python3_EXECUTABLE}"
-                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ScoreBlindListeningTests.py")
-        add_test(NAME Electry.ValidateReferenceFixture
-                 COMMAND "${Python3_EXECUTABLE}"
-                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ValidateReferenceFixtureTests.py")
-        add_test(NAME Electry.CompareReferenceFixture
-                 COMMAND "${Python3_EXECUTABLE}"
-                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CompareReferenceFixtureTests.py")
-        add_test(NAME Electry.FitDispersion
-                 COMMAND "${Python3_EXECUTABLE}"
-                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/FitDispersionTests.py")
         # The committed demo phrases are what the writer writes (G3a).
         add_test(NAME Electry.DemoMidiSources
                  COMMAND "${Python3_EXECUTABLE}"
                          "${CMAKE_CURRENT_SOURCE_DIR}/Tools/write_preset_midi.py" --check)
-        # Each case builds, commits and pushes throwaway Git repositories: about
-        # 800 git processes in all, which take a minute on Windows runners,
-        # where process creation is slow.
         set_tests_properties(Electry.RefreshGeneratedMedia PROPERTIES TIMEOUT 300)
-        set_tests_properties(
-            Electry.PrepareBlindListening Electry.ScoreBlindListening
-            Electry.ValidateReferenceFixture Electry.CompareReferenceFixture
-            Electry.FitDispersion
-            PROPERTIES TIMEOUT 60)
     endif()
 
-    # U8: the same harness with FuzzHarness.h's own main replays the fixed
-    # crashes committed in Tests/Fixtures/fuzz/, then seeded random inputs,
-    # on every compiler as a unit test.
+    # U8: the same harness with FuzzHarness.h's own main replays seeded random
+    # inputs on every compiler as a unit test.
     add_executable(ElectryDspFuzzReplay Tests/DspFuzz.cpp)
     target_link_libraries(ElectryDspFuzzReplay PRIVATE ElectryDSP)
     target_compile_definitions(ElectryDspFuzzReplay PRIVATE PROTOCODUS_FUZZ_MAIN)

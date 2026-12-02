@@ -125,36 +125,40 @@ int main (int argc, char** argv)
                 && plugin->getTotalNumOutputChannels() == 2,
             "instantiated VST3 is not a zero-input, stereo instrument");
 
-    const std::array<juce::String, 31> expectedParameterNames {
-        "Pickup selector", "Pickup type", "Tone", "Guitar build",
-        "Body resonance", "String age", "Pick position", "Pick hardness",
-        "Pick noise", "Finger noise", "Release noise", "Mute tightness",
-        "Bend time", "Velocity response", "Output level", "Artifacts",
-        "Output mode", "Distortion", "Amp simulation", "Compressor",
-        "Delay", "Room", "Sympathetic ring", "Mute pressure",
-        "Strum spread", "Resonance depth", "Tremolo picking rate", "Amp voice",
-        "FX oversampling", "FX enabled", "Player Feel"
+    const std::array<juce::String, 34> expectedParameterNames {
+        "Guitar", "Strat pickup", "Tele pickup", "Volume",
+        "Tone neck", "Tone middle", "Pick position", "Pick",
+        "Strum", "Release noise", "Player feel", "Finger bend wheel",
+        "Lookahead", "Output level",
+        "Amp enabled", "Amp channel", "Gain", "Bass",
+        "Middle", "Treble", "Presence", "Master",
+        "Cabinet",
+        "Mic L enabled", "Mic L type", "Mic L position", "Mic L distance", "Mic L angle",
+        "Mic R enabled", "Mic R type", "Mic R position", "Mic R distance", "Mic R angle",
+        "Room"
     };
     const auto productParameters = findProductParameters (*plugin,
                                                           expectedParameterNames);
     if (productParameters.size() != expectedParameterNames.size())
         return 1;
-    constexpr std::size_t fxEnabledIndex = 29;
-    auto* const fxEnabled = productParameters[fxEnabledIndex];
-    expect (fxEnabled->isDiscrete() && fxEnabled->getNumSteps() == 2
-                && fxEnabled->isAutomatable(),
-            "VST3 FX enabled must expose an automatable two-state parameter");
-    expect (std::abs (fxEnabled->getDefaultValue()) < 1.0e-6f
-                && std::abs (fxEnabled->getValue()) < 1.0e-6f,
-            "VST3 FX enabled must default to Off");
-    expect (fxEnabled->getText (0.0f, 128) == "Off"
-                && fxEnabled->getText (1.0f, 128) == "On",
-            "VST3 FX enabled must name both toggle states");
+    constexpr std::size_t ampEnabledIndex = 14;
+    auto* const ampEnabled = productParameters[ampEnabledIndex];
+    expect (ampEnabled->isDiscrete() && ampEnabled->getNumSteps() == 2
+                && ampEnabled->isAutomatable(),
+            "VST3 Amp enabled must expose an automatable two-state parameter");
+    expect (std::abs (ampEnabled->getDefaultValue()) < 1.0e-6f
+                && std::abs (ampEnabled->getValue()) < 1.0e-6f,
+            "VST3 Amp enabled must default to Off");
+    expect (ampEnabled->getText (0.0f, 128) == "Off"
+                && ampEnabled->getText (1.0f, 128) == "On",
+            "VST3 Amp enabled must name both toggle states");
 
-    expect (plugin->getNumPrograms() == 4,
-            "VST3 does not expose four factory programs");
-    const std::array<juce::String, 4> expectedPrograms {
-        "Factory Default", "Drop-E Metal", "Mute / Dead DI", "Blues Rock Lead"
+    expect (plugin->getNumPrograms() == 11,
+            "VST3 does not expose 11 factory programs");
+    const std::array<juce::String, 11> expectedPrograms {
+        "Init (Strat Neck)", "Bridge Twang", "Glassy Middle", "In Between",
+        "Quack Rhythm", "Neck Blues", "Tele Twang", "Clean Combo",
+        "Crunch Room", "Lead Stack", "Tele Clean Combo"
     };
     for (int index = 0; index < static_cast<int> (expectedPrograms.size()); ++index)
         expect (plugin->getProgramName (index) == expectedPrograms[static_cast<std::size_t> (index)],
@@ -163,10 +167,10 @@ int main (int argc, char** argv)
     plugin->prepareToPlay (48000.0, 256);
     plugin->setNonRealtime (true);
 
-    plugin->setCurrentProgram (3);
+    plugin->setCurrentProgram (1);
     flushParameters (*plugin);
-    expect (std::abs (fxEnabled->getValue()) < 1.0e-6f,
-            "VST3 factory program unexpectedly enabled FX");
+    expect (std::abs (ampEnabled->getValue()) < 1.0e-6f,
+            "VST3 DI preset unexpectedly enabled Amp");
 
     std::vector<float> programValues;
     programValues.reserve (productParameters.size());
@@ -183,9 +187,10 @@ int main (int argc, char** argv)
         requested = parameter->getValueForText (parameter->getText (requested, 128));
         parameter->setValueNotifyingHost (requested);
     }
+    ampEnabled->setValueNotifyingHost (1.0f);
     flushParameters (*plugin);
-    expect (std::abs (fxEnabled->getValue() - 1.0f) < 1.0e-6f,
-            "VST3 parameter poison did not enable FX before saving state");
+    expect (std::abs (ampEnabled->getValue() - 1.0f) < 1.0e-6f,
+            "VST3 parameter poison did not enable Amp before saving state");
     for (auto* parameter : productParameters)
         savedValues.push_back (parameter->getValue());
     expect (! std::equal (savedValues.begin(), savedValues.end(),
@@ -210,7 +215,7 @@ int main (int argc, char** argv)
         restored->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
         flushParameters (*restored);
 
-        expect (restored->getCurrentProgram() == 3,
+        expect (restored->getCurrentProgram() == 1,
                 "factory program did not survive the VST3 state round-trip");
         expect (restoredProductParameters.size() == savedValues.size(),
                 "Electry parameter count changed across the VST3 state round-trip");
@@ -226,28 +231,25 @@ int main (int argc, char** argv)
                             + std::to_string (actual) + ")");
             }
 
-        // Save explicit Off after the all-parameter On round-trip, poison it
-        // back to On, then restore. Missing-parameter legacy migration must
-        // never override an explicit bypass value saved by this version.
         if (restoredProductParameters.size() == expectedParameterNames.size())
         {
-            auto* const restoredFxEnabled = restoredProductParameters[fxEnabledIndex];
-            restoredFxEnabled->setValueNotifyingHost (0.0f);
+            auto* const restoredAmpEnabled = restoredProductParameters[ampEnabledIndex];
+            restoredAmpEnabled->setValueNotifyingHost (0.0f);
             flushParameters (*restored);
-            expect (std::abs (restoredFxEnabled->getValue()) < 1.0e-6f,
-                    "VST3 FX enabled could not be switched Off");
+            expect (std::abs (restoredAmpEnabled->getValue()) < 1.0e-6f,
+                    "VST3 Amp enabled could not be switched Off");
             juce::MemoryBlock offState;
             restored->getStateInformation (offState);
             expect (offState.getSize() > 0, "VST3 returned empty explicit-Off state");
-            restoredFxEnabled->setValueNotifyingHost (1.0f);
+            restoredAmpEnabled->setValueNotifyingHost (1.0f);
             flushParameters (*restored);
-            expect (std::abs (restoredFxEnabled->getValue() - 1.0f) < 1.0e-6f,
-                    "VST3 FX enabled could not be switched On before restoring Off");
+            expect (std::abs (restoredAmpEnabled->getValue() - 1.0f) < 1.0e-6f,
+                    "VST3 Amp enabled could not be switched On before restoring Off");
             restored->setStateInformation (offState.getData(),
                                              static_cast<int> (offState.getSize()));
             flushParameters (*restored);
-            expect (std::abs (restoredFxEnabled->getValue()) < 1.0e-6f,
-                    "VST3 state restore did not preserve explicit FX Off");
+            expect (std::abs (restoredAmpEnabled->getValue()) < 1.0e-6f,
+                    "VST3 state restore did not preserve explicit Amp Off");
         }
     }
 
@@ -285,6 +287,6 @@ int main (int argc, char** argv)
 
     if (failures == 0)
         std::cout << "Electry built VST3 artifact smoke test passed "
-                     "(31 product parameters; JUCE wrapper parameters excluded)\n";
+                     "(34 product parameters; JUCE wrapper parameters excluded)\n";
     return failures == 0 ? 0 : 1;
 }

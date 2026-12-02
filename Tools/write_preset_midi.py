@@ -1,39 +1,5 @@
 #!/usr/bin/env python3
-"""Write the committed demo phrases in Docs/audio/midi/ and Docs/audio/midi/more/.
-
-One phrase per factory rig (README G3, G3a; a bank of four, so every rig),
-written for what the rig is for: clean arpeggios, harmonics and a slide on
-Factory Default; palm-muted chugs, power chords, a gallop and a pinch
-harmonic on Drop-E Metal; Sustain, Mute and Dead notes and a mute-pressure
-sweep on Mute / Dead DI; bends, hammer-ons, a slide and a resonance swell on
-Blues Rock Lead. The four More demos (G3d) are played through the rigs named
-in Tools/RenderPresetDemos.cpp. File names follow the rig names in
-Source/PluginProcessor.cpp and the showcase names in the renderer, so a
-rename fails here.
-
-The MIDI map the phrases use (README, Keyswitches):
-- 12-14 pick stroke (Down, Up, Alternate) and 15-21 play style (Sustain,
-  Mute, Hammer, Harmonic, Pinch, Slide, Dead) are latching keyswitches. A
-  phrase presses one 10 ticks before the note it sets and holds it 24 ticks
-  (14 in the More demos), and sets its stroke and style at tick 48.
-- 22 is finger vibrato and 23 the tremolo-picking wrist, held as gestures.
-- 40-98 is the playable range, written an octave above sounding pitch.
-- 100-107 repick the note held on strings 8..1.
-- CC 1 is the performance resonance, CC 2 the bridge-hand mute pressure, and
-  the bender spans +/-2 semitones. Every phrase centres the bender and zeroes
-  both controllers at tick 0 (the order of those resets does not matter) and
-  leaves them at rest by its end.
-
-Each file is format 0 at 480 PPQ with a track name, tempo and 4/4 time
-signature. Events keep the order they are written in here within a tick, so
-a note-off written before a note-on at the same tick stays before it. Every
-phrase's last event falls at 5.5-9.5 s, so the renderer's 2.5 s tail keeps
-each demo within 8-12 s (G3c).
-
-The files are sources, not build outputs: rerun this only to change a phrase
-on purpose, and commit the result in its own commit. --check fails unless the
-committed files match this script byte for byte.
-"""
+"""Write the committed Stratocaster & Telecaster demo phrases in Docs/audio/midi/."""
 import argparse
 import pathlib
 import re
@@ -43,36 +9,38 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "Docs/audio/midi"
 PPQ = 480
 
-DOWN, UP, ALTERNATE = 12, 13, 14
-SUSTAIN, MUTE, HAMMER, HARMONIC, PINCH, SLIDE, DEAD = range(15, 22)
-VIBRATO, TREMOLO = 22, 23
-LOWEST, HIGHEST = 40, 98
-STRING_4_TRIGGER = 104  # 100..107 repick strings 8..1
-RESONANCE, MUTE_PRESSURE = 1, 2
-# Written open strings 8..1: E1 B1 E2 A2 D3 G3 B3 E4, sounding an octave lower.
-OPEN = [40, 47, 52, 57, 62, 67, 71, 76]
-LOW_E = OPEN[0]
+# StratPerformer MIDI map (concert pitch, 6 strings E2..E4 = 40, 45, 50, 55, 59, 64).
+SOLO_0, SOLO_1, SOLO_2, SOLO_3, SOLO_4, SOLO_5 = range(12, 18)
+SUSTAIN, MUTE, LEGATO, SLIDE, HARMONIC, PINCH, BEND = range(24, 31)
+DOWN, UP, ALTERNATE = 31, 32, 33
+DAMP, FINGERS = 34, 35
+SLIDE_IN, VIBRATO, HALF_BEND = 36, 37, 38
+LOWEST, HIGHEST = 40, 85
+OPEN = [40, 45, 50, 55, 59, 64]
+PALM_MUTE = 1
 
 
 class Phrase:
-    """One demo's events, kept in the order they are written."""
+    """One demo's events in chronological tick order."""
 
-    def __init__(self, press_ticks):
+    def __init__(self, press_ticks=24):
         self.press_ticks = press_ticks
         self.events = []
 
     def note(self, at, until, keys, velocity):
         for key in keys if isinstance(keys, list) else [keys]:
-            if not (DOWN <= key <= TREMOLO or LOWEST <= key <= HIGHEST or 100 <= key <= 107):
-                raise ValueError(f"key {key} is outside the instrument's MIDI map")
+            if not (SOLO_0 <= key <= SOLO_5 or SUSTAIN <= key <= HALF_BEND or LOWEST <= key <= HIGHEST):
+                raise ValueError(f"key {key} is outside StratPerformer MIDI map")
             self.events += [(at, bytes([0x90, key, velocity])), (until, bytes([0x80, key, 0]))]
 
     def press(self, at, *keys):
-        """Press keyswitches for the note at `at`."""
         self.note(at - 10, at - 10 + self.press_ticks, list(keys), 100)
 
     def cc(self, at, controller, value):
         self.events.append((at, bytes([0xB0, controller, value])))
+
+    def pressure(self, at, value):
+        self.events.append((at, bytes([0xD0, value])))
 
     def cc_ramp(self, at, step, controller, start, end, steps):
         for i in range(steps + 1):
@@ -86,195 +54,201 @@ class Phrase:
         for i in range(steps + 1):
             self.bend(at + step * i, start + (end - start) * i / steps)
 
-    def rest(self, *controllers):
+    def rest(self):
         self.bend(0, 0)
-        for controller in controllers:
-            self.cc(0, controller, 0)
+        self.cc(0, PALM_MUTE, 0)
+        self.pressure(0, 0)
 
 
-def factory_default(p):
-    p.rest(RESONANCE, MUTE_PRESSURE)
-    p.press(48, DOWN, SUSTAIN)
-    # An E arpeggio across all eight strings, left ringing.
-    for i, key in enumerate([40, 47, 52, 59, 64, 66, 71, 76]):
-        p.note(240 + 240 * i, 2150, key, [70, 78, 86][i % 3])
+def init_strat_neck(p):
+    p.rest()
+    p.press(48, ALTERNATE, SUSTAIN)
+    for i, key in enumerate([40, 47, 52, 56, 59, 64]):
+        p.note(240 + 180 * i, 2100, key, 76 + 3 * i)
     p.press(2160, HARMONIC)
-    for i, key in enumerate([64, 69, 74, 79]):
-        p.note(2160 + 240 * i, 3360, key, 92)
+    for i, key in enumerate([52, 57, 62, 67]):
+        p.note(2160 + 240 * i, 3360, key, 90)
     p.press(3360, SUSTAIN)
-    p.note(3360, 3840, 79, 88)
+    p.note(3360, 3840, 64, 88)
     p.press(3840, SLIDE)
-    p.note(3840, 4320, 83, 80)
+    p.note(3840, 4320, 68, 84)
     p.press(4320, SUSTAIN)
-    p.note(4320, 4560, 81, 84)
-    p.note(4560, 4800, 79, 78)
-    p.note(4800, 6480, [40, 47, 52, 55, 59, 64], 86)
+    p.note(4320, 4800, 64, 82)
+    p.note(4800, 6480, [45, 52, 57, 61, 64], 88)
 
 
-def drop_e_metal(p):
-    def riff(at, chugs, chord):
-        # Muted sixteenths on the low E, accented on the beat, then a ringing
-        # power chord with one more chug under it, and back to Mute.
-        for i in list(range(chugs)) + [chugs + 1]:
-            p.note(at + 120 * i, at + 120 * i + 96, LOW_E, 112 if i % 4 == 0 else 96)
-        p.press(at + 120 * chugs, SUSTAIN)
-        p.note(at + 120 * chugs, at + 120 * chugs + 216, chord, 120)
-        p.press(at + 120 * (chugs + 2), MUTE)
-
-    p.rest(RESONANCE, MUTE_PRESSURE)
-    p.press(48, DOWN, SUSTAIN, ALTERNATE, MUTE)
-    riff(240, 6, [46, 53, 58])
-    riff(1200, 6, [45, 52, 57])
-    riff(2160, 6, [46, 53, 58])
-    riff(3120, 2, [48, 55, 60])
-    riff(3600, 2, [45, 52, 57])
-    for i in range(12):  # the gallop
-        p.note(4080 + 120 * i, 4176 + 120 * i, LOW_E, 104 if i % 3 == 0 else 90)
-    p.press(5520, PINCH)
-    p.note(5520, 6000, 62, 124)
-    p.note(5640, 6000, VIBRATO, 110)
-    p.press(6000, SUSTAIN)
-    p.note(6000, 7440, [40, 47, 52, 55], 122)
-    p.press(7440, MUTE)
-    for i in range(4):
-        p.note(7440 + 120 * i, 7536 + 120 * i, LOW_E, 116)
-    p.press(7920, SUSTAIN)
-    p.note(7920, 9840, [41, 48, 53], 124)
-
-
-def mute_dead_di(p):
-    styles = {"S": SUSTAIN, "M": MUTE, "D": DEAD}
-
-    def bar(at, line, stop=None):
-        # Sixteenths, accented on the beat. A style key is pressed for the
-        # first note and at each change; a Sustain note rings to 5 ticks
-        # before the next, Mute and Dead notes stop 14 ticks short. `stop`
-        # cuts off a note still sounding there.
-        previous = None
-        for i, word in enumerate(line.split()):
-            t, style, key = at + 120 * i, word[0], int(word[1:])
-            if style != previous:
-                p.press(t, styles[style])
-            until = t + (115 if style == "S" else 106)
-            p.note(t, until if stop is None else min(until, stop), key, 100 if i % 4 == 0 else 84)
-            previous = style
-
-    p.rest(MUTE_PRESSURE, RESONANCE)
-    p.press(48, DOWN, SUSTAIN, ALTERNATE)
-    bar(240, "S62 D62 D62 S64 M52 M52 D62 S67 M52 D62 S60 D60 M52 M52 D57 S62", stop=2150)
-    bar(2160, "S62 D62 D62 S64 M52 M52 D62 S67 M52 D62 S60 D60 M54 M54 D59 S64")
-    # Low chugs while the mute pressure rises.
+def bridge_twang(p):
+    p.rest()
+    p.press(48, ALTERNATE, SUSTAIN)
+    riff = [(40, 96), (43, 86), (47, 92), (52, 96), (55, 88), (52, 84), (47, 88), (43, 84)]
+    for bar in range(2):
+        base = 240 + bar * 1920
+        for i, (note, vel) in enumerate(riff):
+            p.note(base + i * 240, base + i * 240 + 200, note, vel)
     p.press(4080, MUTE)
-    p.cc_ramp(4080, 120, MUTE_PRESSURE, 0, 120, 15)
-    for i in range(16):
-        p.note(4080 + 120 * i, 4176 + 120 * i, LOW_E, 104)
-    p.press(6000, DEAD)
-    p.cc(6000, MUTE_PRESSURE, 0)
-    p.note(6000, 6096, [52, 57, 62], 110)
-    p.press(6240, SUSTAIN)
-    p.note(6240, 7440, [52, 59, 64], 106)
+    for i in range(4):
+        p.note(4080 + i * 240, 4240 + i * 240, [40, 47, 52], 96)
+    p.press(5040, SUSTAIN)
+    p.note(5040, 6600, [40, 47, 52, 56, 59, 64], 102)
 
 
-def blues_rock_lead(p):
-    p.rest(MUTE_PRESSURE, RESONANCE)
+def in_between(p):
+    p.rest()
+    p.press(48, FINGERS, SUSTAIN)
+    chords = [
+        (240, 1440, [45, 52, 57, 60, 64]),
+        (1680, 2880, [43, 47, 50, 55, 59, 67]),
+        (3120, 4320, [48, 52, 55, 60, 64]),
+        (4560, 6240, [45, 52, 57, 60, 64]),
+    ]
+    for on, off, chord in chords:
+        p.note(on, off, chord, 84)
+    p.press(6240, DOWN, SUSTAIN)
+
+
+def neck_blues(p):
+    p.rest()
+    p.press(48, ALTERNATE, SUSTAIN)
+    p.note(240, 720, 57, 94)
+    p.note(720, 1200, 60, 96)
+    p.press(1200, BEND)
+    p.note(1200, 2160, 64, 108)
+    p.pressure(1500, 84)
+    p.pressure(2100, 0)
+    p.press(2160, SUSTAIN)
+    p.note(2160, 2520, 62, 92)
+    p.press(2520, LEGATO)
+    p.note(2520, 2880, 60, 82)
+    p.note(2880, 3360, 57, 86)
+    p.press(3360, VIBRATO)
+    p.note(3360, 5520, 55, 96)
+
+
+def tele_twang(p):
+    p.rest()
+    p.press(48, ALTERNATE, SUSTAIN)
+    double_stops = [([57, 61], 240), ([59, 62], 720), ([61, 64], 1200), ([59, 62], 1680), ([57, 61], 2160)]
+    for notes, t in double_stops:
+        p.note(t, t + 420, notes, 98)
+    p.press(2640, SLIDE_IN)
+    p.note(2640, 3360, 66, 104)
+    p.press(3360, SUSTAIN)
+    p.note(3360, 4080, [52, 56, 59, 64], 106)
+    p.note(4320, 6480, [40, 47, 52, 56, 59, 64], 102)
+
+
+def clean_combo(p):
+    p.rest()
     p.press(48, DOWN, SUSTAIN)
-    p.note(240, 480, 72, 96)
-    p.note(480, 1440, 74, 108)
-    p.bend_ramp(528, 16, 0, 2, 12)  # a whole-tone bend, then vibrato on it
-    p.note(768, 1392, VIBRATO, 90)
-    p.bend(1488, 0)
-    p.press(1560, SUSTAIN)
-    p.note(1560, 1720, 69, 96)
-    p.press(1720, HAMMER)
-    p.note(1720, 1880, 72, 80)
-    p.press(1880, HAMMER)
-    p.note(1880, 2030, 69, 80)
-    p.press(2040, SUSTAIN)
-    p.note(2040, 2280, 64, 92)
-    p.note(2280, 2520, 67, 96)
-    p.press(2520, SLIDE)
-    p.note(2520, 2760, 72, 90)
-    p.press(2760, SUSTAIN)
-    p.note(2760, 3000, 76, 104)
-    p.note(3000, 3960, 79, 112)
-    p.bend_ramp(3096, 12, 0, 1, 12)  # a half-step bend, vibrato, release
-    p.note(3288, 3864, VIBRATO, 100)
-    p.bend_ramp(3816, 20, 1, 0, 6)
-    for i, key in enumerate([81, 79, 76, 74]):
-        p.note(4080 + 120 * i, 4200 + 120 * i, key, 100 - 3 * i)
-    # The resonance swell starts with the double-stop and rises under the
-    # vibrato.
-    p.cc(4560, RESONANCE, 0)
-    p.note(4560, 6000, [69, 72], 104)
-    p.note(4848, 5904, VIBRATO, 80)
-    p.cc_ramp(4704, 144, RESONANCE, 10, 80, 7)
-    p.cc(6096, RESONANCE, 0)
+    p.note(240, 1800, [48, 52, 55, 60, 64], 88)
+    p.press(1920, ALTERNATE)
+    for i, note in enumerate([52, 55, 60, 64, 67, 64, 60, 55]):
+        p.note(1920 + i * 240, 2120 + i * 240, note, 84)
+    p.press(3840, UP)
+    p.note(3840, 5760, [43, 47, 50, 55, 59, 67], 90)
+
+
+def crunch_room(p):
+    p.rest()
+    p.press(48, ALTERNATE, MUTE)
+    for i in range(6):
+        p.note(240 + i * 180, 380 + i * 180, 40, 108 if i % 2 == 0 else 92)
+    p.press(1320, SUSTAIN)
+    p.note(1320, 2160, [40, 47, 52], 116)
+    p.press(2400, MUTE)
+    for i in range(4):
+        p.note(2400 + i * 180, 2540 + i * 180, 45, 104)
+    p.press(3120, SUSTAIN)
+    p.note(3120, 4080, [45, 52, 57], 114)
+    p.note(4320, 6480, [40, 47, 52, 56, 59, 64], 116)
+
+
+def lead_stack(p):
+    p.rest()
+    p.press(48, ALTERNATE, SUSTAIN)
+    p.note(240, 600, 64, 102)
+    p.note(600, 1800, 67, 112)
+    p.bend_ramp(720, 24, 0, 2, 10)
+    p.pressure(1050, 95)
+    p.pressure(1720, 0)
+    p.bend(1840, 0)
+    p.press(1920, LEGATO)
+    p.note(1920, 2160, 64, 92)
+    p.note(2160, 2400, 62, 92)
+    p.press(2400, PINCH)
+    p.note(2400, 3360, 59, 118)
+    p.press(3360, VIBRATO)
+    p.note(3360, 5400, 64, 110)
 
 
 def full_range(p):
-    p.rest(RESONANCE, MUTE_PRESSURE)
+    p.rest()
     p.press(48, DOWN, SUSTAIN)
     for i, key in enumerate(OPEN):
-        p.note(240 + 480 * i, 4320, key, 84 + 3 * i)
-    # Up the high E string to its 22nd fret.
-    for i, key in enumerate([79, 81, 83, 86, 88, 91, 93, 95]):
-        p.note(4320 + 240 * i, 4560 + 240 * i, key, 88)
-    p.note(6240, 7440, 98, 100)
-    p.note(6480, 7440, VIBRATO, 80)
-    p.note(7440, 8640, [40, 47, 52], 104)
+        p.note(240 + 480 * i, 3360, key, 86 + 3 * i)
+    for i, key in enumerate([67, 71, 74, 76, 79, 81, 83, 85]):
+        p.note(3360 + 240 * i, 3600 + 240 * i, key, 90)
+    p.press(5520, VIBRATO)
+    p.note(5520, 7200, 85, 102)
+    p.press(7200, SUSTAIN)
+    p.note(7200, 8400, [40, 47, 52, 56, 59, 64], 102)
 
 
-def picking_hand_triggers(p):
-    p.rest(RESONANCE, MUTE_PRESSURE)
+def strat_pickups(p):
+    p.rest()
     p.press(48, ALTERNATE, SUSTAIN)
-    # Eight-string shapes at the open position, the 3rd and the 5th fret,
-    # cross-picked on strings 4..1, accented at each group's start.
-    pattern = [(0, 92), (1, 80), (2, 80), (3, 80), (1, 92), (2, 80), (3, 80)]
-    shapes = [(240, 2160, 0, 7), (2160, 4080, 3, 7), (4080, 6000, 5, 7), (6000, 8160, 0, 3)]
-    for at, until, fret, picks in shapes:
-        p.note(at, until, [key + fret for key in reversed(OPEN)], 72)
-        for i, (string, velocity) in enumerate(pattern[:picks]):
-            p.note(at + 240 + 240 * i, at + 360 + 240 * i, STRING_4_TRIGGER + string, velocity)
+    p.note(240, 1920, [45, 52, 57, 61, 64], 88)
+    for i, solo in enumerate([SOLO_0, SOLO_1, SOLO_2, SOLO_3]):
+        p.note(2160 + 480 * i, 2520 + 480 * i, solo, 100)
+        p.note(2180 + 480 * i, 2500 + 480 * i, OPEN[i] + 5, 92)
+    p.note(4320, 6480, [40, 47, 52, 56, 59, 64], 94)
 
 
-def tremolo_picking(p):
-    p.rest(RESONANCE, MUTE_PRESSURE)
+def telecaster_twang_more(p):
+    p.rest()
     p.press(48, ALTERNATE, SUSTAIN)
-    for i, key in enumerate([76, 79, 83, 81, 79, 78]):
-        p.note(240 + 960 * i, 1200 + 960 * i, key, 104)
-    p.press(6000, MUTE)
-    p.note(6000, 7680, [40, 47, 52], 112)
-    p.note(235, 7680, TREMOLO, 96)  # the wrist, held under the whole phrase
+    for i, note in enumerate([40, 43, 45, 47, 50, 52, 55, 57]):
+        p.note(240 + 240 * i, 440 + 240 * i, note, 96)
+    p.cc_ramp(2400, 120, PALM_MUTE, 0, 100, 10)
+    for i in range(8):
+        p.note(2400 + 180 * i, 2540 + 180 * i, 45, 98)
+    p.cc(4080, PALM_MUTE, 0)
+    p.press(4320, HALF_BEND)
+    p.note(4320, 5760, 64, 104)
+    p.press(5760, SUSTAIN)
+    p.note(5760, 7200, [40, 47, 52, 56, 59, 64], 102)
 
 
-def whammy_and_feedback(p):
-    p.rest(RESONANCE, MUTE_PRESSURE)
+def lead_stack_more(p):
+    p.rest()
     p.press(48, DOWN, SUSTAIN)
-    p.note(240, 2640, [40, 47, 52], 120)
-    p.bend_ramp(720, 60, 0, -2, 16)  # the dive, held, and back
-    p.bend_ramp(2160, 60, -2, 0, 8)
-    # A held note into feedback: resonance up, then a bend and vibrato.
-    p.note(2880, 8160, 83, 116)
-    p.cc_ramp(3120, 120, RESONANCE, 0, 127, 24)
-    p.bend_ramp(6240, 60, 0, 1, 8)
-    p.note(6720, 7920, VIBRATO, 96)
-    p.bend_ramp(7680, 60, 1, 0, 4)
-    p.cc(8160, RESONANCE, 0)
+    p.note(240, 1920, [40, 47, 52], 116)
+    p.bend_ramp(480, 60, 0, -2, 12)
+    p.bend_ramp(1440, 60, -2, 0, 8)
+    p.note(2160, 6480, 76, 114)
+    p.pressure(2640, 100)
+    p.bend_ramp(4080, 60, 0, 1.5, 10)
+    p.bend_ramp(5520, 60, 1.5, 0, 8)
+    p.pressure(6240, 0)
 
 
-# Program order, as Source/PluginProcessor.cpp names the rigs: phrase, tempo.
-RIGS = [
-    (factory_default, 92),
-    (drop_e_metal, 132),
-    (mute_dead_di, 100),
-    (blues_rock_lead, 84),
+# Curated 8 factory presets (0-based program indices into Source/PluginProcessor.cpp)
+RIG_DEMOS = [
+    (0, init_strat_neck, 92),
+    (1, bridge_twang, 104),
+    (3, in_between, 90),
+    (5, neck_blues, 84),
+    (6, tele_twang, 96),
+    (7, clean_combo, 92),
+    (8, crunch_room, 112),
+    (9, lead_stack, 84),
 ]
-# File order, as the showcase table in Tools/RenderPresetDemos.cpp names them.
+
 MORE = [
     (full_range, 120),
-    (picking_hand_triggers, 120),
-    (tremolo_picking, 120),
-    (whammy_and_feedback, 120),
+    (strat_pickups, 108),
+    (telecaster_twang_more, 116),
+    (lead_stack_more, 112),
 ]
 
 
@@ -314,13 +288,18 @@ def files():
     rigs = re.findall(r'"([^"]+)"', re.search(r"factoryProgramNames \{([^}]*)\}", processor).group(1))
     showcases = re.findall(r'\{ "([^"]+)", \d+ \}', (ROOT / "Tools/RenderPresetDemos.cpp").read_text())
     result = {}
-    for folder, names, phrases, press_ticks in [("", rigs, RIGS, 24), ("more/", showcases, MORE, 14)]:
-        if len(names) != len(phrases):
-            raise ValueError(f"{len(names)} names for {len(phrases)} {folder or 'rig '}phrases")
-        for number, (name, (write, bpm)) in enumerate(zip(names, phrases), start=1):
-            phrase = Phrase(press_ticks)
-            write(phrase)
-            result[f"{folder}{number:02d}-{slug(name)}.mid"] = smf(name, bpm, phrase)
+    for index, write, bpm in RIG_DEMOS:
+        if index >= len(rigs):
+            raise ValueError(f"preset index {index} out of range ({len(rigs)})")
+        phrase = Phrase(24)
+        write(phrase)
+        result[f"{index + 1:02d}-{slug(rigs[index])}.mid"] = smf(rigs[index], bpm, phrase)
+    if len(showcases) != len(MORE):
+        raise ValueError(f"{len(showcases)} showcases for {len(MORE)} more phrases")
+    for number, (name, (write, bpm)) in enumerate(zip(showcases, MORE), start=1):
+        phrase = Phrase(14)
+        write(phrase)
+        result[f"more/{number:02d}-{slug(name)}.mid"] = smf(name, bpm, phrase)
     return result
 
 
