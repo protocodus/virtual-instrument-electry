@@ -1255,6 +1255,56 @@ void testFrettedReleaseNoClick()
     }
 }
 
+void testPickContactArrestAndMonotonicStick()
+{
+    const double rate = 48000.0;
+    const double g3Hz = StratString::construction(3).openHz;
+    auto g3 = makeString(rate, 3, 0);
+    const double z = g3->impedance();
+    const double F = 2.25;
+    const double rel = z * 0.0003 / F + 0.000181;
+    std::vector<double> rmsDb;
+    std::vector<double> peakDb;
+    for (int k = 0; k < 8; ++k)
+    {
+        const double force = (k & 1) ? -F : F;
+        g3->pluck(force, 0.116, rel, 2.0 * F / (2.0 * z), false, 0.5, 800.0, 1.0);
+        const auto buf = run(*g3, rate, 0.100, 0);
+        double sum = 0.0, pk = 0.0;
+        const int a = static_cast<int>(0.010 * rate);
+        const int b = static_cast<int>(0.060 * rate);
+        for (int i = a; i < b; ++i)
+            sum += static_cast<double>(buf[static_cast<size_t>(i)])
+                * buf[static_cast<size_t>(i)];
+        for (int i = 0; i < static_cast<int>(0.025 * rate); ++i)
+            pk = std::max(pk, static_cast<double>(std::abs(buf[static_cast<size_t>(i)])));
+        rmsDb.push_back(decibels(std::sqrt(sum / (b - a))));
+        peakDb.push_back(decibels(pk));
+    }
+    const double minRms = *std::min_element(rmsDb.begin() + 1, rmsDb.end());
+    const double maxRms = *std::max_element(rmsDb.begin() + 1, rmsDb.end());
+    const double minPk = *std::min_element(peakDb.begin() + 1, peakDb.end());
+    const double maxPk = *std::max_element(peakDb.begin() + 1, peakDb.end());
+    std::printf("StratString G3 rapid ALT re-pluck (f0=%.1fHz): stroke0 %.1f/%.1f, range RMS [%.1f, %.1f], PK [%.1f, %.1f]\n",
+                g3Hz, rmsDb[0], peakDb[0], minRms, maxRms, minPk, maxPk);
+    check(maxRms <= rmsDb[0] + 3.5 && minRms >= rmsDb[0] - 3.5,
+          "rapid alternating re-plucks stay bounded by pick-contact arrest");
+    check(maxPk <= peakDb[0] + 4.5 && minPk >= peakDb[0] - 4.0,
+          "rapid alternating re-plucks avoid coherent runaway and cancellation holes");
+
+    // Legato / zero-speed pluck on a vibrating string must not trigger pick arrest.
+    auto legA = makeString(rate, 3, 5);
+    auto legB = makeString(rate, 3, 5);
+    legA->pluck(1.5, pickMetres, 0.0003, 1.5, false, 0.5);
+    legB->pluck(1.5, pickMetres, 0.0003, 1.5, false, 0.5);
+    run(*legA, rate, 0.040, 0);
+    run(*legB, rate, 0.040, 0);
+    legA->pluck(1.2, pickMetres, 0.0006, 0.0, false, 0.0);
+    legB->pluck(1.2, pickMetres, 0.0006, 0.0, false, 0.0);
+    check(run(*legA, rate, 0.05, 0) == run(*legB, rate, 0.05, 0),
+          "legato zero-speed pluck remains deterministic without pick arrest");
+}
+
 } // namespace
 
 int main()
@@ -1289,6 +1339,7 @@ int main()
     testResetBitExactness();
     testPalmTuning();
     testFrettedReleaseNoClick();
+    testPickContactArrestAndMonotonicStick();
     if (failures == 0)
         std::printf("StratString: all checks passed\n");
     return failures == 0 ? 0 : 1;

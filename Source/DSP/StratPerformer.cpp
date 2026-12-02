@@ -1393,7 +1393,7 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
                                  pullOff ? 0.0015 : 0.0012);
         const double force = (pullOff ? legatoPullOffShare : legatoHammerShare)
             * velocityForce(p.velocity);
-        guitar->pluck(s, nextStrokeUp ? -force : force, at, rel, 0.0, pullOff);
+        guitar->pluck(s, force, at, rel, 0.0, pullOff);
         st.place = place;
         st.slide = false;
     }
@@ -2077,13 +2077,16 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
         if (fret <= 0 || held[static_cast<size_t>(s)] || st.prepared >= 0)
             continue;
         const std::int64_t start = now > freeAt[static_cast<size_t>(s)] ? now : freeAt[static_cast<size_t>(s)];
-        const std::int64_t available = latest - start;
-        if (available < minPress)
+        const std::int64_t muteDone = freeAt[static_cast<size_t>(s)] > 0
+            ? freeAt[static_cast<size_t>(s)] + static_cast<std::int64_t>(0.022 * sampleRate)
+            : (st.released && st.stoppedAt > now ? st.stoppedAt : now);
+        const std::int64_t earliestPress = start > muteDone ? start : muteDone;
+        if (latest - earliestPress < minPress)
             continue;
         st.prepared = notes[i].note;
         st.preparedDue = due;
         const double place = nextPlace();
-        std::int64_t pressLen = available < fullPress ? available : fullPress;
+        std::int64_t pressLen = latest - earliestPress < fullPress ? latest - earliestPress : fullPress;
         std::int64_t shiftLen = 0;
         // A finger already on the string, or about to be, at another fret.
         const bool resting = st.released || st.keyDown;
@@ -2093,13 +2096,11 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
             const double frets = std::abs(fret - from);
             const auto glide = static_cast<std::int64_t>(
                 (slideBaseSeconds + slideSecondsPerFret * frets) * sampleRate);
-            const std::int64_t maxShift = available - minPress;
+            const std::int64_t maxShift = latest - minPress - start;
             const std::int64_t desiredShift = glide < maxShift ? glide : maxShift;
             if (desiredShift >= minShift)
             {
                 shiftLen = desiredShift;
-                const std::int64_t remPress = available - shiftLen;
-                pressLen = remPress < fullPress ? remPress : fullPress;
                 Event e;
                 e.time = start;
                 e.kind = EventKind::shift;
@@ -2110,8 +2111,11 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
                 schedule(e);
             }
         }
+        const std::int64_t pressStart = std::max(start + shiftLen, muteDone);
+        const std::int64_t remPress = latest - pressStart;
+        pressLen = remPress < fullPress ? remPress : fullPress;
         Event p;
-        p.time = start + shiftLen;
+        p.time = pressStart;
         p.kind = EventKind::press;
         p.string = s;
         p.fret = fret;
@@ -2171,6 +2175,8 @@ void StratPerformer::runEvent(const Event& e) noexcept
         }
         else
         {
+            if (st.released && st.stoppedAt > now)
+                return;
             cancelEvents(s, EventKind::leaveString);
             cancelEvents(s, EventKind::liftTouch);
             stopRub(s);
@@ -2307,7 +2313,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
     const double wrapScrapeScale = fingers
         ? 0.0
         : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * wheel * wheel);
-    guitar->pluck(s, effectiveForce, pickAt, relSeconds,
+    guitar->pluck(s, force, pickAt, relSeconds,
                   pushRatio * force / (2.0 * impedance(s)), nextTiltOpposed(), heldShare,
                   contactStiffness, wrapScrapeScale);
     if (e.slideFrets != 0.0 && !damping)

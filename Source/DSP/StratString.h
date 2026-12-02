@@ -232,8 +232,8 @@ public:
     // A release or its high-passed tail is still driving the string.
     bool isDriven() const noexcept
     {
-        return stickRemaining > 0 || releasePosition < releaseLength || blockedForce != 0.0
-            || topBlockedForce != 0.0 || pendingTopForce != 0.0
+        return pickArrestRemaining > 0 || stickRemaining > 0 || releasePosition < releaseLength
+            || blockedForce != 0.0 || topBlockedForce != 0.0 || pendingTopForce != 0.0
             || fingerActive || pressPosition < pressLength
             || openJoinPending || fretContactRamp > 0;
     }
@@ -431,6 +431,10 @@ private:
     double releaseRate = 1.0;
     // While the pick carries the string: its speed, the force the string
     // slips at, the force before the contact, and the release to follow.
+    int pickArrestLength = 0;
+    int pickArrestRemaining = 0;
+    float arrestGain = 1.0f;
+    void bakePickArrest() noexcept;
     int stickRemaining = 0;
     double contact = 0.0;
     double stickSpeed = 0.0;

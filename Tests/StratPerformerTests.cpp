@@ -3211,6 +3211,154 @@ void testRapidFrettedToOpenAndLookaheadChordAttack()
     }
 }
 
+void testDownUpStrokeBalance()
+{
+    using Position = electry::StratCircuit::Position;
+    const auto peakDb = [](const std::vector<float>& x, double start, double length) {
+        double pk = 0.0;
+        const int a = static_cast<int>(start * rate);
+        const int b = static_cast<int>((start + length) * rate);
+        for (int i = a; i < b; ++i)
+            pk = std::max(pk, static_cast<double>(std::abs(x[static_cast<size_t>(i)])));
+        return 20.0 * std::log10(std::max(pk, 1e-12));
+    };
+
+    for (const int vel : {90, 120})
+        for (const Position pos : {Position::bridge, Position::middle, Position::middleNeck, Position::neck})
+            for (const int s : {0, 3, 5})
+            {
+                const auto playOne = [&](int strokeKey) {
+                    auto p = makePerformer();
+                    auto c = p->controls();
+                    c.circuit.position = pos;
+                    p->setControls(c);
+                    p->noteOn(0, strokeKey, 100);
+                    p->noteOff(0, strokeKey);
+                    p->noteOn(0, openNote[s], vel);
+                    return render(*p, 0.12);
+                };
+                const auto down = playOne(StratPerformer::firstStrokeKey);
+                const auto up = playOne(StratPerformer::firstStrokeKey + 1);
+                const double rmsDiff = std::abs(10.0 * std::log10(energy(down, 0.01, 0.09) / energy(up, 0.01, 0.09)));
+                const double pkDiff = std::abs(peakDb(down, 0.0, 0.05) - peakDb(up, 0.0, 0.05));
+                check(rmsDiff <= 1.5 && pkDiff <= 2.0,
+                      "downstroke and upstroke stay balanced across pickups and pole nonlinearity");
+            }
+
+    // Palm-muted power chord on Bridge Twang (60 mm pick position) DOWN vs UP.
+    const auto palmChord = [&](int strokeKey) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.circuit.position = Position::bridge;
+        c.pickMetres = 0.060;
+        c.pick = 0.75;
+        p->setControls(c);
+        p->modWheel(0.75);
+        p->noteOn(0, strokeKey, 100);
+        p->noteOff(0, strokeKey);
+        render(*p, 0.01);
+        for (int n : {40, 47, 52})
+            p->noteOn(0, n, 96);
+        return render(*p, 0.08);
+    };
+    const auto palmD = palmChord(StratPerformer::firstStrokeKey);
+    const auto palmU = palmChord(StratPerformer::firstStrokeKey + 1);
+    const double palmRmsDiff = std::abs(10.0 * std::log10(energy(palmD, 0.0, 0.06) / energy(palmU, 0.0, 0.06)));
+    check(palmRmsDiff <= 2.0, "palm-muted power chord downstroke and upstroke stay balanced");
+}
+
+void testLookaheadPreservesReleaseMute()
+{
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.circuit.position = electry::StratCircuit::Position::bridge;
+    c.pickMetres = 0.060;
+    c.pick = 0.75;
+    c.lookahead = true;
+    p->setControls(c);
+
+    p->noteOn(0, 40, 96);
+    const auto hold = render(*p, 0.240);
+    p->noteOff(0, 40);
+    const auto gap = render(*p, 0.048);
+    p->noteOn(0, 43, 86);
+    const auto tail = render(*p, 0.150);
+
+    std::vector<float> full;
+    full.insert(full.end(), hold.begin(), hold.end());
+    full.insert(full.end(), gap.begin(), gap.end());
+    full.insert(full.end(), tail.begin(), tail.end());
+
+    const int lat = p->latencySamples();
+    const double ringStart = static_cast<double>(lat + static_cast<int>(0.02 * rate)) / rate;
+    const double gapMidStart = static_cast<double>(hold.size() + lat + static_cast<int>(0.015 * rate)) / rate;
+    const double eRing = energy(full, ringStart, 0.10);
+    const double eGapMid = energy(full, gapMidStart, 0.012);
+    const double dropDb = 10.0 * std::log10(eGapMid / (0.012 / 0.10) / eRing);
+    std::printf("lookahead gap 15..27ms vs ringing E2: %.1f dB\n", dropDb);
+    check(dropDb < -10.0,
+          "lookahead press waits for release mute rather than stripping damper[1] early");
+}
+
+void testRapidRepluckStaysControlled()
+{
+    for (const int strokeKs : {StratPerformer::firstStrokeKey, StratPerformer::firstStrokeKey + 2})
+    {
+        std::array<double, 8> isoRms {}, isoPk {};
+        {
+            auto iso = makePerformer();
+            auto c = iso->controls();
+            c.circuit.position = electry::StratCircuit::Position::bridge;
+            iso->setControls(c);
+            iso->noteOn(0, strokeKs, 100);
+            iso->noteOff(0, strokeKs);
+            for (int k = 0; k < 8; ++k)
+            {
+                iso->noteOn(0, 55, 96);
+                const auto seg = render(*iso, 0.10);
+                iso->noteOff(0, 55);
+                render(*iso, 0.80);
+                isoRms[static_cast<size_t>(k)]
+                    = 10.0 * std::log10(energy(seg, 0.01, 0.06) / (0.06 * rate) + 1e-24);
+                double pkVal = 0.0;
+                for (int i = 0; i < static_cast<int>(0.025 * rate); ++i)
+                    pkVal = std::max(pkVal, static_cast<double>(std::abs(seg[static_cast<size_t>(i)])));
+                isoPk[static_cast<size_t>(k)] = 20.0 * std::log10(std::max(pkVal, 1e-12));
+            }
+        }
+        for (const double dt : {0.0995, 0.10204})
+        {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.circuit.position = electry::StratCircuit::Position::bridge;
+            p->setControls(c);
+            p->noteOn(0, strokeKs, 100);
+            p->noteOff(0, strokeKs);
+            p->sustain(true);
+            double worstDelta = 0.0;
+            for (int k = 0; k < 8; ++k)
+            {
+                p->noteOn(0, 55, 96);
+                const auto seg = render(*p, dt);
+                p->noteOff(0, 55);
+                const double rms
+                    = 10.0 * std::log10(energy(seg, 0.01, 0.06) / (0.06 * rate) + 1e-24);
+                double pkVal = 0.0;
+                for (int i = 0; i < static_cast<int>(0.025 * rate); ++i)
+                    pkVal = std::max(pkVal, static_cast<double>(std::abs(seg[static_cast<size_t>(i)])));
+                const double pk = 20.0 * std::log10(std::max(pkVal, 1e-12));
+                if (k > 0)
+                {
+                    worstDelta = std::max(worstDelta, std::abs(rms - isoRms[static_cast<size_t>(k)]));
+                    worstDelta = std::max(worstDelta, std::abs(pk - isoPk[static_cast<size_t>(k)]));
+                }
+            }
+            check(worstDelta <= 3.0,
+                  "rapid performer re-plucks on a ringing string stay within 3 dB of isolated strokes");
+        }
+    }
+}
+
 int main()
 {
     testFingerWheel();
@@ -3264,6 +3412,9 @@ int main()
     testFrettedReleaseClean();
     testBiomechanicalHandAndErgonomics();
     testRapidFrettedToOpenAndLookaheadChordAttack();
+    testDownUpStrokeBalance();
+    testLookaheadPreservesReleaseMute();
+    testRapidRepluckStaysControlled();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

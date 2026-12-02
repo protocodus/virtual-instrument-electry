@@ -376,6 +376,8 @@ void StratString::reset() noexcept
     arrivingAtNeck = 0.0f;
     force = forceStart = forceEnd = 0.0;
     releaseLength = releasePosition = 0;
+    pickArrestLength = pickArrestRemaining = 0;
+    arrestGain = 1.0f;
     stickRemaining = 0;
     stickRelease = 0.0;
     activeContactStiffness = contactStiffness;
@@ -760,6 +762,8 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
         // was already reflected there.
         if (tuned)
         {
+            if (arrestGain != 1.0f)
+                bakePickArrest();
             if (halfWhole < leftLength)
                 clearLeft(halfWhole, leftLength + 3);
             else
@@ -1166,6 +1170,40 @@ void StratString::clearRight(int fromPosition, int toPosition) noexcept
             plane->right[static_cast<size_t>((write - s) & railMask)] = 0.0f;
 }
 
+void StratString::bakePickArrest() noexcept
+{
+    if (arrestGain == 1.0f)
+    {
+        pickArrestLength = pickArrestRemaining = 0;
+        return;
+    }
+    const float g = arrestGain;
+    const int minL = -historyLength - 4;
+    const int maxL = std::max(leftLength, leftTarget) + 4;
+    const int maxR = static_cast<int>(std::ceil(std::max(loopDelay, loopDelayTarget))) + 8;
+    for (Plane* plane : {&poles, &top})
+    {
+        for (int s = minL; s <= maxL; ++s)
+            plane->left[static_cast<size_t>((write + leftOffset + s) & railMask)] *= g;
+        for (int s = 0; s <= maxR; ++s)
+            plane->right[static_cast<size_t>((write - s) & railMask)] *= g;
+        plane->lossInput *= g;
+        plane->lossState *= g;
+        plane->wrapState *= g;
+        for (float& st : plane->allpassState)
+            st *= g;
+        plane->dcMean *= g;
+        plane->historySum *= static_cast<double>(g);
+    }
+    historySquares *= static_cast<double>(g) * g;
+    for (float& x : injected)
+        x *= g;
+    blockedForce *= static_cast<double>(g);
+    topBlockedForce *= static_cast<double>(g);
+    arrestGain = 1.0f;
+    pickArrestLength = pickArrestRemaining = 0;
+}
+
 void StratString::pluck(double forceNewtons, double metresFromBridge,
                         double releaseSeconds, double strokeMetresPerSecond,
                         bool opposedPlanes, double heldShare,
@@ -1176,6 +1214,8 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         return;
     if (openJoinPending)
         finishOpenJoin();
+    if (arrestGain != 1.0f)
+        bakePickArrest();
     activeContactStiffness = contactStiffnessNewtonsPerMetre > 0.0
         ? contactStiffnessNewtonsPerMetre
         : contactStiffness;
@@ -1190,12 +1230,23 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     // The stretch is measured on a grid counted from the latest pluck, so a
     // string played again after silence sounds as a new one does.
     stretchCountdown = recountCountdown = 0;
+    pickArrestLength = pickArrestRemaining = 0;
+    arrestGain = 1.0f;
     stickRemaining = 0;
     pickMetres = metresFromBridge;
     pick = tapAt(clamp(positionSamples(pickMetres), 1.0, lastUsablePosition()));
     updatePickOverlaps();
     if (strokeMetresPerSecond > 0.0 && forceNewtons != 0.0)
     {
+        const double priorRms = historyLength > 0
+            ? std::sqrt(std::max(0.0, historySquares) / static_cast<double>(historyLength))
+            : 0.0;
+        const double strokeVel = std::abs(forceNewtons) / (2.0 * characteristicImpedance);
+        if (priorRms > 0.08 * strokeVel)
+        {
+            pickArrestLength = std::max(1, static_cast<int>(std::lround(0.0015 * sampleRate)));
+            pickArrestRemaining = pickArrestLength;
+        }
         // At most 30 ms, should the string run from the pick.
         stickRemaining = static_cast<int>(0.030 * sampleRate) + 1;
         // The held share is a deflected rest, kept as the stroke without a
@@ -1650,6 +1701,8 @@ void StratString::finishOpenJoin() noexcept
     historySquares = 0.0;
     historyLength = 0;
     stretch = stretchStep = 0.0;
+    pickArrestLength = pickArrestRemaining = 0;
+    arrestGain = 1.0f;
     setTuning(0.0, openJoinTension, false);
     clearLeft(0, leftLength + 3);
     clearRight(0, static_cast<int>(loopDelay - leftLength) + 5);
@@ -1835,7 +1888,7 @@ float StratString::arrive() noexcept
     // bare string symmetric until a positioned, passive contact is supplied;
     // the former one-sided velocity clip invented a collision without one.
     arrivingAtNeck = y[0];
-    return arrivingAtNeck;
+    return arrestGain * arrivingAtNeck;
 }
 
 void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardPoles,
@@ -1856,9 +1909,21 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             pressDepth * 0.5 * pi * sampleRate / pressLength
             * (pressLanding * std::sin(0.5 * pi * u) + (1.0 - pressLanding) * std::sin(pi * u)));
     }
-    leaveFret(poles, activeNeckCoupling * (neckVelocity + fretMotion) + activeFretReflect * arrivingAtNeck);
+    const float scaledNeck = arrestGain != 1.0f && arrestGain > 0.0f
+        ? neckVelocity / arrestGain
+        : neckVelocity;
+    leaveFret(poles, activeNeckCoupling * (scaledNeck + fretMotion) + activeFretReflect * arrivingAtNeck);
 
-    if (stickRemaining > 0)
+    if (pickArrestRemaining > 0)
+    {
+        --pickArrestRemaining;
+        const double u = static_cast<double>(pickArrestLength - pickArrestRemaining)
+                       / static_cast<double>(pickArrestLength);
+        constexpr double targetGain = 0.25; // -12 dB smooth pick-contact arrest
+        arrestGain = static_cast<float>(
+            1.0 - (1.0 - targetGain) * (0.5 - 0.5 * std::cos(pi * u)));
+    }
+    else if (stickRemaining > 0)
     {
         // The pick pushes its point of the string at the stroke's speed less
         // what the arriving waves already give it. The pick's read spans its
@@ -1874,8 +1939,9 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         const double twoZ = 2.0 * characteristicImpedance;
         const double heldBack = forceHeld - blockCoefficient * blockedForce - stickBase;
         contact = (contact + g * (stickSpeed - arriving + heldBack / twoZ)) / (1.0 + g / twoZ);
-        if (contact * stickLimit < 0.0)
-            contact = 0.0; // the string is moving ahead of the pick
+        const double minContact = -stickBase;
+        if ((contact - minContact) * stickLimit < 0.0)
+            contact = minContact; // the string is moving ahead of the pick
         force = stickBase + contact;
         if (scalarAbs(contact) >= scalarAbs(stickLimit) || --stickRemaining == 0)
         {
@@ -1930,6 +1996,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
                 shape += activeWrapScrape * pickPlainScrapeDepth * std::sin(pi * u) * std::sin(2.0 * pi * 3.0 * u);
             }
         }
+        shape = clamp(shape, 0.0, 1.08);
         force = forceStart + (forceEnd - forceStart) * shape;
     }
     // One-pole DC blocker on the force.
@@ -1992,9 +2059,16 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             towardPoles[static_cast<size_t>(k)] -= overlap * v;
             alongTop[static_cast<size_t>(k)] -= overlap * topVelocity;
         }
+        if (arrestGain != 1.0f)
+        {
+            towardPoles[static_cast<size_t>(k)] *= arrestGain;
+            alongTop[static_cast<size_t>(k)] *= arrestGain;
+        }
     }
 
     write = (write + 1) & railMask;
+    if (pickArrestLength > 0 && pickArrestRemaining == 0)
+        bakePickArrest();
     if (openJoinPending && openJoinWaitRemaining == 0)
     {
         if (openJoinDrainRemaining > 0)

@@ -21,14 +21,14 @@ microphones and room.
 
 | # | Preset | Demo | Length | Peak |
 | --- | --- | --- | --- | --- |
-| 1 | Init (Strat Neck) | [01-init-strat-neck.wav](Docs/audio/01-init-strat-neck.wav) | 11.3 s | -10.1 dBFS |
-| 2 | Bridge Twang | [02-bridge-twang.wav](Docs/audio/02-bridge-twang.wav) | 10.4 s | -4.5 dBFS |
+| 1 | Init (Strat Neck) | [01-init-strat-neck.wav](Docs/audio/01-init-strat-neck.wav) | 11.3 s | -10.2 dBFS |
+| 2 | Bridge Twang | [02-bridge-twang.wav](Docs/audio/02-bridge-twang.wav) | 10.4 s | -4.4 dBFS |
 | 4 | In Between | [04-in-between.wav](Docs/audio/04-in-between.wav) | 11.2 s | -4.9 dBFS |
-| 6 | Neck Blues | [06-neck-blues.wav](Docs/audio/06-neck-blues.wav) | 10.7 s | -14.5 dBFS |
-| 7 | Tele Twang | [07-tele-twang.wav](Docs/audio/07-tele-twang.wav) | 10.9 s | -2.3 dBFS |
-| 8 | Clean Combo | [08-clean-combo.wav](Docs/audio/08-clean-combo.wav) | 10.3 s | -12.0 dBFS |
+| 6 | Neck Blues | [06-neck-blues.wav](Docs/audio/06-neck-blues.wav) | 10.7 s | -14.1 dBFS |
+| 7 | Tele Twang | [07-tele-twang.wav](Docs/audio/07-tele-twang.wav) | 10.9 s | -1.3 dBFS |
+| 8 | Clean Combo | [08-clean-combo.wav](Docs/audio/08-clean-combo.wav) | 10.3 s | -12.3 dBFS |
 | 9 | Crunch Room | [09-crunch-room.wav](Docs/audio/09-crunch-room.wav) | 9.7 s | -13.6 dBFS |
-| 10 | Lead Stack | [10-lead-stack.wav](Docs/audio/10-lead-stack.wav) | 10.5 s | -14.3 dBFS |
+| 10 | Lead Stack | [10-lead-stack.wav](Docs/audio/10-lead-stack.wav) | 10.5 s | -14.8 dBFS |
 
 <!-- audio-demos-end -->
 
@@ -60,6 +60,31 @@ playing instructions.
 No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
+
+### 3.1.1 — 2026-12-02 — Balanced down/upstroke pole orientation, lookahead mute preservation & rapid re-pluck arrest
+
+- **Down/upstroke & legato vertical pole balance**: `StratPerformer::runEvent` and
+  `playOnSoundingString` keep alternating/upstroke pick-point and release-time kinematics
+  while driving `StratString` with consistent vertical pole magnitude instead of inverting the
+  pole-coupled axis on upstrokes, eliminating the 3–6.8 dB upstroke/palm-mute dropout across
+  the pickup flux nonlinearity (`02-bridge-twang` and `09-quack-rhythm`).
+- **Lookahead mute preservation**: `StratPerformer::prepareNotes` and `EventKind::press` wait
+  for an active fretted-note release damper (`~22 ms`) before lifting `damper[1]` to fret the
+  next note, eliminating premature hammer-on bleed in tight transitions.
+- **Smooth re-pluck arrest & clean release slope**: `StratString` applies an `O(1)`, 1.5 ms
+  raised-cosine `arrestGain` (`-12 dB`) and single-pass `bakePickArrest()` when a pick stroke
+  meets an already-vibrating string, fixes the `stick` contact lower clamp at `-stickBase`,
+  and clamps the release shape to `[0, 1.08]` to eliminate backward kicks on plain strings.
+- **Verification**: added regression checks (`testPickContactArrestAndMonotonicStick`,
+  `testDownUpStrokeBalance`, `testLookaheadPreservesReleaseMute`, `testRapidRepluckStaysControlled`),
+  refreshed preset demos, and re-verified Release, ASan+UBSan, and plug-in format suites.
+
+### 3.1.0 — 2026-12-02 — Per-mic volume, constant-power pan, and phase invert
+
+- **Per-mic mixer controls**: added `Mic L/R Volume` (`-24..+6 dB`), continuous constant-power
+  `Mic L/R Pan` (`L100..C..R100`, `-3 dB` center law), and `Mic L/R Phase` (`Ø`) via
+  `ProtocodusDSP 0.8.0` (`40` APVTS parameters) and updated the Mic L / Mic R cards in the
+  plug-in editor.
 
 ### 3.0.1 — 2026-12-02 — Pickup-over-coil attack stability and open-join pluck pitch fix
 
