@@ -383,6 +383,7 @@ void StratString::reset() noexcept
     forceHeld = blockedForce = 0.0;
     topBlockedForce = pendingTopForce = 0.0;
     topDrive = 1.0f;
+    coilPickOverlap.fill(0.0f);
     injected.fill(0.0f);
     stretch = stretchStep = 0.0;
     stretchCountdown = 0;
@@ -819,6 +820,11 @@ void StratString::setTaps(const std::array<double, tapCount>& metresFromBridge) 
                   lastUsablePosition()));
     pick = tapAt(clamp(positionSamples(pickMetres), 1.0, lastUsablePosition()));
     fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, lastUsablePosition()));
+    updatePickOverlaps();
+}
+
+void StratString::updatePickOverlaps() noexcept
+{
     // An injection m samples old sits m samples on along both rails, where the
     // pick's read weighs it by the weights' correlation at lag m.
     for (int m = 1; m <= 3; ++m)
@@ -827,6 +833,23 @@ void StratString::setTaps(const std::array<double, tapCount>& metresFromBridge) 
         for (int j = m; j < 4; ++j)
             sum += pick.weight[j] * pick.weight[j - m];
         pickOverlap[static_cast<size_t>(m - 1)] = sum;
+    }
+    // Injecting into both rails at the pick leaves a stationary point-sample
+    // overlap between the pick kernel and any overlapping pickup tap whenever
+    // a sustained DC force steps the pick; subtract that instantaneous overlap
+    // on readout so coil velocity and swing never integrate phantom DC offset.
+    for (int k = 0; k < tapCount; ++k)
+    {
+        const Tap& tap = taps[static_cast<size_t>(k)];
+        const int offset = tap.base - pick.base;
+        double sum = 0.0;
+        for (int i = 0; i < 4; ++i)
+        {
+            const int j = i + offset;
+            if (j >= 0 && j < 4)
+                sum += static_cast<double>(tap.weight[i]) * pick.weight[j];
+        }
+        coilPickOverlap[static_cast<size_t>(k)] = static_cast<float>(sum);
     }
 }
 
@@ -1170,15 +1193,7 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     stickRemaining = 0;
     pickMetres = metresFromBridge;
     pick = tapAt(clamp(positionSamples(pickMetres), 1.0, lastUsablePosition()));
-    // An injection m samples old sits m samples on along both rails, where the
-    // pick's read weighs it by the weights' correlation at lag m.
-    for (int m = 1; m <= 3; ++m)
-    {
-        double sum = 0.0;
-        for (int j = m; j < 4; ++j)
-            sum += pick.weight[j] * pick.weight[j - m];
-        pickOverlap[static_cast<size_t>(m - 1)] = sum;
-    }
+    updatePickOverlaps();
     if (strokeMetresPerSecond > 0.0 && forceNewtons != 0.0)
     {
         // At most 30 ms, should the string run from the pick.
@@ -1971,6 +1986,12 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
     {
         const Tap& tap = taps[static_cast<size_t>(k)];
         readPickupPair(tap, towardPoles[static_cast<size_t>(k)], alongTop[static_cast<size_t>(k)]);
+        const float overlap = coilPickOverlap[static_cast<size_t>(k)];
+        if (overlap != 0.0f)
+        {
+            towardPoles[static_cast<size_t>(k)] -= overlap * v;
+            alongTop[static_cast<size_t>(k)] -= overlap * topVelocity;
+        }
     }
 
     write = (write + 1) & railMask;

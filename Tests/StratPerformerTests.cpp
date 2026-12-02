@@ -3156,6 +3156,61 @@ void testBiomechanicalHandAndErgonomics()
     }
 }
 
+void testRapidFrettedToOpenAndLookaheadChordAttack()
+{
+    // 1. Bridge pickup: open E2 plucked ~48 ms after releasing G2 (fret 3) must not
+    // suppress attack or swell back over 20..200 ms.
+    {
+        auto p = makePerformer();
+        electry::StratControls ctrl;
+        ctrl.circuit.position = electry::StratCircuit::Position::bridge;
+        ctrl.pickMetres = 0.060;
+        ctrl.pick = 0.75;
+        p->setControls(ctrl);
+        p->noteOn(0, 43, 100);
+        render(*p, 0.14);
+        p->noteOff(0, 43);
+        render(*p, 0.048);
+        p->noteOn(0, 40, 105);
+        const auto after = render(*p, 0.25);
+        const double f0 = tunedHz(0);
+        const double a0 = level(after, 0.00, 0.04, f0);
+        const double a20 = level(after, 0.02, 0.04, f0);
+        const double a160 = level(after, 0.16, 0.04, f0);
+        check(a160 - a0 < 1.0 && a160 - a20 < 1.5,
+              "bridge open E2 attack after fretted release does not compress and swell");
+    }
+
+    // 2. Lookahead middleNeck chord transition picking near middle coil (90 mm):
+    // neither chord note suppresses attack or swells over 40..200 ms.
+    {
+        auto p = makePerformer();
+        electry::StratControls ctrl;
+        ctrl.circuit.position = electry::StratCircuit::Position::middleNeck;
+        ctrl.pickMetres = 0.090;
+        ctrl.pick = 0.35;
+        ctrl.strumSeconds = 0.005;
+        ctrl.lookahead = true;
+        p->setControls(ctrl);
+
+        p->noteOn(0, 69, 98);
+        p->noteOn(0, 73, 98);
+        render(*p, 0.600);
+        p->noteOff(0, 69);
+        p->noteOff(0, 73);
+        render(*p, 0.067);
+        p->noteOn(0, 68, 92);
+        p->noteOn(0, 71, 92);
+        render(*p, 0.050); // lookahead buffer before scheduled chord fire
+        const auto ch = render(*p, 0.25);
+        const double e0 = energy(ch, 0.00, 0.04);
+        const double e40 = energy(ch, 0.04, 0.04);
+        const double e160 = energy(ch, 0.16, 0.04);
+        check(e0 > 0.0 && e40 <= 1.25 * e0 && e160 <= 1.25 * e0,
+              "lookahead chord attack near middle coil does not suppress and swell");
+    }
+}
+
 int main()
 {
     testFingerWheel();
@@ -3208,6 +3263,7 @@ int main()
     testArticulationAndPickBalance();
     testFrettedReleaseClean();
     testBiomechanicalHandAndErgonomics();
+    testRapidFrettedToOpenAndLookaheadChordAttack();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

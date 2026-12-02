@@ -21,14 +21,14 @@ microphones and room.
 
 | # | Preset | Demo | Length | Peak |
 | --- | --- | --- | --- | --- |
-| 1 | Init (Strat Neck) | [01-init-strat-neck.wav](Docs/audio/01-init-strat-neck.wav) | 11.3 s | -7.1 dBFS |
+| 1 | Init (Strat Neck) | [01-init-strat-neck.wav](Docs/audio/01-init-strat-neck.wav) | 11.3 s | -10.1 dBFS |
 | 2 | Bridge Twang | [02-bridge-twang.wav](Docs/audio/02-bridge-twang.wav) | 10.4 s | -4.5 dBFS |
 | 4 | In Between | [04-in-between.wav](Docs/audio/04-in-between.wav) | 11.2 s | -4.9 dBFS |
 | 6 | Neck Blues | [06-neck-blues.wav](Docs/audio/06-neck-blues.wav) | 10.7 s | -14.5 dBFS |
 | 7 | Tele Twang | [07-tele-twang.wav](Docs/audio/07-tele-twang.wav) | 10.9 s | -2.3 dBFS |
 | 8 | Clean Combo | [08-clean-combo.wav](Docs/audio/08-clean-combo.wav) | 10.3 s | -12.0 dBFS |
 | 9 | Crunch Room | [09-crunch-room.wav](Docs/audio/09-crunch-room.wav) | 9.7 s | -13.6 dBFS |
-| 10 | Lead Stack | [10-lead-stack.wav](Docs/audio/10-lead-stack.wav) | 10.5 s | -14.0 dBFS |
+| 10 | Lead Stack | [10-lead-stack.wav](Docs/audio/10-lead-stack.wav) | 10.5 s | -14.3 dBFS |
 
 <!-- audio-demos-end -->
 
@@ -60,6 +60,22 @@ playing instructions.
 No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
+
+### 3.0.1 — 2026-12-02 — Pickup-over-coil attack stability and open-join pluck pitch fix
+
+- **Pick-to-coil self-injection overlap removal**: in `StratString::updatePickOverlaps`
+  and `StratString::leave`, subtracted the instantaneous spatial overlap (`coilPickOverlap`)
+  between the pick injection kernel and any overlapping pickup tap on velocity readout.
+  Eliminates spurious steady-state DC integration into `StratEngine::swing` when picking
+  within a few millimetres of the bridge, middle, or neck coil (`02-bridge-twang` and
+  `05-in-between` suppressed attacks followed by 40–200 ms swells).
+- **Open-string pluck during `openJoinPending`**: in `StratEngine::pluck`, when a fresh
+  pluck interrupts an active fretted-to-open join transition, cleared residual bridge fret
+  press tension and refreshed pickup geometry before striking the string so rapid fretted-to-open
+  notes start on pitch and at full transient level.
+- **Verification**: added regression tests in `StratEngineTests` (`testCoilPickOverlapFreeAttack`,
+  `testOpenPluckDuringOpenJoin`) and `StratPerformerTests` (`testRapidFrettedToOpenAndLookaheadChordAttack`),
+  regenerated preset audio demos, and re-verified Release, ASan+UBSan, and plug-in format suites.
 
 ### 3.0.0 — 2026-12-02 — Stratocaster & Telecaster plug-in and ProtocodusDSP amp stage
 

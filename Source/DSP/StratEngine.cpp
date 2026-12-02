@@ -620,6 +620,14 @@ void StratEngine::pluck(int stringIndex, double forceNewtons, double metresFromB
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
     StratString& string = strings[static_cast<size_t>(stringIndex)];
+    if (string.isJoiningOpen())
+    {
+        string.setFingerEnd(0.0);
+        tremolo.setPress(stringIndex, 0.0);
+        string.setTuning(pending[static_cast<size_t>(stringIndex)].fret,
+                         tremolo.tensionRatio(stringIndex), false);
+        updateCoilGeometry(stringIndex);
+    }
     string.pluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
                  opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale);
     // The rails leave out the deflected rest the pluck starts from, so the

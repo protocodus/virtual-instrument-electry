@@ -991,6 +991,73 @@ void testTeleCoilSensitivity()
     }
 }
 
+void testCoilPickOverlapFreeAttack()
+{
+    // Picking directly over any pickup pole piece (bridge, middle, neck) must not
+    // integrate the pick's own held-force injection offset into pickup swing.
+    struct Case
+    {
+        Position pos;
+        int s;
+        double fret;
+        double pickM;
+        double hz;
+    };
+    const Case cases[] = {
+        {Position::bridge, 0, 0.0, 0.0459, StratString::construction(0).openHz},
+        {Position::middle, 4, 9.0, 0.0980, 415.30},
+        {Position::middleNeck, 5, 7.0, 0.0992, 493.88},
+        {Position::neck, 0, 0.0, 0.1620, StratString::construction(0).openHz},
+    };
+    for (const Case& c : cases)
+    {
+        auto engine = makeEngine(c.pos);
+        engine->setFret(c.s, c.fret);
+        engine->pluck(c.s, 2.6, c.pickM, 0.0002, 5.0, true, 0.5, 6000.0, 1.0);
+        const auto y = render(*engine, 0.3);
+        const double attack = level(y, 0.00, 0.04, c.hz);
+        const double swell = slowSwellDb(y);
+        const double tail = level(y, 0.16, 0.04, c.hz);
+        check(attack - tail > -1.5, "picking over a coil does not suppress initial attack and swell later");
+        check(swell < 0.8, "picking over a coil decays cleanly without slow swell");
+    }
+}
+
+void testOpenPluckDuringOpenJoin()
+{
+    // Releasing a fretted note to open (entering openJoinPending) and plucking open
+    // ~48 ms later must clear bridge press tension and match a clean open pluck's
+    // tuning and initial attack level.
+    const double openHz = StratString::construction(0).openHz * StratEngine::restPitch(0);
+    auto clean = makeEngine(Position::bridge);
+    clean->setFret(0, 0.0);
+    clean->pluck(0, 2.6, 0.0459, 0.0002, 4.0, true, 0.5, 6000.0, 1.0);
+    const auto yClean = render(*clean, 0.25);
+
+    auto eng = makeEngine(Position::bridge);
+    eng->setFret(0, 3.0);
+    eng->pluck(0, 2.5, 0.060, 0.0002, 4.0, false, 0.5, 6000.0, 1.0);
+    render(*eng, 0.10);
+    eng->setDamper(0, 1, 0.02, 12.0, 0.025, 0.005);
+    eng->liftFromFret(0, 0.4);
+    eng->setFret(0, 0.0);
+    render(*eng, 0.048);
+    eng->setDamper(0, 1, 0.02, 0.0, 0.025, 0.002);
+    eng->pluck(0, 2.6, 0.0459, 0.0002, 4.0, true, 0.5, 6000.0, 1.0);
+    const double actualHz = eng->fundamentalHz(0);
+    const double centsOff = 1200.0 * std::log2(actualHz / openHz);
+    check(std::abs(centsOff) < 1.5, "open pluck during openJoinPending settles to open-string pitch");
+
+    const auto yAfter = render(*eng, 0.25);
+    const double aClean = level(yClean, 0.00, 0.04, openHz);
+    const double aAfter = level(yAfter, 0.00, 0.04, openHz);
+    const double tAfter = level(yAfter, 0.16, 0.04, openHz);
+    std::printf("open pluck after openJoinPending: cents=%.2f aClean=%.2f aAfter=%.2f tAfter=%.2f\n",
+                centsOff, aClean, aAfter, tAfter);
+    check(std::abs(aAfter - aClean) < 2.0, "open pluck after release matches clean open attack level");
+    check(aAfter - tAfter > -1.5, "open pluck after release does not dip then swell");
+}
+
 } // namespace
 
 int main()
@@ -1018,6 +1085,8 @@ int main()
     testTeleCoilSensitivity();
     testTeleHasNoArm();
     testGuitarSwitch();
+    testCoilPickOverlapFreeAttack();
+    testOpenPluckDuringOpenJoin();
     if (failures == 0)
         std::printf("StratEngine: all checks passed\n");
     return failures == 0 ? 0 : 1;

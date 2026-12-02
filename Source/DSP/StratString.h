@@ -440,7 +440,9 @@ private:
     double activeContactStiffness = contactStiffness;
     double activeWrapScrape = 1.0;
     void startRelease(double from, double to, double seconds) noexcept;
+    void updatePickOverlaps() noexcept;
     std::array<double, 3> pickOverlap {};
+    std::array<float, tapCount> coilPickOverlap {};
     std::array<float, 3> injected {};
     double forceHeld = 0.0;
     double blockedForce = 0.0;
