@@ -3066,7 +3066,79 @@ void testBiomechanicalHandAndErgonomics()
         check(playedOn >= 0 && playedFret > 0, "high-neck line stays on fretted strings instead of jumping to open");
     }
 
-    // 2. Open-string release while left hand is up the neck still mutes cleanly via picking hand.
+    // 2. Fret-width-aware stretch cost (low frets vs high frets) and shift distance/speed cost.
+    {
+        // High-neck 5-fret span (frets 12..17) is physically compact (~81 mm < 105 mm) and stays playable.
+        auto hi = makePerformer();
+        for (int n : {62, 67, 71, 81})
+            hi->noteOn(0, n, 100);
+        render(*hi, 0.05);
+        check(hi->stringNote(2) == 62 && hi->stringFret(2) == 12
+                  && hi->stringNote(5) == 81 && hi->stringFret(5) == 17,
+              "high-position 5-fret reach {12..17} is physically compact");
+
+        // Low-position wide stretch: holding F2 (fret 1 on E2) avoids stretching to A2 fret 5 (~128 mm)
+        // when open D3 (fret 0) sits ergonomically under the hand.
+        auto lo = makePerformer();
+        lo->noteOn(0, 41, 100); // E2 fret 1
+        render(*lo, 0.05);
+        lo->noteOn(0, 50, 100); // D3
+        render(*lo, 0.05);
+        check(lo->stringNote(2) == 50 && lo->stringFret(2) == 0,
+              "low-position solver avoids wide 1->5 physical fret stretch");
+
+        // Shift distance/speed cost: a rapid follow-up note after E5 (fret 12) keeps A4 (69)
+        // near the hand's upper-neck position (frets 10..14) instead of jumping down to E4 fret 5.
+        auto sh = makePerformer();
+        sh->noteOn(0, 76, 95); // E4 fret 12 -> anchor at 12
+        render(*sh, 0.03);
+        sh->noteOff(0, 76);
+        render(*sh, 0.02);
+        sh->noteOn(0, 69, 95); // A4 -> G3 f14 or B3 f10, never E4 f5
+        render(*sh, 0.05);
+        int fretA4 = -1;
+        for (int s = 0; s < 6; ++s)
+            if (sh->stringNote(s) == 69)
+                fretA4 = sh->stringFret(s);
+        check(fretA4 >= 9, "rapid note after fret 12 stays in ergonomic neighborhood (no 7-fret jump)");
+    }
+
+    // 3. Alternate & economy picking on single-note lines and chords.
+    {
+        auto ek = makePerformer();
+        // Same-string repetitions strictly alternate down -> up -> down.
+        ek->noteOn(0, 40, 100, 0);
+        render(*ek, 0.06);
+        check(!ek->lastStrokeWasUp(), "first stroke on E2 is a downstroke");
+        ek->noteOn(0, 40, 100, 0);
+        render(*ek, 0.06);
+        check(ek->lastStrokeWasUp(), "same-string repetition alternates to upstroke");
+        ek->noteOn(0, 40, 100, 0);
+        render(*ek, 0.06);
+        check(!ek->lastStrokeWasUp(), "same-string repetition alternates back to downstroke");
+
+        // Ascending string crossings after a downstroke sweep with economy downstrokes.
+        for (const auto [s, note] : std::array<std::pair<int, int>, 3> {{{1, 45}, {2, 50}, {3, 55}}})
+        {
+            ek->noteOn(0, note, 100, s);
+            render(*ek, 0.06);
+            check(!ek->lastStrokeWasUp(), "ascending string crossing continues with economy downstroke");
+        }
+
+        // Descending crossing after a downstroke flips to upstroke (outside picking),
+        // then subsequent descending string crossings sweep with economy upstrokes.
+        ek->noteOn(0, 50, 100, 2); // G3 -> D3 after downstroke -> alternates to upstroke
+        render(*ek, 0.06);
+        check(ek->lastStrokeWasUp(), "descending crossing after downstroke alternates to upstroke");
+        for (const auto [s, note] : std::array<std::pair<int, int>, 2> {{{1, 45}, {0, 40}}})
+        {
+            ek->noteOn(0, note, 100, s);
+            render(*ek, 0.06);
+            check(ek->lastStrokeWasUp(), "descending string crossing continues with economy upstroke");
+        }
+    }
+
+    // 4. Open-string release while left hand is up the neck still mutes cleanly via picking hand.
     {
         auto p = makePerformer();
         p->noteOn(0, 76, 95); // sets anchor to fret 12

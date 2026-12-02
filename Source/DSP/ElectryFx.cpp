@@ -1,6 +1,7 @@
 #include "DSP/ElectryFx.h"
 #include "DSP/DspCompatibility.h"
 #include "DSP/DspMath.h"
+#include "ProtocodusDSP/Math/FastMath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -3302,7 +3303,9 @@ void ElectryFx::processInternal(float* left, float* right, int numSamples) noexc
         if (compressorMix_ > 0.0f && over > 1.0f)
         {
             const float knee = smoothStep((over - 1.0f) / kneeWidth);
-            compressedGain = std::pow(over, -0.72f * knee);
+            compressedGain = static_cast<float>(protocodus::dsp::math::Exp(
+                static_cast<double>(-0.72f * knee)
+                * protocodus::dsp::math::Log(static_cast<double>(over))));
         }
         // The makeup returns what the knee took away at a nominal rhythm
         // level, so reaching for the control levels the part instead of just

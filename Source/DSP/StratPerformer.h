@@ -163,6 +163,7 @@ public:
 
     Articulation articulation() const noexcept { return latched; }
     Stroke stroke() const noexcept { return strokes; }
+    bool lastStrokeWasUp() const noexcept { return lastStroke >= 0 && !nextStrokeUp; }
     bool isDamping() const noexcept { return damping; }
     bool isFingerPlucking() const noexcept { return fingers; }
     // Bit s set: string s (0 the low E) is soloed.
@@ -374,6 +375,8 @@ private:
     double hand = 2.0;
     std::int64_t lastHandMoveAt = -1000000;
     bool lastWasOpen = false;
+    int lastStrokeString = -1;
+    int lastStrokeCount = 0;
     bool nextStrokeUp = false;
     std::uint32_t tilt = tiltSeed; // the picking hand's tilt from stroke to stroke
     std::uint32_t scatter = scatterSeed; // and its place and push

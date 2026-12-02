@@ -70,15 +70,17 @@ in [StratStringTests](Tests/StratStringTests.cpp) and [StratPerformerTests](Test
 Added 10 ms continuous knob smoothing in [StratAmp](Source/DSP/StratAmp.cpp) for
 zipper-free amp automation, upgraded biomechanical left/right-hand voicing and
 picking ergonomics (fret-width-aware stretch cost, 4-finger/barre chord
-feasibility, position shift speed penalty, closed-voicing continuity, and
-picking-hand open-string damping on release in `StratPerformer`, plus
-fret-width-aware `frettingCost` in [ElectryEngine](Source/DSP/ElectryEngine.cpp)),
-and sped up hot DSP loops with `Float2`/`Double2` vectorization and Jacobian
-prediction in [ElectryFx](Source/DSP/ElectryFx.cpp) (L/R delay/diffuser/comb
-network, paired `powerTubePairLookup`, and `phaseInverterCoupledStep`), keeping
-`ElectryDSPCxx17`, all 49 DSP `unit` tests, ASan/UBSan, and `Electry.CpuBudget`
-under 10% single-core RT across all four factory demos (`6.20%` Factory Default,
-`8.16%` Blues Rock Lead on Apple M1 Max) without relaxing any quality setting.
+feasibility, position shift speed penalty, closed-voicing continuity,
+picking-hand open-string damping on release, and single-note alternate/economy
+picking with stroke contour in `StratPerformer`, plus fret-width-aware
+`frettingCost` in [ElectryEngine](Source/DSP/ElectryEngine.cpp)), and sped up
+hot DSP loops with `Float2`/`Double2` vectorization, Jacobian prediction, and
+`FastMath` in [ElectryFx](Source/DSP/ElectryFx.cpp) (L/R delay/diffuser/comb
+network, paired `powerTubePairLookup`, `phaseInverterCoupledStep`, and `Exp`/`Log`
+compressor gain), keeping `ElectryDSPCxx17`, all 49 DSP `unit` tests, ASan/UBSan,
+and `Electry.CpuBudget` under 10% single-core RT across all four factory demos
+(`5.73%` Factory Default, `9.55%` Drop-E Metal, `2.92%` Mute / Dead DI, `9.92%`
+Blues Rock Lead on Apple M1 Max) without relaxing any quality setting.
 
 ### 2.12.0 — 2026-12-01 — An amp in a room, and only a guitar's keys
 

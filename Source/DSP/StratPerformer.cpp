@@ -623,6 +623,8 @@ void StratPerformer::reset() noexcept
     hand = 2.0;
     lastHandMoveAt = -1000000;
     lastWasOpen = false;
+    lastStrokeString = -1;
+    lastStrokeCount = 0;
     nextStrokeUp = false;
     tilt = tiltSeed;
     scatter = scatterSeed;
@@ -1730,11 +1732,10 @@ void StratPerformer::startStroke() noexcept
     // The stroke keys are the pick's: the fingers pluck a chord from its
     // lowest string up whatever stroke was latched before them (owner,
     // 2026-11-25).
-    const bool strokeUp = !fingers
+    const bool priorNextStrokeUp = nextStrokeUp;
+    bool strokeUp = !fingers
         && (strokes == Stroke::up || (strokes == Stroke::alternate && alternate && nextStrokeUp));
-    nextStrokeUp = !strokeUp;
-    lastStroke = now;
-    const double sign = strokeUp ? -1.0 : 1.0;
+    double sign = strokeUp ? -1.0 : 1.0;
 
     // A bend or a slide in is struck below the note, where the hand starts;
     // it goes up to the note after the pick.
@@ -1784,7 +1785,13 @@ void StratPerformer::startStroke() noexcept
     }
     pendingCount = 0;
     if (count == 0)
+    {
+        nextStrokeUp = !strokeUp;
+        lastStroke = now;
+        lastStrokeString = -1;
+        lastStrokeCount = 0;
         return;
+    }
     // A single note is placed where the hand starts, below it, so that the
     // hand finds a fret to push or slide from. A chord keeps the shape of
     // its notes, and each fretted string comes up to its note: placed by
@@ -1801,6 +1808,32 @@ void StratPerformer::startStroke() noexcept
     for (int s = 0; s < StratEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
     assign(notes, count, held, solo, latched, stringFor);
+    // Single-note alternate picking with biomechanical economy sweep across
+    // string crossings: continuing toward a higher string after a downstroke
+    // stays on a downstroke, continuing toward a lower string after an upstroke
+    // stays on an upstroke, while same-string or opposite crossings strictly
+    // alternate. Multi-string chords always strictly alternate.
+    bool economySweep = false;
+    if (count == 1 && !fingers && strokes == Stroke::alternate && alternate
+        && lastStrokeCount == 1 && lastStrokeString >= 0 && stringFor[0] >= 0)
+    {
+        const int nextString = stringFor[0];
+        if (priorNextStrokeUp && nextString > lastStrokeString)
+        {
+            strokeUp = false;
+            economySweep = true;
+        }
+        else if (!priorNextStrokeUp && nextString < lastStrokeString)
+        {
+            strokeUp = true;
+            economySweep = true;
+        }
+    }
+    nextStrokeUp = !strokeUp;
+    lastStroke = now;
+    lastStrokeString = (count == 1 && stringFor[0] >= 0) ? stringFor[0] : -1;
+    lastStrokeCount = count;
+    sign = strokeUp ? -1.0 : 1.0;
     int first = StratEngine::stringCount, last = -1;
     for (int i = 0; i < count; ++i)
         if (stringFor[static_cast<size_t>(i)] >= 0)
@@ -1841,6 +1874,14 @@ void StratPerformer::startStroke() noexcept
         const double strumArc = !steadyStroke && count >= 3
             ? 1.0 + (strokeUp ? 0.035 : 0.050) * (1.0 - 2.0 * static_cast<double>(crossed) / static_cast<double>(span))
             : 1.0;
+        double singleContour = 1.0;
+        if (count == 1 && !steadyStroke)
+        {
+            if (!fingers)
+                singleContour = (strokeUp ? 0.975 : 1.020) * (economySweep ? 0.985 : 1.0);
+            if (current.playerNoise > 0.0)
+                singleContour *= 1.0 + 0.04 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
+        }
         Event e;
         // A single pick lands at the MIDI frame. On a chord, only the chosen
         // strum speed, the stroke's velocity and the strings crossed offset
@@ -1849,7 +1890,7 @@ void StratPerformer::startStroke() noexcept
         e.kind = EventKind::strike;
         e.string = s;
         e.fret = dead ? 0.0 : fret;
-        e.force = sign * strumArc * strokeForce(notes[i].velocity);
+        e.force = sign * strumArc * singleContour * strokeForce(notes[i].velocity);
         e.touchMetres = dead ? fingerMetres(*guitar, s, fret, place) : 0.0;
         e.touchResistance = dead ? fingerResistance : 0.0;
         e.touchWidth = dead ? fingerWidth : 0.0;
