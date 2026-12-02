@@ -3,8 +3,12 @@
 //
 //   ElectryStratLevels [--tele] [--pickup 1-5] [--volume 0-1] [--tone-neck 0-1]
 //                      [--tone-middle 0-1] [--pick-position METRES] [--pick 0-1]
-//                      [--strum SECONDS] [--compressor 0-1] [--output DB]
-//                      [--typical VU --tolerance DB]
+//                      [--strum SECONDS] [--output DB]
+//                      [--amp [--channel 0-2] [--gain 0-1] [--master 0-1]
+//                       [--cabinet 0-2]] [--typical VU --tolerance DB]
+//
+// With --amp the jack goes through the amp at its defaults but for what is
+// asked, and the reading is of both microphones' mean.
 //
 // The meter: the Main Mixer's channel meter is a VU meter, RMS with 300 ms
 // ballistics read against the Big Meter's VU Offset (Reason 13 manual, "The
@@ -184,8 +188,16 @@ int main(int argc, char** argv)
             controls.pick = value();
         else if (a == "--strum")
             controls.strumSeconds = value();
-        else if (a == "--compressor")
-            controls.compressor = value();
+        else if (a == "--amp")
+            controls.amp.on = true;
+        else if (a == "--channel")
+            controls.amp.controls.channel = static_cast<int>(value());
+        else if (a == "--gain")
+            controls.amp.controls.gain = value();
+        else if (a == "--master")
+            controls.amp.controls.master = value();
+        else if (a == "--cabinet")
+            controls.amp.cabinet = static_cast<protocodus::dsp::rigs::Cabinet>(static_cast<int>(value()));
         else if (a == "--output")
             controls.outputDecibels = value();
         else if (a == "--typical")

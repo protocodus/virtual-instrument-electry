@@ -57,6 +57,49 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 2.12.0 — 2026-12-01 — An amp in a room, and only a guitar's keys
+
+On the Strat and the Telecaster (the Rack device), the jack can go into an
+amp modelled on a Fender Hot Rod Deluxe: its preamp and power amp solved as
+their circuits, with clean, overdrive and distortion channels, Gain, Bass,
+Middle, Treble, Presence and Master, into a 1x12 open-back combo or a closed
+4x12 of G12T-75s or Vintage 30s on a living room's floor. Two microphones,
+one for each side, each choose their type (eight), position, distance and
+angle; either can be switched off, and the other then feeds both sides.
+Room sets how much of the living room they hear, from none (the cabinet
+alone) to all of it. The
+amp hears the jack at a real Strat's volts, from a published measurement of
+single coils, and at its defaults reads on Reason's meter as the jack alone
+does (-15.4 VU). Off, both sides are the jack, as before. The compressor is
+gone; the limiter stays. The amp, cabinets, room and microphones are
+[ProtocodusDSP](https://github.com/protocodus/dsp-shared-lib)'s, now a
+submodule in `External/ProtocodusDSP`.
+
+Only the keys a guitar can play sound (owner, 2026-12-01): E2 to C#6 on the
+frets, D6 and D#6 as bends past the 21st fret, and harmonics up to C#7. The
+keys below E2 and above the guitar, which 2.6.0 played on stretched outer
+strings, are silent.
+
+### 2.11.5 — 2026-12-01 — Articulations that work together
+
+Every articulation was played with every other mode (both guitars, every
+stroke and palm, a soloed string, lookahead; 5,760 phrases), and six cases
+that dropped or mangled notes now play as a guitarist would:
+
+- **Slide after a rest:** a Slide note that follows a let-go note is picked
+  where the finger rests and slides, up or down, to its fret. It used to
+  slide the stopped string and come out 27 to 30 dB quiet.
+- **Repeated notes** under Legato or Slide are picked again; under Slide
+  they were silent.
+- **The Damp hand** mutes Legato and Slide notes as it mutes any; they rang
+  through it.
+- **Chords under Bend, Half bend and Slide in** keep every note and their
+  shape (each fretted string comes up to its note); one note was lost.
+  A chord under Legato is struck, so a soloed string no longer swallows
+  one of its notes.
+- **Vibrato** plays an open string's note alone at a fret, where the finger
+  can rock it; an open chord keeps its open strings.
+
 ### 2.11.4 — 2026-11-27 — Stronger legato sustain, pick bite and harmonic/pinch prominence
 
 - **Legato sustain** (`StratPerformer::playOnSoundingString`): spaced hammer-on and pull-off excitation inside the active speaking length, pitch-scaled finger release (`clamp(0.20..0.24 / f0)`), `legatoHammerShare = 0.72`, and `legatoPullOffShare = 0.82` so chained legatos, half-step pull-offs on high frets, and late hammer-ons stay clearly audible.
@@ -1690,6 +1733,19 @@ The Stratocaster of 2.0.0 and the Telecaster of 2.7.0 play only in the
 Reason Rack Extension and in `Tools/RenderStrat.cpp`; the plug-in has not
 moved to them yet.
 
+The amp of 2.12.0 costs far more than the guitar: with it, the device
+takes about 45% of one core on the development machine on average and 78%
+in its slowest blocks but one in a hundred (strummed chords at the
+defaults, 48 kHz), against 5.5% for the guitar alone and the 10% the
+portfolio budgets for a whole device. The amp runs at twice the host's rate
+below 88.2 kHz; at the host's rate it would cost about two thirds as much
+and alias more, so no lower setting is offered. Its power amp's solve is
+still most of it, though solving it for its tubes' voltages (Protocodus
+DSP) took the device down from 59%. The amp's input rests on one
+measurement of a Strat-style guitar's single coils, with light strings and
+an unstated stroke (Elliott, 2021), and its level at the microphones is set
+to read as the jack does, not measured.
+
 The Telecaster takes its coils' resistance and inductance from Fender's
 listing and, since 2.11.0, its neck coil's capacitance, loss, cover and
 sensitivity from Zollner's bench measurements of a Tele-52 neck pickup and of
@@ -1702,7 +1758,14 @@ where the pole balance is the recorded Strat's; and whatever its fixed bridge
 and slab body do to the strings' decay, which is the recorded Strat's (one
 Telecaster measured beside one Strat decays slightly faster, on different
 strings). Every coil on both guitars reads its string at a point, where a
-real one reads a short length of it and loses some more of its top.
+real one reads a few millimetres of it and loses some more of its top.
+Zollner and Zwicker measured that window on Strat-type coils (5 mm Alnico
+poles, 3 mm under the string: 13 to 16 dB down 4 mm to the side; *The
+Pickup-Aperture*, 2021). Over the model's own dispersion it would take the
+low E down 0.5 dB at 3 kHz, 1.2 dB at 5 kHz and 1.9 dB at 8 kHz, the A
+0.9 dB at 5 kHz and the high E 0.1 dB. The authors call it barely
+noticeable on the low E and irrelevant on the others, so the point reading
+stays.
 The one T-style DI recording found, Guitar-TECHS's Sire T7, does not state
 its stroke or knobs and has no single notes; 2.7.0's Tele was 1 to 5 dB off
 it from 200 Hz to 8 kHz with a soft stroke, 8 dB over at 1.6 kHz and 4 to
@@ -1744,6 +1807,10 @@ suites do and do not establish, and the
 open question's experiments and the evidence that would close it.
 
 ## Build
+
+The Strat's amp includes Protocodus DSP, the portfolio's shared library, from
+the submodule `External/ProtocodusDSP`: clone with `--recursive`, or run
+`git submodule update --init` in a clone.
 
 For other plugin hosts and the separate Reason Rack Extension, use the shared
 JUCE-free `ElectryPerformer`; see [the embedding contract](Docs/research/embedding.md)

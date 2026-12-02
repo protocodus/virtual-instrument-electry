@@ -23,7 +23,7 @@ endif()
 # C is required in addition to C++: JUCE's macOS plug-in wrappers (AU, Standalone)
 # compile C/Objective-C sources. Restricting this to CXX breaks non-Xcode
 # generators (Ninja/Makefiles) with a missing CMAKE_C_COMPILE_OBJECT error.
-project(Electry VERSION 2.11.4 LANGUAGES C CXX)
+project(Electry VERSION 2.12.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,6 +84,7 @@ set(ELECTRY_DSP_SOURCES
     Source/DSP/ElectryFx.cpp
     Source/DSP/ElectryPerformer.cpp
     Source/DSP/ElectryVisuals.cpp
+    Source/DSP/StratAmp.cpp
     Source/DSP/StratBridge.cpp
     Source/DSP/StratCircuit.cpp
     Source/DSP/StratEngine.cpp
@@ -95,15 +96,21 @@ set(ELECTRY_DSP_HEADERS
     Source/DSP/ElectryFx.h
     Source/DSP/ElectryPerformer.h
     Source/DSP/ElectryVisuals.h
+    Source/DSP/StratAmp.h
     Source/DSP/StratBridge.h
     Source/DSP/StratCircuit.h
     Source/DSP/StratEngine.h
     Source/DSP/StratPerformer.h
     Source/DSP/StratString.h)
 
+# Protocodus DSP, the portfolio's shared building blocks (here the amp, its
+# cabinet, the microphones and the room), pinned as a submodule.
+add_subdirectory(External/ProtocodusDSP)
+
 add_library(ElectryDSP STATIC
     ${ELECTRY_DSP_SOURCES}
     ${ELECTRY_DSP_HEADERS})
+target_link_libraries(ElectryDSP PUBLIC Protocodus::DSP)
 
 target_include_directories(ElectryDSP
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source")
@@ -175,6 +182,7 @@ if(NOT MSVC)
         Source/DSP/ElectryEngine.cpp
         Source/DSP/ElectryFx.cpp
         Source/DSP/ElectryPerformer.cpp
+        Source/DSP/StratAmp.cpp
         Source/DSP/StratBridge.cpp
         Source/DSP/StratCircuit.cpp
         Source/DSP/StratEngine.cpp
@@ -182,6 +190,7 @@ if(NOT MSVC)
         Source/DSP/StratString.cpp)
     target_include_directories(ElectryDSPCxx17
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+    target_link_libraries(ElectryDSPCxx17 PRIVATE Protocodus::DSP)
     set_target_properties(ElectryDSPCxx17 PROPERTIES
         CXX_STANDARD 17
         CXX_STANDARD_REQUIRED ON
@@ -236,6 +245,10 @@ if(BUILD_TESTING)
     add_executable(ElectryStratPerformerTests Tests/StratPerformerTests.cpp)
     target_link_libraries(ElectryStratPerformerTests PRIVATE ElectryDSP)
     add_test(NAME Electry.StratPerformer COMMAND ElectryStratPerformerTests)
+
+    add_executable(ElectryStratAmpTests Tests/StratAmpTests.cpp)
+    target_link_libraries(ElectryStratAmpTests PRIVATE ElectryDSP)
+    add_test(NAME Electry.StratAmp COMMAND ElectryStratAmpTests)
 endif()
 
 if(ELECTRY_BUILD_FUZZER)

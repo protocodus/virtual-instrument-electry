@@ -1,0 +1,273 @@
+// The amp in Electry's output (StratAmp): off, both sides are the jack's
+// sound bit for bit, as before the amp; on, two microphones placed apart
+// give two different sides; switching it on and off crosses over without a
+// step; the sound is the same however the host cuts its blocks; a reset
+// while it plays leaves nothing that is not a number; and it hears the jack
+// at a Strat's own volts. The amp's own
+// circuits, cabinets and microphones are ProtocodusDSP's (its Rigs suite).
+#include "DSP/StratPerformer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <vector>
+
+namespace
+{
+using electry::StratControls;
+using electry::StratPerformer;
+
+int failures = 0;
+
+void check(bool condition, const char* what)
+{
+    if (!condition)
+    {
+        ++failures;
+        std::printf("FAIL: %s\n", what);
+    }
+}
+
+constexpr double rate = 48000.0;
+
+struct Stereo
+{
+    std::vector<float> left, right;
+};
+
+std::unique_ptr<StratPerformer> makePerformer(const StratControls& controls)
+{
+    auto p = std::make_unique<StratPerformer>();
+    p->prepare(rate);
+    p->setControls(controls);
+    return p;
+}
+
+Stereo render(StratPerformer& p, double seconds, int block = 480)
+{
+    Stereo out;
+    out.left.resize(static_cast<size_t>(seconds * rate));
+    out.right.resize(out.left.size());
+    for (size_t done = 0; done < out.left.size();)
+    {
+        const int n = static_cast<int>(std::min<size_t>(static_cast<size_t>(block), out.left.size() - done));
+        p.render(out.left.data() + done, out.right.data() + done, n);
+        done += static_cast<size_t>(n);
+    }
+    return out;
+}
+
+void strum(StratPerformer& p, int velocity = 100)
+{
+    for (int n : {40, 47, 52, 56, 59, 64})
+        p.noteOn(0, n, velocity);
+}
+
+double rms(const std::vector<float>& x, size_t from, size_t to)
+{
+    double sum = 0.0;
+    for (size_t i = from; i < to; ++i)
+        sum += static_cast<double>(x[i]) * x[i];
+    return std::sqrt(sum / static_cast<double>(to - from));
+}
+
+float largestStep(const std::vector<float>& x, size_t from, size_t to)
+{
+    float step = 0.0f;
+    for (size_t i = from + 1; i < to; ++i)
+        step = std::max(step, std::abs(x[i] - x[i - 1]));
+    return step;
+}
+
+bool finite(const Stereo& s)
+{
+    for (size_t i = 0; i < s.left.size(); ++i)
+        if (!std::isfinite(s.left[i]) || !std::isfinite(s.right[i]))
+            return false;
+    return true;
+}
+
+StratControls withAmp()
+{
+    StratControls c;
+    c.amp.on = true;
+    c.amp.mics[0].position = 0.02;
+    c.amp.mics[0].distance = 0.03;
+    c.amp.mics[1].type = 6; // the ribbon
+    c.amp.mics[1].distance = 0.3;
+    return c;
+}
+
+// Off, both sides are the jack's, and the mono render is that jack.
+void OffIsTheJack()
+{
+    const StratControls off;
+    auto stereo = makePerformer(off);
+    auto mono = makePerformer(off);
+    strum(*stereo);
+    strum(*mono);
+    const Stereo s = render(*stereo, 1.0);
+    std::vector<float> m(s.left.size());
+    mono->render(m.data(), static_cast<int>(m.size()));
+    bool same = true;
+    for (size_t i = 0; i < m.size(); ++i)
+        same = same && s.left[i] == s.right[i] && s.left[i] == m[i];
+    check(same, "with the amp off, both sides are the jack's, bit for bit");
+    check(rms(m, 0, m.size()) > 0.05, "and the jack plays");
+}
+
+// On, the two microphones hear the cabinet from two places.
+void TwoMicrophonesTwoSides()
+{
+    auto p = makePerformer(withAmp());
+    render(*p, 0.2); // past the warm-up
+    strum(*p);
+    const Stereo s = render(*p, 1.0);
+    const double l = rms(s.left, 0, s.left.size()), r = rms(s.right, 0, s.right.size());
+    double difference = 0.0;
+    for (size_t i = 0; i < s.left.size(); ++i)
+        difference += std::pow(static_cast<double>(s.left[i]) - s.right[i], 2.0);
+    difference = std::sqrt(difference / static_cast<double>(s.left.size()));
+    std::printf("amp on: left %.3f V, right %.3f V RMS, their difference %.3f V\n", l, r, difference);
+    check(finite(s), "the amp's output is finite");
+    check(l > 0.02 && r > 0.02, "both microphones hear the amp");
+    check(difference > 0.1 * std::min(l, r), "two microphones placed apart give two sides");
+}
+
+// Switching on and off while a chord rings: no step larger than the
+// playing's own.
+void SwitchingCrossesOver()
+{
+    StratControls off = withAmp();
+    off.amp.on = false;
+    auto p = makePerformer(off);
+    strum(*p);
+    const Stereo before = render(*p, 0.3);
+    p->setControls(withAmp());
+    const Stereo on = render(*p, 0.4);
+    p->setControls(off);
+    const Stereo after = render(*p, 0.2);
+    const float playing = std::max(largestStep(before.left, 0, before.left.size()),
+                                   largestStep(on.left, on.left.size() / 2, on.left.size()));
+    const float switching = std::max(largestStep(on.left, 0, on.left.size() / 2),
+                                     largestStep(after.left, 0, after.left.size()));
+    std::printf("switching: largest step %.4f V, the playing's own %.4f V\n", switching, playing);
+    check(finite(on) && finite(after), "switching leaves the output finite");
+    check(switching <= 1.5f * playing, "switching the amp on and off steps no more than the playing does");
+    // Off again, and past the cross-over, both sides are the jack's.
+    const Stereo later = render(*p, 0.1);
+    bool same = true;
+    for (size_t i = 0; i < later.left.size(); ++i)
+        same = same && later.left[i] == later.right[i];
+    check(same, "switched off, both sides are the jack's again");
+}
+
+// The same sound however the host cuts its blocks.
+void BlocksDoNotMatter()
+{
+    auto a = makePerformer(withAmp());
+    auto b = makePerformer(withAmp());
+    strum(*a);
+    strum(*b);
+    const Stereo x = render(*a, 0.5, 480), y = render(*b, 0.5, 37);
+    bool same = true;
+    for (size_t i = 0; i < x.left.size(); ++i)
+        same = same && x.left[i] == y.left[i] && x.right[i] == y.right[i];
+    check(same, "the amp's output does not depend on the block size");
+}
+
+// The amp hears a Strat's own volts: an open E chord at the ordinary stroke,
+// read over 4 s from the neck and the middle coils, scaled by
+// kAmpVoltsPerJackVolt, gives the geometric mean of Elliott's 76 and 72 mV
+// RMS (StratAmp.h) within 0.5 dB.
+void AmpHearsAStrat()
+{
+    double product = 1.0;
+    for (const auto position : {electry::StratCircuit::Position::neck, electry::StratCircuit::Position::middle})
+    {
+        StratControls c;
+        c.outputDecibels = 0.0;
+        c.circuit.position = position;
+        auto p = makePerformer(c);
+        for (int n : {40, 47, 52, 56, 59, 64})
+            p->noteOn(0, n, 77);
+        std::vector<float> x(static_cast<size_t>(4.0 * rate));
+        p->render(x.data(), static_cast<int>(x.size()));
+        product *= rms(x, 0, x.size());
+    }
+    const double heard = electry::StratAmp::kAmpVoltsPerJackVolt * std::sqrt(product);
+    const double measured = std::sqrt(0.076 * 0.072);
+    std::printf("open E chord at the amp: %.1f mV RMS, Elliott's %.1f mV\n", 1e3 * heard, 1e3 * measured);
+    check(std::abs(20.0 * std::log10(heard / measured)) < 0.5, "the amp hears a Strat's own volts");
+}
+
+// The room's share: none leaves the cabinet alone, with nothing of the
+// chord left 0.3 s after the strings are damped where the whole room still
+// sounds, and a share changed while a chord rings steps no more than the
+// playing does.
+void RoomIsAShare()
+{
+    double tails[2];
+    for (const double share : {1.0, 0.0})
+    {
+        StratControls c = withAmp();
+        c.amp.room = share;
+        auto p = makePerformer(c);
+        render(*p, 0.2); // past the warm-up
+        strum(*p);
+        render(*p, 0.5);
+        p->allNotesOff();
+        const Stereo s = render(*p, 0.6);
+        check(finite(s), "the room's share leaves the output finite");
+        tails[share > 0.5 ? 0 : 1] = rms(s.left, s.left.size() / 2, s.left.size());
+    }
+    std::printf("room: the tail 0.3 s on %.2e V with the whole room, %.2e V with none\n", tails[0], tails[1]);
+    check(tails[1] < 0.1 * tails[0], "with no room, the room's tail is gone");
+
+    StratControls c = withAmp();
+    auto p = makePerformer(c);
+    render(*p, 0.2);
+    strum(*p);
+    const Stereo before = render(*p, 0.3);
+    c.amp.room = 0.0;
+    p->setControls(c);
+    const Stereo after = render(*p, 0.3);
+    const float playing = largestStep(before.left, before.left.size() / 2, before.left.size());
+    const float turning = largestStep(after.left, 0, after.left.size() / 10);
+    std::printf("room: turning it off steps %.4f V, the playing's own %.4f V\n", turning, playing);
+    check(turning <= 1.5f * playing, "turning the room down steps no more than the playing does");
+}
+
+// A reset while the amp plays: finite, and the next chord comes through it.
+void ResetWhilePlaying()
+{
+    auto p = makePerformer(withAmp());
+    strum(*p, 127);
+    render(*p, 0.5);
+    p->reset();
+    const Stereo hush = render(*p, 0.2);
+    strum(*p);
+    const Stereo next = render(*p, 0.5);
+    check(finite(hush) && finite(next), "a reset while the amp plays leaves the output finite");
+    check(rms(next.left, next.left.size() / 2, next.left.size()) > 0.02, "and the next chord plays through it");
+}
+} // namespace
+
+int main()
+{
+    OffIsTheJack();
+    TwoMicrophonesTwoSides();
+    SwitchingCrossesOver();
+    BlocksDoNotMatter();
+    ResetWhilePlaying();
+    RoomIsAShare();
+    AmpHearsAStrat();
+    if (failures > 0)
+    {
+        std::printf("Electry.StratAmp: %d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("Electry.StratAmp: all checks passed\n");
+    return 0;
+}

@@ -15,6 +15,8 @@
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace
@@ -803,6 +805,145 @@ void testLegatoAndSlide()
     check(q->stringNote(s) == 67
               && std::abs(q->engine().fundamentalHz(s) / want - 1.0) < 1e-9,
           "a slide lands in tune");
+}
+
+// Every articulation with the rest of the hand: a slide after a rest, a
+// repeated note under Legato or Slide, the Damp hand over a line, chords
+// under the articulations that start below the note, Vibrato on an open
+// string's note.
+void testArticulationsTogether()
+{
+    const auto stringOf = [](const StratPerformer& p, int note) {
+        for (int k = 0; k < 6; ++k)
+            if (p.stringNote(k) == note)
+                return k;
+        return -1;
+    };
+    // The phrase played twice: Normal, then with `key` latched.
+    const auto both = [](int key, const auto& play) {
+        auto plain = makePerformer();
+        auto first = play(*plain);
+        auto styled = makePerformer();
+        styled->noteOn(0, key, 1);
+        return std::make_pair(std::move(first), play(*styled));
+    };
+    const auto db = [](double a, double b) { return 10.0 * std::log10(a / b); };
+
+    // A slide after the finger let go of the last note (a rest of 80 ms, as
+    // a phrase leaves): the release took that note down 26 to 30 dB, so
+    // the new note is picked where the finger rests and slides, up or down,
+    // to its fret on that string, sounding as a picked note does.
+    for (int to : {67, 59})
+    {
+        int line = -1, from = -1;
+        const auto [plain, slid] = both(27, [&](StratPerformer& p) {
+            p.noteOn(0, 62, 100);
+            render(p, 0.3);
+            line = stringOf(p, 62);
+            from = line >= 0 ? p.stringFret(line) : -1;
+            p.noteOff(0, 62);
+            render(p, 0.08);
+            p.noteOn(0, to, 100);
+            auto y = render(p, 0.6);
+            return std::make_tuple(std::move(y), stringOf(p, to), line);
+        });
+        const auto& [y0, s0, l0] = plain;
+        const auto& [y1, s1, l1] = slid;
+        std::printf("slide after a rest to %d: %+.1f dB against picking it\n", to,
+                    db(energy(y1, 0.35, 0.2), energy(y0, 0.35, 0.2)));
+        check(s1 == l1 && from > 0, "a slide after a rest stays on the line's string");
+        check(std::abs(db(energy(y1, 0.35, 0.2), energy(y0, 0.35, 0.2))) < 9.0,
+              "a slide after a rest sounds as a picked note does");
+    }
+
+    // A repeated note: no finger moves to the fret it is on, so Legato and
+    // Slide pick it again.
+    for (int key : {26, 27})
+    {
+        const auto [plain, styled] = both(key, [](StratPerformer& p) {
+            p.noteOn(0, 64, 100);
+            render(p, 0.2);
+            p.noteOff(0, 64);
+            render(p, 0.05);
+            p.noteOn(0, 64, 100);
+            return render(p, 0.2);
+        });
+        std::printf("repeated note under %s: %+.1f dB against picking it\n",
+                    key == 26 ? "Legato" : "Slide",
+                    db(energy(styled, 0.01, 0.1), energy(plain, 0.01, 0.1)));
+        check(db(energy(styled, 0.01, 0.1), energy(plain, 0.01, 0.1)) > -3.0,
+              "Legato and Slide pick a repeated note");
+    }
+
+    // Under the Damp hand nothing rings, a line included: Legato and Slide
+    // notes are muted strokes, as their notes are without the articulation.
+    for (int key : {26, 27})
+    {
+        const auto [plain, styled] = both(key, [](StratPerformer& p) {
+            p.noteOn(0, StratPerformer::dampKey, 100);
+            p.noteOn(0, 60, 100);
+            render(p, 0.2);
+            p.noteOff(0, 60);
+            p.noteOn(0, 62, 100);
+            return render(p, 0.3);
+        });
+        const auto ring = [](const std::vector<float>& y) {
+            return energy(y, 0.15, 0.1) / energy(y, 0.0, 0.05);
+        };
+        std::printf("Damp under %s: the second note keeps %.1f dB (%.1f dB without)\n",
+                    key == 26 ? "Legato" : "Slide", 10.0 * std::log10(ring(styled)),
+                    10.0 * std::log10(ring(plain)));
+        check(energy(styled, 0.0, 0.05) > 0.1 * energy(plain, 0.0, 0.05)
+                  && ring(styled) < 10.0 * ring(plain),
+              "the Damp hand mutes a Legato or Slide note as it mutes any");
+    }
+
+    // Bend, Half bend and Slide in start a single note below it. A chord
+    // keeps its shape and every note of it, a soloed string too, and so
+    // does a chord under Legato, which is struck.
+    for (int key : {30, 38, 36, 26})
+        for (int solo : {-1, 3})
+        {
+            auto p = makePerformer();
+            p->noteOn(0, key, 1);
+            if (solo >= 0)
+                p->noteOn(0, StratPerformer::firstSoloKey + solo, 100);
+            bool all = true;
+            for (int n : {40, 47, 52, 56, 59, 64})
+                p->noteOn(0, n, 96);
+            render(*p, 0.5);
+            for (int n : {40, 47, 52, 56, 59, 64})
+            {
+                all = all && stringOf(*p, n) >= 0;
+                p->noteOff(0, n);
+            }
+            for (int n : {45, 52, 57, 61, 64})
+                p->noteOn(0, n, 96);
+            render(*p, 0.5);
+            for (int n : {45, 52, 57, 61, 64})
+                all = all && stringOf(*p, n) >= 0;
+            if (!all)
+                std::printf("chord under key %d, solo %d, lost a note\n", key, solo);
+            check(all, "a chord under an articulation keeps every note");
+        }
+
+    // Vibrato needs a finger on the string: E4 alone goes to a fret, and
+    // an open chord keeps its open strings.
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 37, 1);
+        p->noteOn(0, 64, 100);
+        render(*p, 0.2);
+        const int s = stringOf(*p, 64);
+        check(s >= 0 && p->stringFret(s) > 0, "Vibrato plays an open string's note at a fret");
+        p->noteOff(0, 64);
+        render(*p, 0.2);
+        for (int n : {40, 47, 52, 56, 59, 64})
+            p->noteOn(0, n, 96);
+        render(*p, 0.3);
+        check(p->stringNote(0) == 40 && p->stringNote(5) == 64 && p->stringFret(5) == 0,
+              "Vibrato keeps an open chord's open strings");
+    }
 }
 
 void testHarmonics()
@@ -1596,49 +1737,25 @@ void testLookaheadAndEventInvariants()
               "striking a new fretted string does not snap a held string's vibrato pitch");
     }
 
-    // 6. Clean DI compressor and the output limiter: lifts single-note
-    // sustain, narrows the chord-to-single-note dynamic gap, and the limiter
-    // holds extreme +12 dB strums at its -0.5 dBFS ceiling.
+    // 6. The output limiter holds extreme +12 dB strums at its -0.5 dBFS
+    // ceiling, and lets them up to it.
     {
-        const auto playSingleAndChord = [](double comp, double outDb = 0.0) {
-            electry::StratControls controls;
-            controls.compressor = comp;
-            controls.outputDecibels = outDb;
-            // The velocity-127 chord crosses its strings 8 ms apart, as it
-            // did before the stroke's velocity set the pace: this measures
-            // the compressor, not the strum.
-            controls.strumSeconds = 0.008 * 127.0 / 77.0;
-            auto single = makePerformer();
-            single->setControls(controls);
-            single->noteOn(0, 64, 90);
-            const auto sOut = render(*single, 0.4);
-            double singleRms = std::sqrt(energy(sOut, 0.05, 0.3) / (0.3 * rate));
-
-            auto chord = makePerformer();
-            chord->setControls(controls);
-            for (int n : {40, 47, 52, 56, 59, 64})
-                chord->noteOn(0, n, 127);
-            const auto cOut = render(*chord, 0.4);
-            double chordRms = std::sqrt(energy(cOut, 0.05, 0.3) / (0.3 * rate));
-            float chordPeak = 0.0f;
-            for (float v : cOut)
-                chordPeak = std::max(chordPeak, std::abs(v));
-            return std::array<double, 3> {singleRms, chordRms, chordPeak};
-        };
-        const auto dry = playSingleAndChord(0.0);
-        const auto comp = playSingleAndChord(0.65);
-        const auto hot = playSingleAndChord(1.0, 12.0);
-        const double singleLiftDb = 20.0 * std::log10(comp[0] / dry[0]);
-        const double dryGapDb = 20.0 * std::log10(dry[1] / dry[0]);
-        const double compGapDb = 20.0 * std::log10(comp[1] / comp[0]);
-        std::printf("compressor: single-note sustain %+.2f dB, chord/single gap %.2f dB -> %.2f dB, "
-                    "+12 dB peak %.2f V\n",
-                    singleLiftDb, dryGapDb, compGapDb, hot[2]);
-        check(singleLiftDb > 1.8, "the clean DI compressor lifts single-note sustain");
-        check(compGapDb < dryGapDb - 1.5,
-              "the clean DI compressor narrows the chord-to-single-note dynamic spread");
-        check(hot[2] <= ceilingVolts, "the limiter keeps +12 dB 6-string strums at -0.5 dBFS");
-        check(hot[2] > 9.4, "and lets them up to it, past the shared limiter's own -1.5 dBFS");
+        electry::StratControls controls;
+        controls.outputDecibels = 12.0;
+        // The velocity-127 chord crosses its strings 8 ms apart, as it did
+        // before the stroke's velocity set the pace.
+        controls.strumSeconds = 0.008 * 127.0 / 77.0;
+        auto chord = makePerformer();
+        chord->setControls(controls);
+        for (int n : {40, 47, 52, 56, 59, 64})
+            chord->noteOn(0, n, 127);
+        const auto out = render(*chord, 0.4);
+        float peak = 0.0f;
+        for (float v : out)
+            peak = std::max(peak, std::abs(v));
+        std::printf("limiter: +12 dB strum peak %.2f V\n", peak);
+        check(peak <= ceilingVolts, "the limiter keeps +12 dB 6-string strums at -0.5 dBFS");
+        check(peak > 9.4, "and lets them up to it, past the shared limiter's own -1.5 dBFS");
     }
 
     // 7. Pick gauge (StratControls::pick) shapes plectrum stiffness and
@@ -2062,36 +2179,60 @@ double centsFrom(const std::vector<float>& x, double fs, double wanted)
     return at;
 }
 
-// Reason Studios' reviewers play any key of a piano. Every one from A0 to C8
-// that is not a keyswitch sounds at its own pitch, those past the guitar's
-// compass on its outer strings with the speaking length scaled to the key.
-void testEveryPianoKey()
+// A key sounds only where a guitar can play it (owner, 2026-12-01: "only
+// those physically possible", replacing 2.6.0's every piano key): 40 to 85 on
+// the frets at its own pitch, and above them a bend pushing the 21st fret up
+// (Bend to 87, Half bend to 86) or a harmonic up to 97, the octave over the
+// high E's 21st fret. Every other key, the keyswitches included, is silent.
+void testPlayableKeys()
 {
+    struct Latch
+    {
+        int key;          // the articulation's keyswitch, -1 none (Sustain)
+        int highest;      // the highest key it plays
+        double settled;   // when its pitch has settled, seconds
+        const char* name;
+    };
     for (const double fs : {44100.0, 48000.0, 96000.0})
-        for (int note = 21; note <= 108; ++note)
-        {
-            if (note >= 24 && note <= 38)
-                continue; // the keyswitches
-            auto p = std::make_unique<StratPerformer>();
-            p->prepare(fs);
-            p->noteOn(0, note, 100);
-            std::vector<float> x(static_cast<size_t>(0.4 * fs));
-            p->render(x.data(), static_cast<int>(x.size()));
-            float peak = 0.0f;
-            for (const float v : x)
-                peak = std::max(peak, std::abs(v));
-            const double wanted = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-            // A0's 27.5 Hz is too slow for 0.3 s to place it closer: read its
-            // fourth partial, which the string's stiffness barely moves.
-            const int partial = note < 40 ? 4 : 1;
-            const double cents = centsFrom(x, fs, partial * wanted);
-            if (peak < 0.02f || std::abs(cents) > 25.0)
+        for (const Latch& l : {Latch {-1, 85, 0.0, "fretted"}, Latch {28, 97, 0.0, "harmonic"},
+                               Latch {30, 87, 0.2, "bend"}, Latch {38, 86, 0.2, "half bend"}})
+            for (int note = 0; note < 128; ++note)
             {
-                std::printf("key %d at %.0f Hz: peak %.4f, %+.0f cents\n", note, fs,
-                            static_cast<double>(peak), cents);
-                check(false, "every piano key sounds at its own pitch");
+                // Each latch's own keys over 85 and the one past them; the
+                // rest once, fretted.
+                if (l.key >= 0 && (note <= 85 || note > l.highest + 1))
+                    continue;
+                auto p = std::make_unique<StratPerformer>();
+                p->prepare(fs);
+                if (l.key >= 0)
+                    p->noteOn(0, l.key, 100);
+                const bool plays = note >= 40 && note <= l.highest;
+                check(p->plays(note) == plays, "plays() says which keys sound");
+                p->noteOn(0, note, 100);
+                std::vector<float> x(static_cast<size_t>((0.4 + l.settled) * fs));
+                p->render(x.data(), static_cast<int>(x.size()));
+                float peak = 0.0f;
+                for (const float v : x)
+                    peak = std::max(peak, std::abs(v));
+                if (!plays)
+                {
+                    if (peak > 1e-4f)
+                    {
+                        std::printf("key %d at %.0f Hz, %s: peak %.5f\n", note, fs, l.name,
+                                    static_cast<double>(peak));
+                        check(false, "a key no guitar can play is silent");
+                    }
+                    continue;
+                }
+                const std::vector<float> tail(x.begin() + static_cast<std::ptrdiff_t>(l.settled * fs), x.end());
+                const double cents = centsFrom(tail, fs, 440.0 * std::pow(2.0, (note - 69) / 12.0));
+                if (peak < 0.02f || std::abs(cents) > 25.0)
+                {
+                    std::printf("key %d at %.0f Hz, %s: peak %.4f, %+.0f cents\n", note, fs, l.name,
+                                static_cast<double>(peak), cents);
+                    check(false, "every key a guitar can play sounds at its own pitch");
+                }
             }
-        }
 }
 
 // A host's master tune moves every string alike and leaves 0 untouched.
@@ -2281,7 +2422,7 @@ void testPickEdgeCases()
 {
     for (const bool up : {false, true})
         for (const bool useFingers : {false, true})
-            for (const int note : {85, 108})
+            for (const int note : {StratPerformer::highestNote})
             {
                 auto p = makePerformer();
                 auto c = p->controls();
@@ -2303,7 +2444,7 @@ void testPickEdgeCases()
                 const double wanted = 440.0 * std::pow(2.0, (note - 69) / 12.0);
                 const double cents = centsFrom(x, rate, wanted);
                 check(ok && peak > 0.01f && std::abs(cents) < 25.0,
-                      "high frets and extended upper keys stay in tune across stroke and finger modes");
+                      "the highest fret stays in tune across stroke and finger modes");
             }
 
     const auto playOpen = [](double gauge, bool useFingers) {
@@ -2403,9 +2544,9 @@ void testAllControlsAndKeyswitchesHaveSoundImpact()
               > 1e-4,
           "player noise has audible impact");
     check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.compressor = 1.0; return c; }()))
+                  renderControls([&] { auto c = base; c.amp.on = true; return c; }()))
               > 1e-3,
-          "compressor has audible impact");
+          "the amp has audible impact");
     check(rmsDiff(renderControls(base),
                   renderControls([&] { auto c = base; c.outputDecibels = -6.0; return c; }()))
               > 1e-3,
@@ -2594,41 +2735,37 @@ void testAllTonesTuned()
 {
     auto p = makePerformer();
     double worstKey = 0.0;
-    for (int note = 21; note <= 108; ++note)
+    for (int note = StratPerformer::lowestNote; note <= StratPerformer::highestNote; ++note)
     {
-        if (note >= 24 && note <= 38)
-            continue;
         p->reset();
         p->noteOn(0, note, 77);
-        const bool high = note > 85;
-        const auto y = render(*p, high ? 0.35 : 0.85);
+        const auto y = render(*p, 0.85);
         const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        const double err = std::abs(peakCentsFrom(y, rate, high ? 0.12 : 0.35, high ? 0.20 : 0.45, target));
+        const double err = std::abs(peakCentsFrom(y, rate, 0.35, 0.45, target));
         worstKey = std::max(worstKey, err);
     }
-    std::printf("all Strat piano keys (21..108) at ordinary velocity: %.2f cents worst\n", worstKey);
-    check(worstKey < 2.5, "every Strat piano key is accurately tuned");
+    std::printf("all Strat keys (40..85) at ordinary velocity: %.2f cents worst\n", worstKey);
+    check(worstKey < 2.5, "every Strat key is accurately tuned");
 
     auto tele = makePerformer();
     auto tc = tele->controls();
     tc.circuit.guitar = electry::StratCircuit::Guitar::tele;
     tele->setControls(tc);
     double worstTele = 0.0;
-    for (int note : {21, 39, 40, 45, 50, 55, 59, 64, 76, 85, 96, 108})
+    for (int note : {40, 45, 50, 55, 59, 64, 76, 85})
     {
         tele->reset();
         tele->noteOn(0, note, 77);
-        const bool high = note > 85;
-        const auto y = render(*tele, high ? 0.35 : 0.85);
+        const auto y = render(*tele, 0.85);
         const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        const double err = std::abs(peakCentsFrom(y, rate, high ? 0.12 : 0.35, high ? 0.20 : 0.45, target));
+        const double err = std::abs(peakCentsFrom(y, rate, 0.35, 0.45, target));
         worstTele = std::max(worstTele, err);
     }
-    std::printf("Telecaster piano sweep: %.2f cents worst\n", worstTele);
+    std::printf("Telecaster sweep: %.2f cents worst\n", worstTele);
     check(worstTele < 2.5, "Telecaster notes are accurately tuned");
 
     double worstHarm = 0.0;
-    for (int note = 40; note <= 98; ++note)
+    for (int note = StratPerformer::lowestNote; note <= StratPerformer::highestHarmonic; ++note)
     {
         p->reset();
         p->noteOn(0, 28, 100);
@@ -2638,7 +2775,7 @@ void testAllTonesTuned()
         const double err = std::abs(peakCentsFrom(y, rate, 0.22, 0.40, target));
         worstHarm = std::max(worstHarm, err);
     }
-    std::printf("untabbed harmonics (40..98): %.2f cents worst\n", worstHarm);
+    std::printf("untabbed harmonics (40..97): %.2f cents worst\n", worstHarm);
     check(worstHarm < 4.0, "every untabbed harmonic sounds within 4 cents of equal temperament");
 
     double worstPalm = 0.0;
@@ -2863,10 +3000,11 @@ int main()
     testRestingHand();
     testReleaseLift();
     testLegatoAndSlide();
+    testArticulationsTogether();
     testBackToBackLegato();
     testSoloStrings();
     testResetForgetsHeldKeys();
-    testEveryPianoKey();
+    testPlayableKeys();
     testMasterTune();
     testGestureKeys();
     testHarmonics();

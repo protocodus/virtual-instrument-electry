@@ -1,6 +1,7 @@
 #pragma once
 
 #include "OutputStage.h"
+#include "StratAmp.h"
 #include "StratEngine.h"
 
 #include <array>
@@ -18,7 +19,7 @@ struct StratControls
     double pick = 0.5;            // plectrum, 0 thin to 1 heavy
     double strumSeconds = 0.008;  // pick travel from one string to the next at an ordinary stroke, 0 to 0.040
     double releaseNoise = 0.5;    // finger-lift release noise, 0 silent to 1 full
-    double compressor = 0.0;      // clean DI studio compressor after the circuit, 0 off to 1 full
+    AmpSettings amp {};           // the amp the jack goes to; off, the jack is the output
     double outputDecibels = 0.0;  // -24 to +12
     // Play everything lookaheadSeconds late, so the fretting hand can reach
     // each note before it is picked: it lands on the fret, sliding along
@@ -32,16 +33,16 @@ struct StratControls
         return circuit == o.circuit && pickMetres == o.pickMetres && pick == o.pick
             && strumSeconds == o.strumSeconds && releaseNoise == o.releaseNoise
             && playerNoise == o.playerNoise
-            && compressor == o.compressor && outputDecibels == o.outputDecibels
+            && amp == o.amp && outputDecibels == o.outputDecibels
             && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead;
     }
 };
 
 // MIDI to a guitarist's hands. Notes 40 to 85 sound at concert pitch on the
-// six strings and 21 frets. The other keys of a piano, 21 to 23, 39 and 86 to
-// 108, are no guitar's: they sound at their own pitch on the outer strings,
-// the speaking length scaled to the key, picked afresh and outside the
-// hand's shapes. Keyswitches:
+// six strings and 21 frets, and a key no guitar can play is silent (owner,
+// 2026-12-01: only what is physically possible): Bend and Half bend push the
+// 21st fret up to 87 and 86, and Harmonic reaches 97, the octave harmonic
+// over the high E's 21st fret (plays()). Keyswitches:
 //   C1 to F#1 (24 to 30) latch Sustain (ordinary notes), Mute (a dead note),
 //     Hammer-on (and pull-off), Slide, Harmonic, Pinch harmonic and Bend
 //     (struck a whole tone low and bent up to the note);
@@ -84,8 +85,7 @@ public:
     static constexpr int lowestNote = 40;
     static constexpr int highestNote = 85;
     static constexpr int frets = 21;
-    static constexpr int lowestKey = 21;  // a piano's A0
-    static constexpr int highestKey = 108; // and its C8
+    static constexpr int highestHarmonic = highestNote + 12;
     static constexpr double lookaheadSeconds = 0.050;
     // The pick's travel from one string to the next on a stroke of this
     // velocity (the stroke's mean), for a Strum setting: StratPerformer.cpp.
@@ -123,11 +123,10 @@ public:
     static constexpr int firstSoloKey = 12;
     static constexpr int soloKeyEnd = firstSoloKey + StratEngine::stringCount; // one past the high E's
     static_assert(soloKeyEnd < firstArticulationKey, "the solo keys sit below the articulations");
-    static constexpr bool isPlayableKey(int note) noexcept
-    {
-        return note >= lowestKey && note <= highestKey
-            && (note < firstArticulationKey || note >= firstGestureKey + gestureCount);
-    }
+    static_assert(firstGestureKey + gestureCount <= lowestNote, "no keyswitch is a note");
+    // Whether a key sounds with what is latched now: lowestNote to
+    // highestNote fretted, and above them a bend or a harmonic.
+    bool plays(int note) const noexcept;
 
     StratPerformer();
     void prepare(double sampleRate);
@@ -151,6 +150,9 @@ public:
     void setMasterTune(double cents) noexcept;
     void allNotesOff() noexcept;
 
+    // Each side: the amp's microphones, or with the amp off the jack on both.
+    void render(float* left, float* right, int samples) noexcept;
+    // Both sides' mean; with the amp off, the jack.
     void render(float* out, int samples) noexcept;
     // What the output is delayed by: the lookahead's, when on, and the
     // output limiter's 2 ms.
@@ -197,8 +199,11 @@ private:
         double slideFrom = 0.0, slideTo = 0.0;
         std::int64_t slideStart = 0, slideLength = 0;
         std::uint64_t order = 0;
-        // Where a released note's finger rests on it, and since when.
+        // Where a released note's finger rests on it.
         double restFret = 0.0;
+        // When a hand stopped it: the fretting finger's release at the end
+        // of its lift, the Damp hand, a muted stroke. -1 not stopped.
+        std::int64_t stoppedAt = -1;
         double extraPressMetres = 0.0; // extra initial string stretch, relaxed after landing
         // The finger gliding along it to the next fret (lookahead).
         bool shifting = false;
@@ -243,7 +248,7 @@ private:
         double from = 0.0, to = 0.0; // shift: fingertip metres from the bridge
         std::int64_t length = 0;     // shift or press: samples
         double place = 1.0 / 3.0;    // press: where the fingertip lands
-        double slideFrets = 0.0;     // strike: frets it slides up after the pick
+        double slideFrets = 0.0;     // strike: frets it slides after the pick, down below 0
         double bendSemitones = 0.0;  // strike: how far the finger bends it up
     };
 
@@ -281,11 +286,16 @@ private:
     double releaseSeconds(int stringIndex, double force) const noexcept;
     void startStroke() noexcept;
     bool playOnSoundingString(const Pending& p) noexcept;
+    // The string of the latest line that reaches p's note, -1 none, and the
+    // fret its finger is on or rests at. ringing: only a line the finger has
+    // not stopped yet (StringState::stoppedAt).
+    int lineFor(const Pending& p, bool ringing, double& fret) const noexcept;
     bool playHarmonic(const Pending& p, double force) noexcept;
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
+    // style: the articulation the notes are played with.
     void assign(const Pending* notes, int count, const std::array<bool, 6>& held,
-                std::uint8_t soloMask, std::array<int, 6>& stringFor) const noexcept;
+                std::uint8_t soloMask, Articulation style, std::array<int, 6>& stringFor) const noexcept;
     void schedule(const Event& e) noexcept;
     void cancelEvents(int stringIndex, EventKind kind) noexcept;
     bool strikeQueued(int stringIndex) const noexcept;
@@ -332,13 +342,8 @@ private:
     }
     double sampleRate = 48000.0;
     double outputGain = 1.0;
-    protocodus::OutputStage<1> limiter;
-    double compressorTarget = 0.0;
-    double compressorMix = 0.0;
-    double compressorSmooth = 0.0;
-    double compressorAttack = 0.0;
-    double compressorRelease = 0.0;
-    double compressorEnvelope = 0.0;
+    StratAmp amp;
+    protocodus::OutputStage<2> limiter;
     Articulation latched = Articulation::sustain;
     Stroke strokes = Stroke::alternate;
     bool damping = false;

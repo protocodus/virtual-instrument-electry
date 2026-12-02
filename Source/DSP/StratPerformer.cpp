@@ -10,19 +10,8 @@ namespace
 constexpr double pi = 3.14159265358979323846;
 constexpr int openNote[StratEngine::stringCount] = {40, 45, 50, 55, 59, 64};
 
-bool inCompass(int note) noexcept
-{
-    return note >= StratPerformer::lowestNote && note <= StratPerformer::highestNote;
-}
-
-// A key past the compass has one string: the low E made longer or the high E
-// shorter.
 bool stringTakes(int s, int note) noexcept
 {
-    if (note < StratPerformer::lowestNote)
-        return s == 0;
-    if (note > StratPerformer::highestNote)
-        return s == StratEngine::stringCount - 1;
     return note >= openNote[s] && note - openNote[s] <= StratPerformer::frets;
 }
 constexpr double scale = StratString::scaleMetres;
@@ -413,20 +402,6 @@ constexpr double latchedVibratoSemitones = 0.34;
 constexpr double memberBendSemitones = 48.0;
 constexpr double maximumFingerBend = 4.0;
 
-// Clean DI optical/FET studio compressor after the guitar's passive circuit
-// and before the output trim: a 10 ms attack lets each note's initial pick
-// snap through before clamping the peak, a 120 ms release rides the sustain
-// without ripple on the low E (82.4 Hz), and a soft knee above 0.85 V (-21.4
-// dBFS at the interface) eases into a 3.6:1 ratio with automatic makeup gain
-// (up to +6.6 dB) so single-note lines and chords sit at a balanced DI level
-// with clean headroom.
-constexpr double compressorAttackSeconds = 0.010;
-constexpr double compressorReleaseSeconds = 0.120;
-constexpr double compressorSmoothSeconds = 0.005;
-constexpr double compressorThresholdVolts = 0.85;
-constexpr double compressorKneeWidth = 1.2;
-constexpr double compressorExponent = -0.72;
-constexpr double compressorMakeup = 1.15;
 // The host reads 10 V at the jack as full scale. The portfolio's look-ahead
 // peak limiter (OutputStage.h) holds the output at or under outputCeiling
 // there, with no distortion: the owner asked for headroom without clipping
@@ -440,7 +415,7 @@ constexpr double jackToHost = 0.1;
 // over its ceiling, so the signal goes through it that much lower and comes
 // back up.
 constexpr float jackToLimiter =
-    static_cast<float>(jackToHost * protocodus::OutputStage<1>::kCeiling / StratPerformer::outputCeiling);
+    static_cast<float>(jackToHost * protocodus::OutputStage<2>::kCeiling / StratPerformer::outputCeiling);
 
 // The string's wave impedance at standard tension, kg/s.
 double impedance(int s) noexcept
@@ -603,10 +578,8 @@ void StratPerformer::prepare(double rate)
     const double controlSeconds = static_cast<double>(StratEngine::controlPeriod) / sampleRate;
     pullRise = -std::expm1(-controlSeconds / 0.014);
     pullRelease = -std::expm1(-controlSeconds / 0.010);
-    compressorAttack = std::exp(-1.0 / (compressorAttackSeconds * rate));
-    compressorRelease = std::exp(-1.0 / (compressorReleaseSeconds * rate));
-    compressorSmooth = 1.0 - std::exp(-1.0 / (compressorSmoothSeconds * rate));
     guitar->prepare(rate);
+    amp.prepare(rate);
     limiter.Prepare(rate);
     reset();
     setControls(current);
@@ -615,6 +588,7 @@ void StratPerformer::prepare(double rate)
 void StratPerformer::reset() noexcept
 {
     guitar->reset();
+    amp.reset();
     limiter.Reset();
     guitar->setArm(0.0);
     armFrom = armTo = armNow = 0.0;
@@ -654,8 +628,6 @@ void StratPerformer::reset() noexcept
     pendingCount = eventCount = 0;
     delayedHead = delayedCount = 0;
     now = 0;
-    compressorEnvelope = 0.0;
-    compressorMix = compressorTarget;
     applyPalm();
 }
 
@@ -685,12 +657,9 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.strumSeconds = clamp(controls.strumSeconds, 0.0, 0.040);
     current.releaseNoise = clamp(controls.releaseNoise, 0.0, 1.0);
     current.playerNoise = clamp(controls.playerNoise, 0.0, 1.0);
-    current.compressor = clamp(controls.compressor, 0.0, 1.0);
     current.outputDecibels = clamp(controls.outputDecibels, -24.0, 12.0);
     guitar->setControls(current.circuit);
-    compressorTarget = current.compressor;
-    if (now == 0)
-        compressorMix = compressorTarget;
+    amp.setSettings(current.amp);
     outputGain = std::pow(10.0, current.outputDecibels / 20.0);
     applyPalm();
 }
@@ -875,9 +844,18 @@ void StratPerformer::playNoteOn(int channel, int note, int velocity, int stringI
         solo |= static_cast<std::uint8_t>(1u << (note - firstSoloKey));
         return;
     }
-    if (!isPlayableKey(note) || pendingCount >= maxPending)
+    if (!plays(note) || pendingCount >= maxPending)
         return;
     pending[static_cast<size_t>(pendingCount++)] = {note, channel & 15, velocity, stringIndex};
+}
+
+bool StratPerformer::plays(int note) const noexcept
+{
+    const int top = latched == Articulation::harmonic ? highestHarmonic
+        : latched == Articulation::bend              ? highestNote + bendFrets
+        : latched == Articulation::halfBend          ? highestNote + 1
+                                                     : highestNote;
+    return note >= lowestNote && note <= top;
 }
 
 void StratPerformer::noteOff(int channel, int note) noexcept
@@ -1000,6 +978,9 @@ void StratPerformer::release(int s) noexcept
     st.order = order;
     st.released = true;
     st.restFret = rest;
+    // By the end of the lift the finger has taken the note down 26 to 30 dB
+    // (liftSeconds): too little is left for a slide to carry.
+    st.stoppedAt = now + static_cast<std::int64_t>(lift * sampleRate);
     st.place = place;
     st.prepared = prepared;
     st.preparedDue = preparedDue;
@@ -1074,6 +1055,7 @@ void StratPerformer::dampStrings(bool down) noexcept
         st.bend = bent;
         st.order = order;
         st.handResting = true;
+        st.stoppedAt = now;
     }
 }
 
@@ -1258,9 +1240,8 @@ bool StratPerformer::strikeQueued(int stringIndex) const noexcept
     return false;
 }
 
-bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
+int StratPerformer::lineFor(const Pending& p, bool ringing, double& fret) const noexcept
 {
-    // The line continues on the string it is ringing on.
     const bool requestedString = p.string >= 0 && p.string < StratEngine::stringCount
         && p.note >= openNote[p.string] && p.note - openNote[p.string] <= frets;
     // The latest line among `mask`'s strings, -1 none.
@@ -1277,10 +1258,10 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
             // Sympathetic motion can make a string sound before a queued strum
             // has struck its owned note. That note cannot yet start a legato
             // line: fall back to picking the new note instead.
-            // A key past the compass is no place for a line to move from.
             const double at = st.note < 0 && st.released ? st.restFret : st.fret;
+            const bool stopped = st.stoppedAt >= 0 && now >= st.stoppedAt;
             if (st.order > latest && at >= 0.0 && at <= frets && !strikeQueued(k)
-                && guitar->isSounding(k))
+                && (!ringing || (!stopped && guitar->isSounding(k))))
             {
                 latest = st.order;
                 line = k;
@@ -1296,18 +1277,38 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
     if (!reaches(s))
         s = latestLine(0x3Fu);
     if (!reaches(s))
-        return false;
-    const int fret = p.note - openNote[s];
-
-    StringState& st = strings[static_cast<size_t>(s)];
+        return -1;
     // A key let go before this note, even in the same frame as a sequencer's
     // back-to-back notes, has already run release(): the finger came up off
     // its fret and st.fret reads 0. It still rests where it was (restFret),
     // and that is where the hammer, pull-off or slide starts. Reading 0 here
     // slid every such note up from the nut and took every pull-off for a
     // hammer-on from the open string.
+    const StringState& st = strings[static_cast<size_t>(s)];
+    fret = st.note < 0 && st.released ? st.restFret : st.fret;
+    return s;
+}
+
+bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
+{
+    // The line continues on the string it is ringing on. Under the Damp
+    // hand nothing rings: the note is a muted stroke like any other. A
+    // chord is struck, as two of its notes could take one line. A slide
+    // needs the string still ringing; a hammer-on sounds on a stopped string
+    // by its own impact (the hammer-on from nowhere).
+    if (damping || pendingCount > 1)
+        return false;
+    double from = 0.0;
+    const int s = lineFor(p, latched == Articulation::slide, from);
+    if (s < 0)
+        return false;
+    const int fret = p.note - openNote[s];
+    // No finger moves to the fret it is on: a repeated note is picked.
+    if (static_cast<double>(fret) == from)
+        return false;
+
+    StringState& st = strings[static_cast<size_t>(s)];
     const bool lifted = st.note < 0 && st.released;
-    const double from = lifted ? st.restFret : st.fret;
     cancelEvents(s, EventKind::letGo);
     cancelEvents(s, EventKind::liftTouch);
     cancelEvents(s, EventKind::leaveString);
@@ -1319,6 +1320,7 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
     st.strumHeld = false;
     st.released = false;
     st.handResting = false;
+    st.stoppedAt = -1;
     guitar->setDamper(s, 1, 0.0, 0.0);
     if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
     {
@@ -1505,7 +1507,8 @@ bool StratPerformer::playHarmonic(const Pending& p, double force) noexcept
 }
 
 void StratPerformer::assign(const Pending* notes, int count, const std::array<bool, 6>& held,
-                            std::uint8_t soloMask, std::array<int, 6>& stringFor) const noexcept
+                            std::uint8_t soloMask, Articulation style,
+                            std::array<int, 6>& stringFor) const noexcept
 {
     // A solo outweighs every preference of the hand's below (their sum over
     // six notes stays under 350), so a note leaves the soloed strings only
@@ -1542,8 +1545,6 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
         double c = held[static_cast<size_t>(s)] ? 20.0 : 0.0;
         if (((soloMask >> s) & 1u) == 0)
             c += offSolo;
-        if (!inCompass(note))
-            return c; // no shape of the hand's reaches it
         // A string asked for, if it can play the note, outweighs every
         // preference of the hand's.
         if (p.string >= 0 && p.string < StratEngine::stringCount && p.string != s
@@ -1556,6 +1557,11 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
         // for one a stretch away, C3 at the low E's 8th fret).
         if (preparedElsewhere(s, note))
             c += preparedBonus;
+        // Vibrato needs a finger on the string: a single note goes to a
+        // fret wherever one reaches it, as bends and slides do (startStroke).
+        // A chord keeps its open strings.
+        if (fret == 0 && style == Articulation::vibrato && placed == 1)
+            c += 50.0;
         if (fret == 0)
             return c + (hand <= 5.0 ? 0.0 : 3.0);
         const double low = hand - 1.0, high = hand + 3.0;
@@ -1663,6 +1669,12 @@ void StratPerformer::startStroke() noexcept
                                                        : 0;
     Pending notes[6];
     int wanted[6] {};
+    // How far each note comes up (down, below 0) to its fret after the pick.
+    int shift[6] {};
+    // A slide whose string no longer rings is picked where the finger rests
+    // and slides from there (the shift slide): the finger's release took the
+    // last note down 26 to 30 dB, and a slide carries only what rings.
+    bool picked[6] {};
     int count = 0;
     for (int i = 0; i < pendingCount; ++i)
     {
@@ -1676,14 +1688,34 @@ void StratPerformer::startStroke() noexcept
         {
             wanted[count] = p.note;
             notes[count] = p;
-            if (inCompass(p.note) && p.note - below >= lowestNote)
-                notes[count].note -= below;
+            // A bend reaches past the board, the 21st fret pushed up; a
+            // slide in stops at it.
+            const int reach = latched == Articulation::slideIn ? 0 : below;
+            if (p.note - below >= lowestNote && p.note <= highestNote + reach)
+                shift[count] = below;
+            double from = 0.0;
+            const int line = latched == Articulation::slide && pendingCount == 1 && !damping
+                ? lineFor(p, false, from)
+                : -1;
+            if (line >= 0 && from >= 1.0 && from != p.note - openNote[line])
+            {
+                notes[count].note = openNote[line] + static_cast<int>(std::lround(from));
+                notes[count].string = line;
+                shift[count] = p.note - notes[count].note;
+                picked[count] = true;
+            }
             ++count;
         }
     }
     pendingCount = 0;
     if (count == 0)
         return;
+    // A single note is placed where the hand starts, below it, so that the
+    // hand finds a fret to push or slide from. A chord keeps the shape of
+    // its notes, and each fretted string comes up to its note: placed by
+    // where they start, two notes could need one string and one was lost.
+    if (count == 1 && !picked[0])
+        notes[0].note -= shift[0];
     double velocity = 0.0;
     for (int i = 0; i < count; ++i)
         velocity += notes[i].velocity;
@@ -1693,7 +1725,7 @@ void StratPerformer::startStroke() noexcept
     std::array<bool, 6> held {};
     for (int s = 0; s < StratEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
-    assign(notes, count, held, solo, stringFor);
+    assign(notes, count, held, solo, latched, stringFor);
     int first = StratEngine::stringCount, last = -1;
     for (int i = 0; i < count; ++i)
         if (stringFor[static_cast<size_t>(i)] >= 0)
@@ -1712,9 +1744,13 @@ void StratPerformer::startStroke() noexcept
         // string and a slide one to glide. So a note the shift put on an
         // open string comes up from its first fret instead.
         const int target = wanted[i] - openNote[s];
-        const int rise = std::min(wanted[i] - notes[i].note, std::max(target - 1, 0));
+        // A shift slide goes on the string it was picked for, or not at all.
+        const bool shiftSlide = picked[i] && s == notes[i].string;
+        const int rise = shiftSlide ? shift[i]
+            : picked[i]             ? 0
+                                    : std::min(shift[i], std::max(target - 1, 0));
         const int fret = target - rise;
-        if (fret > frets && inCompass(wanted[i]))
+        if (fret > frets)
             continue;
         const bool dead = latched == Articulation::deadNote;
         StringState& st = strings[static_cast<size_t>(s)];
@@ -1743,7 +1779,7 @@ void StratPerformer::startStroke() noexcept
         e.touchWidth = dead ? fingerWidth : 0.0;
         e.pinch = latched == Articulation::pinch;
         e.pickOffset = strokePick;
-        e.slideFrets = latched == Articulation::slideIn ? rise : 0.0;
+        e.slideFrets = latched == Articulation::slideIn || shiftSlide ? rise : 0.0;
         e.bendSemitones
             = latched == Articulation::bend || latched == Articulation::halfBend ? rise : 0.0;
         // A later note can take a string before a slow strum reaches it.
@@ -1756,6 +1792,8 @@ void StratPerformer::startStroke() noexcept
         cancelEvents(s, EventKind::leaveString);
         st = StringState {};
         st.place = place;
+        if (dead || damping)
+            st.stoppedAt = now;
         st.note = wanted[i];
         st.channel = notes[i].channel;
         st.keyDown = true;
@@ -1887,7 +1925,7 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
         }
 
     std::array<int, 6> stringFor {};
-    assign(notes, count, held, soloMask, stringFor);
+    assign(notes, count, held, soloMask, style, stringFor);
     const auto fullPress = static_cast<std::int64_t>(pressSeconds * sampleRate);
     const auto minPress = static_cast<std::int64_t>(0.015 * sampleRate);
     const auto minShift = static_cast<std::int64_t>(0.008 * sampleRate);
@@ -2090,13 +2128,8 @@ void StratPerformer::runEvent(const Event& e) noexcept
             pickAt += fingerOffsetMetres;
         else if (upstroke)
             pickAt -= 0.0025;
-        // Past the board the speaking length can end before the pick: it keeps
-        // to the bridge's side of the middle, as a player's would; on high
-        // frets keep the strike safely inside the speaking length.
-        if (e.fret > frets)
-            pickAt = clamp(pickAt, 0.012, std::max(0.012, 0.45 * speaking));
-        else
-            pickAt = clamp(pickAt, 0.025, std::min(0.250, 0.85 * speaking));
+        // On high frets keep the strike safely inside the speaking length.
+        pickAt = clamp(pickAt, 0.025, std::min(0.250, 0.85 * speaking));
     }
     // Near the bridge saddle the string's transverse boundary stiffness is
     // higher so the pick slips off more crisply; over the neck it yields longer.
@@ -2140,7 +2173,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
                   pushRatio * force / (2.0 * impedance(s)), nextTiltOpposed(), heldShare,
                   contactStiffness, wrapScrapeScale);
-    if (e.slideFrets > 0.0 && !damping)
+    if (e.slideFrets != 0.0 && !damping)
     {
         st.slide = true;
         st.rubNewtons = rubForce(s, slideNewtons);
@@ -2148,7 +2181,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
         st.slideTo = e.fret + e.slideFrets;
         st.slideStart = now;
         st.slideLength = static_cast<std::int64_t>(
-            (slideBaseSeconds + slideSecondsPerFret * e.slideFrets) * sampleRate);
+            (slideBaseSeconds + slideSecondsPerFret * std::abs(e.slideFrets)) * sampleRate);
     }
     if (e.bendSemitones > 0.0 && !damping)
     {
@@ -2394,7 +2427,7 @@ void StratPerformer::controlUpdate() noexcept
     }
 }
 
-void StratPerformer::render(float* out, int samples) noexcept
+void StratPerformer::render(float* left, float* right, int samples) noexcept
 {
     if (pendingCount > 0)
         startStroke();
@@ -2430,50 +2463,35 @@ void StratPerformer::render(float* out, int samples) noexcept
             chunk = events[0].time - now;
         if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
             chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
-        guitar->process(out + done, static_cast<int>(chunk));
+        guitar->process(left + done, static_cast<int>(chunk));
+        amp.process(left + done, left + done, right + done, static_cast<int>(chunk));
         const double outGain = outputGain;
-        const double compTarget = compressorTarget;
         for (int i = 0; i < chunk; ++i)
         {
-            double v = out[done + i];
-            if (v != 0.0 || compressorEnvelope != 0.0 || compressorMix != compTarget)
-            {
-                if (compressorMix != compTarget)
-                {
-                    compressorMix += compressorSmooth * (compTarget - compressorMix);
-                    if (compTarget == 0.0 && compressorMix < 1e-5)
-                        compressorMix = 0.0;
-                    else if (compTarget == 1.0 && compressorMix > 1.0 - 1e-5)
-                        compressorMix = 1.0;
-                }
-                const double absV = scalarAbs(v);
-                const double coeff = absV > compressorEnvelope ? compressorAttack : compressorRelease;
-                compressorEnvelope = coeff * compressorEnvelope + (1.0 - coeff) * absV;
-                if (compressorEnvelope < 1e-30)
-                    compressorEnvelope = 0.0;
-                if (compressorMix > 0.0)
-                {
-                    double reduction = 1.0;
-                    const double over = compressorEnvelope / compressorThresholdVolts;
-                    if (over > 1.0)
-                    {
-                        const double t = clamp((over - 1.0) / compressorKneeWidth, 0.0, 1.0);
-                        const double knee = t * t * (3.0 - 2.0 * t);
-                        reduction = std::pow(over, compressorExponent * knee);
-                    }
-                    const double wetGain = reduction * (1.0 + compressorMakeup * compressorMix);
-                    v *= 1.0 + compressorMix * (wetGain - 1.0);
-                }
-                v *= outGain;
-            }
             // The limiter runs on every sample, silence included, so its
             // delay line stays one look-ahead long.
-            std::array<float, 1> frame {static_cast<float>(v) * jackToLimiter};
+            std::array<float, 2> frame {static_cast<float>(left[done + i] * outGain) * jackToLimiter,
+                                        static_cast<float>(right[done + i] * outGain) * jackToLimiter};
             limiter.Process(frame);
-            out[done + i] = frame[0] / jackToLimiter;
+            left[done + i] = frame[0] / jackToLimiter;
+            right[done + i] = frame[1] / jackToLimiter;
         }
         done += static_cast<int>(chunk);
         now += chunk;
+    }
+}
+
+void StratPerformer::render(float* out, int samples) noexcept
+{
+    // Both sides' mean, a piece at a time: with the amp off they are the
+    // jack's, the same to the bit.
+    std::array<float, 64> right {};
+    for (int done = 0; done < samples; done += static_cast<int>(right.size()))
+    {
+        const int n = samples - done < static_cast<int>(right.size()) ? samples - done : static_cast<int>(right.size());
+        render(out + done, right.data(), n);
+        for (int i = 0; i < n; ++i)
+            out[done + i] = 0.5f * (out[done + i] + right[static_cast<std::size_t>(i)]);
     }
 }
 
