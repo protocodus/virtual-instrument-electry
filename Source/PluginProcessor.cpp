@@ -240,6 +240,27 @@ float plainNumericValue (const juce::String& text)
     return text.retainCharacters ("0123456789.-").getFloatValue();
 }
 
+juce::String panText (float value, int)
+{
+    const int rounded = juce::roundToInt (value);
+    if (rounded == 0)
+        return "C";
+    return (rounded < 0 ? "L " : "R ") + juce::String (std::abs (rounded));
+}
+
+float panValue (const juce::String& text)
+{
+    const auto trimmed = text.trim().toUpperCase();
+    if (trimmed == "C" || trimmed == "CENTER" || trimmed == "CENTRE")
+        return 0.0f;
+    const float raw = text.retainCharacters ("0123456789.-").getFloatValue();
+    if (trimmed.startsWithChar ('L') && raw >= 0.0f)
+        return juce::jlimit (-100.0f, 100.0f, -raw);
+    if (trimmed.startsWithChar ('R') && raw >= 0.0f)
+        return juce::jlimit (-100.0f, 100.0f, raw);
+    return juce::jlimit (-100.0f, 100.0f, raw);
+}
+
 juce::AudioParameterFloatAttributes percentAttributes()
 {
     return juce::AudioParameterFloatAttributes()
@@ -314,12 +335,18 @@ ElectryAudioProcessor::ElectryAudioProcessor()
     parameterPointers.micLeftPosition  = parameters.getRawParameterValue (micLeftPosition);
     parameterPointers.micLeftDistance  = parameters.getRawParameterValue (micLeftDistance);
     parameterPointers.micLeftAngle     = parameters.getRawParameterValue (micLeftAngle);
+    parameterPointers.micLeftVolume    = parameters.getRawParameterValue (micLeftVolume);
+    parameterPointers.micLeftPan       = parameters.getRawParameterValue (micLeftPan);
+    parameterPointers.micLeftPhase     = parameters.getRawParameterValue (micLeftPhase);
 
     parameterPointers.micRightEnabled  = parameters.getRawParameterValue (micRightEnabled);
     parameterPointers.micRightType     = parameters.getRawParameterValue (micRightType);
     parameterPointers.micRightPosition = parameters.getRawParameterValue (micRightPosition);
     parameterPointers.micRightDistance = parameters.getRawParameterValue (micRightDistance);
     parameterPointers.micRightAngle    = parameters.getRawParameterValue (micRightAngle);
+    parameterPointers.micRightVolume   = parameters.getRawParameterValue (micRightVolume);
+    parameterPointers.micRightPan      = parameters.getRawParameterValue (micRightPan);
+    parameterPointers.micRightPhase    = parameters.getRawParameterValue (micRightPhase);
 
     parameterPointers.room             = parameters.getRawParameterValue (room);
 
@@ -385,7 +412,7 @@ ElectryAudioProcessor::createParameterLayout()
     using namespace electry::parameters;
     const electry::StratControls defaults {};
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> result;
-    result.reserve (34);
+    result.reserve (40);
 
     const auto addFloat = [&result] (const char* id, const char* name,
                                      juce::NormalisableRange<float> range,
@@ -496,6 +523,9 @@ ElectryAudioProcessor::createParameterLayout()
                              const char* posId, const char* posName,
                              const char* distId, const char* distName,
                              const char* angleId, const char* angleName,
+                             const char* volId, const char* volName,
+                             const char* panId, const char* panName,
+                             const char* phaseId, const char* phaseName,
                              const protocodus::dsp::rigs::MicPlacement& micDefaults)
     {
         result.push_back (std::make_unique<juce::AudioParameterBool> (
@@ -535,6 +565,24 @@ ElectryAudioProcessor::createParameterLayout()
                           return juce::String (juce::roundToInt (v)) + " deg";
                       })
                       .withValueFromStringFunction (plainNumericValue));
+
+        const float defaultVolDb = juce::jlimit (-24.0f, 6.0f,
+            static_cast<float> (20.0 * std::log10 (std::max (micDefaults.volume, 1.0e-4))));
+        addFloat (volId, volName, { -24.0f, 6.0f, 0.1f },
+                  defaultVolDb,
+                  juce::AudioParameterFloatAttributes()
+                      .withLabel ("dB")
+                      .withStringFromValueFunction (decibelsText)
+                      .withValueFromStringFunction (plainNumericValue));
+
+        addFloat (panId, panName, { -100.0f, 100.0f, 1.0f },
+                  static_cast<float> (micDefaults.pan * 100.0),
+                  juce::AudioParameterFloatAttributes()
+                      .withStringFromValueFunction (panText)
+                      .withValueFromStringFunction (panValue));
+
+        result.push_back (std::make_unique<juce::AudioParameterBool> (
+            juce::ParameterID { phaseId, 1 }, phaseName, micDefaults.phaseInvert));
     };
 
     addMic (micLeftEnabled, "Mic L enabled",
@@ -542,6 +590,9 @@ ElectryAudioProcessor::createParameterLayout()
             micLeftPosition, "Mic L position",
             micLeftDistance, "Mic L distance",
             micLeftAngle, "Mic L angle",
+            micLeftVolume, "Mic L volume",
+            micLeftPan, "Mic L pan",
+            micLeftPhase, "Mic L phase",
             defaults.amp.mics[0]);
 
     addMic (micRightEnabled, "Mic R enabled",
@@ -549,6 +600,9 @@ ElectryAudioProcessor::createParameterLayout()
             micRightPosition, "Mic R position",
             micRightDistance, "Mic R distance",
             micRightAngle, "Mic R angle",
+            micRightVolume, "Mic R volume",
+            micRightPan, "Mic R pan",
+            micRightPhase, "Mic R phase",
             defaults.amp.mics[1]);
 
     addPercent (room, "Room", static_cast<float> (defaults.amp.room));
@@ -924,6 +978,11 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.mics[0].position = 0.01 * valueOf (parameterPointers.micLeftPosition, 0.0f, 15.0f, 0.0f);
     next.amp.mics[0].distance = 0.01 * valueOf (parameterPointers.micLeftDistance, 1.0f, 100.0f, 3.0f);
     next.amp.mics[0].angle = degToRad * valueOf (parameterPointers.micLeftAngle, 0.0f, 90.0f, 0.0f);
+    next.amp.mics[0].volume = std::pow (10.0, static_cast<double> (
+        valueOf (parameterPointers.micLeftVolume, -24.0f, 6.0f, 0.0f)) / 20.0);
+    next.amp.mics[0].pan = static_cast<double> (
+        valueOf (parameterPointers.micLeftPan, -100.0f, 100.0f, -100.0f)) / 100.0;
+    next.amp.mics[0].phaseInvert = valueOf (parameterPointers.micLeftPhase, 0.0f, 1.0f, 0.0f) >= 0.5f;
 
     next.amp.mics[1].on = valueOf (parameterPointers.micRightEnabled, 0.0f, 1.0f, 1.0f) >= 0.5f;
     next.amp.mics[1].type = juce::jlimit (0, 7,
@@ -931,6 +990,11 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.mics[1].position = 0.01 * valueOf (parameterPointers.micRightPosition, 0.0f, 15.0f, 0.0f);
     next.amp.mics[1].distance = 0.01 * valueOf (parameterPointers.micRightDistance, 1.0f, 100.0f, 3.0f);
     next.amp.mics[1].angle = degToRad * valueOf (parameterPointers.micRightAngle, 0.0f, 90.0f, 0.0f);
+    next.amp.mics[1].volume = std::pow (10.0, static_cast<double> (
+        valueOf (parameterPointers.micRightVolume, -24.0f, 6.0f, 0.0f)) / 20.0);
+    next.amp.mics[1].pan = static_cast<double> (
+        valueOf (parameterPointers.micRightPan, -100.0f, 100.0f, 100.0f)) / 100.0;
+    next.amp.mics[1].phaseInvert = valueOf (parameterPointers.micRightPhase, 0.0f, 1.0f, 0.0f) >= 0.5f;
 
     next.amp.room = valueOf (parameterPointers.room, 0.0f, 1.0f, 1.0f);
 

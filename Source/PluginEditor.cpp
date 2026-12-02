@@ -247,8 +247,11 @@ void ElectryLookAndFeel::drawRotarySlider (juce::Graphics& graphics, int x, int 
     juce::Path track, value;
     track.addCentredArc (centre.x, centre.y, trackRadius, trackRadius, 0.0f,
                          rotaryStartAngle, rotaryEndAngle, true);
+    const bool bipolar = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0
+                      && std::abs (slider.getMinimum() + slider.getMaximum()) < 1.0e-3;
+    const auto arcStart = bipolar ? 0.5f * (rotaryStartAngle + rotaryEndAngle) : rotaryStartAngle;
     value.addCentredArc (centre.x, centre.y, trackRadius, trackRadius, 0.0f,
-                         rotaryStartAngle, angle, true);
+                         std::min (arcStart, angle), std::max (arcStart, angle), true);
     const juce::PathStrokeType arcStroke (1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
     graphics.setColour (colours::nickel.withAlpha (0.14f * opacity));
     graphics.strokePath (track, arcStroke);
@@ -1294,6 +1297,14 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     addAndMakeVisible (micLeftButton);
     micLeftEnableAttachment = std::make_unique<ButtonAttachment> (
         processor.parameters, electry::parameters::micLeftEnabled, micLeftButton);
+    micLeftPhaseButton.setComponentID (electry::parameters::micLeftPhase);
+    micLeftPhaseButton.setClickingTogglesState (true);
+    micLeftPhaseButton.setWantsKeyboardFocus (true);
+    micLeftPhaseButton.setTitle ("Mic L phase");
+    micLeftPhaseButton.setTooltip ("Invert left microphone phase (180 deg)");
+    addAndMakeVisible (micLeftPhaseButton);
+    micLeftPhaseAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::micLeftPhase, micLeftPhaseButton);
     setupMicBox (micLeftTypeBox, electry::parameters::micLeftType);
     micLeftTypeBox.setTitle ("Mic L type");
     micLeftTypeAttachment = std::make_unique<ComboBoxAttachment> (
@@ -1301,6 +1312,8 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     attachSlider (micLeftPosKnob, electry::parameters::micLeftPosition, 0.62f);
     attachSlider (micLeftDistKnob, electry::parameters::micLeftDistance, 0.62f);
     attachSlider (micLeftAngleKnob, electry::parameters::micLeftAngle, 0.62f);
+    attachSlider (micLeftPanKnob, electry::parameters::micLeftPan, 0.62f);
+    attachSlider (micLeftVolKnob, electry::parameters::micLeftVolume, 0.62f);
 
     micRightButton.setComponentID (electry::parameters::micRightEnabled);
     micRightButton.setClickingTogglesState (true);
@@ -1309,6 +1322,14 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     addAndMakeVisible (micRightButton);
     micRightEnableAttachment = std::make_unique<ButtonAttachment> (
         processor.parameters, electry::parameters::micRightEnabled, micRightButton);
+    micRightPhaseButton.setComponentID (electry::parameters::micRightPhase);
+    micRightPhaseButton.setClickingTogglesState (true);
+    micRightPhaseButton.setWantsKeyboardFocus (true);
+    micRightPhaseButton.setTitle ("Mic R phase");
+    micRightPhaseButton.setTooltip ("Invert right microphone phase (180 deg)");
+    addAndMakeVisible (micRightPhaseButton);
+    micRightPhaseAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::micRightPhase, micRightPhaseButton);
     setupMicBox (micRightTypeBox, electry::parameters::micRightType);
     micRightTypeBox.setTitle ("Mic R type");
     micRightTypeAttachment = std::make_unique<ComboBoxAttachment> (
@@ -1316,6 +1337,8 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     attachSlider (micRightPosKnob, electry::parameters::micRightPosition, 0.62f);
     attachSlider (micRightDistKnob, electry::parameters::micRightDistance, 0.62f);
     attachSlider (micRightAngleKnob, electry::parameters::micRightAngle, 0.62f);
+    attachSlider (micRightPanKnob, electry::parameters::micRightPan, 0.62f);
+    attachSlider (micRightVolKnob, electry::parameters::micRightVolume, 0.62f);
 
     attachSlider (roomKnob, electry::parameters::room, 0.88f);
 
@@ -1377,12 +1400,16 @@ void ElectryAudioProcessorEditor::syncUiState()
     for (auto* k : { &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
                      &ampPresenceKnob, &ampMasterKnob,
                      &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob,
+                     &micLeftPanKnob, &micLeftVolKnob,
                      &micRightPosKnob, &micRightDistKnob, &micRightAngleKnob,
+                     &micRightPanKnob, &micRightVolKnob,
                      &roomKnob })
         k->setEnabled (ampOn);
     micLeftButton.setEnabled (ampOn);
+    micLeftPhaseButton.setEnabled (ampOn);
     micLeftTypeBox.setEnabled (ampOn);
     micRightButton.setEnabled (ampOn);
+    micRightPhaseButton.setEnabled (ampOn);
     micRightTypeBox.setEnabled (ampOn);
 
     const int strokeIdx = electryProcessor.getCurrentStrokeIndex();
@@ -1559,22 +1586,25 @@ void ElectryAudioProcessorEditor::resized()
     roomBounds = band2b;
 
     const auto layoutMic = [] (juce::Rectangle<int> box, ElectryTextButton& onBtn,
-                               juce::ComboBox& typeBox,
-                               ElectryKnob& posK, ElectryKnob& distK, ElectryKnob& angleK)
+                               ElectryTextButton& phaseBtn, juce::ComboBox& typeBox,
+                               ElectryKnob& posK, ElectryKnob& distK, ElectryKnob& angleK,
+                               ElectryKnob& panK, ElectryKnob& volK)
     {
         auto inner = box.reduced (10, 6);
         inner.removeFromTop (22);
         auto top = inner.removeFromTop (24);
-        onBtn.setBounds (top.removeFromLeft (68));
+        onBtn.setBounds (top.removeFromLeft (58));
+        top.removeFromLeft (6);
+        phaseBtn.setBounds (top.removeFromLeft (40));
         top.removeFromLeft (8);
         typeBox.setBounds (top);
         inner.removeFromTop (4);
-        layoutKnobRow (inner, { &posK, &distK, &angleK }, 12, 82, 120);
+        layoutKnobRow (inner, { &posK, &distK, &angleK, &panK, &volK }, 6, 70, 88);
     };
-    layoutMic (micLeftBounds, micLeftButton, micLeftTypeBox,
-               micLeftPosKnob, micLeftDistKnob, micLeftAngleKnob);
-    layoutMic (micRightBounds, micRightButton, micRightTypeBox,
-               micRightPosKnob, micRightDistKnob, micRightAngleKnob);
+    layoutMic (micLeftBounds, micLeftButton, micLeftPhaseButton, micLeftTypeBox,
+               micLeftPosKnob, micLeftDistKnob, micLeftAngleKnob, micLeftPanKnob, micLeftVolKnob);
+    layoutMic (micRightBounds, micRightButton, micRightPhaseButton, micRightTypeBox,
+               micRightPosKnob, micRightDistKnob, micRightAngleKnob, micRightPanKnob, micRightVolKnob);
 
     {
         auto inner = roomBounds.reduced (10, 6);

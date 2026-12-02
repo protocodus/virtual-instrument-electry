@@ -40,12 +40,18 @@ inline constexpr auto micLeftType      = "micLeftType";
 inline constexpr auto micLeftPosition  = "micLeftPosition";
 inline constexpr auto micLeftDistance  = "micLeftDistance";
 inline constexpr auto micLeftAngle     = "micLeftAngle";
+inline constexpr auto micLeftVolume    = "micLeftVolume";
+inline constexpr auto micLeftPan       = "micLeftPan";
+inline constexpr auto micLeftPhase     = "micLeftPhase";
 
 inline constexpr auto micRightEnabled  = "micRightEnabled";
 inline constexpr auto micRightType     = "micRightType";
 inline constexpr auto micRightPosition = "micRightPosition";
 inline constexpr auto micRightDistance = "micRightDistance";
 inline constexpr auto micRightAngle    = "micRightAngle";
+inline constexpr auto micRightVolume   = "micRightVolume";
+inline constexpr auto micRightPan      = "micRightPan";
+inline constexpr auto micRightPhase    = "micRightPhase";
 
 inline constexpr auto room             = "room";
 } // namespace electry::parameters
@@ -181,12 +187,18 @@ private:
         std::atomic<float>* micLeftPosition = nullptr;
         std::atomic<float>* micLeftDistance = nullptr;
         std::atomic<float>* micLeftAngle = nullptr;
+        std::atomic<float>* micLeftVolume = nullptr;
+        std::atomic<float>* micLeftPan = nullptr;
+        std::atomic<float>* micLeftPhase = nullptr;
 
         std::atomic<float>* micRightEnabled = nullptr;
         std::atomic<float>* micRightType = nullptr;
         std::atomic<float>* micRightPosition = nullptr;
         std::atomic<float>* micRightDistance = nullptr;
         std::atomic<float>* micRightAngle = nullptr;
+        std::atomic<float>* micRightVolume = nullptr;
+        std::atomic<float>* micRightPan = nullptr;
+        std::atomic<float>* micRightPhase = nullptr;
 
         std::atomic<float>* room = nullptr;
     } parameterPointers;

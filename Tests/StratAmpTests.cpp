@@ -277,6 +277,44 @@ void KnobAutomationStaysSmooth()
     check(finite(baseline) && worstJump <= std::max(0.15, 2.5 * refStep),
           "sweeping amp knobs stays bounded and step-free");
 }
+void MicVolumePanAndPhase()
+{
+    StratControls base = withAmp();
+    base.amp.mics[0] = {true, 5, 0.0, 0.03, 0.0, 1.0, 0.0, false};
+    base.amp.mics[1] = {false, 5, 0.0, 0.03, 0.0, 1.0, 0.0, false};
+    base.amp.room = 0.0;
+
+    auto runPair = [&](const StratControls& c) {
+        auto p = makePerformer(c);
+        render(*p, 0.15);
+        strum(*p);
+        return render(*p, 0.4);
+    };
+
+    const Stereo center = runPair(base);
+    double centerDiff = 0.0;
+    for (size_t i = 0; i < center.left.size(); ++i)
+        centerDiff = std::max(centerDiff, std::abs(static_cast<double>(center.left[i]) - center.right[i]));
+    check(centerDiff < 1e-6, "centered single mic feeds both channels equally");
+
+    StratControls panLeft = base;
+    panLeft.amp.mics[0].pan = -1.0;
+    const Stereo leftOnly = runPair(panLeft);
+    check(rms(leftOnly.left, 0, leftOnly.left.size()) > 0.02
+              && rms(leftOnly.right, 0, leftOnly.right.size()) == 0.0,
+          "hard-left mic pan silences right channel");
+
+    StratControls quiet = panLeft;
+    quiet.amp.mics[0].volume = 0.5;
+    const Stereo halfOut = runPair(quiet);
+    const double ratio = rms(halfOut.left, 0, halfOut.left.size()) / rms(leftOnly.left, 0, leftOnly.left.size());
+    check(std::abs(ratio - 0.5) < 0.02, "mic volume 0.5 scales output by -6 dB");
+
+    StratControls canceled = base;
+    canceled.amp.mics[1] = {true, 5, 0.0, 0.03, 0.0, 1.0, 0.0, true};
+    const Stereo nulled = runPair(canceled);
+    check(rms(nulled.left, 0, nulled.left.size()) < 1e-4, "identical centered mics with one phase-inverted cancel");
+}
 } // namespace
 
 int main()
@@ -289,6 +327,7 @@ int main()
     RoomIsAShare();
     AmpHearsAStrat();
     KnobAutomationStaysSmooth();
+    MicVolumePanAndPhase();
     if (failures > 0)
     {
         std::printf("Electry.StratAmp: %d check(s) failed\n", failures);

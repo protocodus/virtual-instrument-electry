@@ -14,7 +14,10 @@ struct AmpSettings
     bool on = false;
     protocodus::dsp::rigs::AmpControls controls {};
     protocodus::dsp::rigs::Cabinet cabinet = protocodus::dsp::rigs::Cabinet::OpenCombo;
-    std::array<protocodus::dsp::rigs::MicPlacement, 2> mics {}; // left, right
+    std::array<protocodus::dsp::rigs::MicPlacement, 2> mics {{
+        {true, 5, 0.0, 0.03, 0.0, 1.0, -1.0, false},
+        {true, 5, 0.0, 0.03, 0.0, 1.0,  1.0, false}
+    }}; // left, right
     double room = 1.0;
 
     bool operator==(const AmpSettings& o) const noexcept;

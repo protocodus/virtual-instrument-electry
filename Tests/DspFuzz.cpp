@@ -92,6 +92,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                     m.position = finiteOrDefault(input.Scalar(), 0.0);
                     m.distance = finiteOrDefault(input.Scalar(), 0.03);
                     m.angle = finiteOrDefault(input.Scalar(), 0.0);
+                    m.volume = finiteOrDefault(input.Scalar(), 1.0);
+                    m.pan = finiteOrDefault(input.Scalar(), 0.0);
+                    m.phaseInvert = (input.Byte() & 2u) != 0;
                 }
                 performer->setControls(controls);
                 break;

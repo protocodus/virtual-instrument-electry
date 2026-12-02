@@ -14,7 +14,8 @@ template<class T> T clampValue(T value, T low, T high) noexcept
 bool sameMic(const rigs::MicPlacement& a, const rigs::MicPlacement& b) noexcept
 {
     return a.on == b.on && a.type == b.type && a.position == b.position && a.distance == b.distance
-        && a.angle == b.angle;
+        && a.angle == b.angle && a.volume == b.volume && a.pan == b.pan
+        && a.phaseInvert == b.phaseInvert;
 }
 
 bool sameControls(const rigs::AmpControls& a, const rigs::AmpControls& b) noexcept

@@ -90,7 +90,9 @@ public:
 
         if (is({ "Amp channel", "Gain", "Bass", "Middle", "Treble", "Presence", "Cabinet",
                  "Mic L type", "Mic L position", "Mic L distance", "Mic L angle",
+                 "Mic L volume", "Mic L pan", "Mic L phase",
                  "Mic R type", "Mic R position", "Mic R distance", "Mic R angle",
+                 "Mic R volume", "Mic R pan", "Mic R phase",
                  "Room" }))
         {
             if (name == "Amp enabled" || value >= 0.0f)

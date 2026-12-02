@@ -249,16 +249,22 @@ private:
 
     // Microphones & Room
     ElectryTextButton micLeftButton { "MIC L" };
+    ElectryTextButton micLeftPhaseButton { juce::CharPointer_UTF8 ("\xc3\x98") };
     juce::ComboBox micLeftTypeBox;
-    ElectryKnob micLeftPosKnob { "POS L" };
-    ElectryKnob micLeftDistKnob { "DIST L" };
-    ElectryKnob micLeftAngleKnob { "ANGLE L" };
+    ElectryKnob micLeftPosKnob { "POS" };
+    ElectryKnob micLeftDistKnob { "DIST" };
+    ElectryKnob micLeftAngleKnob { "ANGLE" };
+    ElectryKnob micLeftPanKnob { "PAN" };
+    ElectryKnob micLeftVolKnob { "VOL" };
 
     ElectryTextButton micRightButton { "MIC R" };
+    ElectryTextButton micRightPhaseButton { juce::CharPointer_UTF8 ("\xc3\x98") };
     juce::ComboBox micRightTypeBox;
-    ElectryKnob micRightPosKnob { "POS R" };
-    ElectryKnob micRightDistKnob { "DIST R" };
-    ElectryKnob micRightAngleKnob { "ANGLE R" };
+    ElectryKnob micRightPosKnob { "POS" };
+    ElectryKnob micRightDistKnob { "DIST" };
+    ElectryKnob micRightAngleKnob { "ANGLE" };
+    ElectryKnob micRightPanKnob { "PAN" };
+    ElectryKnob micRightVolKnob { "VOL" };
 
     ElectryKnob roomKnob { "ROOM" };
 
@@ -273,7 +279,9 @@ private:
     std::unique_ptr<ButtonAttachment> lookaheadAttachment;
     std::unique_ptr<ButtonAttachment> ampEnableAttachment;
     std::unique_ptr<ButtonAttachment> micLeftEnableAttachment;
+    std::unique_ptr<ButtonAttachment> micLeftPhaseAttachment;
     std::unique_ptr<ButtonAttachment> micRightEnableAttachment;
+    std::unique_ptr<ButtonAttachment> micRightPhaseAttachment;
     std::unique_ptr<ComboBoxAttachment> micLeftTypeAttachment;
     std::unique_ptr<ComboBoxAttachment> micRightTypeAttachment;
     std::vector<std::unique_ptr<SliderAttachment>> sliderAttachments;

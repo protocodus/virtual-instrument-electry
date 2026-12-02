@@ -34,7 +34,7 @@ struct ParameterExpectation
     float tolerance;
 };
 
-constexpr std::array<ParameterExpectation, 34> expectedParameters {{
+constexpr std::array<ParameterExpectation, 40> expectedParameters {{
     { electry::parameters::guitar,           0.0f,   1.0e-5f },
     { electry::parameters::pickupSelector,   4.0f,   1.0e-5f },
     { electry::parameters::telePickup,       0.0f,   1.0e-5f },
@@ -63,11 +63,17 @@ constexpr std::array<ParameterExpectation, 34> expectedParameters {{
     { electry::parameters::micLeftPosition,  0.0f,   1.0e-5f },
     { electry::parameters::micLeftDistance,  3.0f,   1.0e-4f },
     { electry::parameters::micLeftAngle,     0.0f,   1.0e-4f },
+    { electry::parameters::micLeftVolume,    0.0f,   1.0e-4f },
+    { electry::parameters::micLeftPan,    -100.0f,   1.0e-4f },
+    { electry::parameters::micLeftPhase,     0.0f,   1.0e-5f },
     { electry::parameters::micRightEnabled,  1.0f,   1.0e-5f },
     { electry::parameters::micRightType,     5.0f,   1.0e-5f },
     { electry::parameters::micRightPosition, 0.0f,   1.0e-5f },
     { electry::parameters::micRightDistance, 3.0f,   1.0e-4f },
     { electry::parameters::micRightAngle,    0.0f,   1.0e-4f },
+    { electry::parameters::micRightVolume,   0.0f,   1.0e-4f },
+    { electry::parameters::micRightPan,    100.0f,   1.0e-4f },
+    { electry::parameters::micRightPhase,    0.0f,   1.0e-5f },
     { electry::parameters::room,             1.0f,   1.0e-5f },
 }};
 
@@ -155,7 +161,7 @@ void testParameterLayoutAndDefaults()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
     expect (p->getParameters().size() == static_cast<int> (expectedParameters.size()),
-            "processor does not expose exact 34 APVTS parameters");
+            "processor does not expose exact 40 APVTS parameters");
 
     std::set<std::string> uniqueIds;
     for (std::size_t i = 0; i < expectedParameters.size(); ++i)
@@ -216,6 +222,10 @@ void testFactoryProgramsAndFormatting()
     checkText (electry::parameters::strum, 8.0f, "8.0 ms");
     checkText (electry::parameters::output, 6.0f, "+6.0 dB");
     checkText (electry::parameters::micLeftAngle, 45.0f, "45 deg");
+    checkText (electry::parameters::micLeftVolume, -6.0f, "-6.0 dB");
+    checkText (electry::parameters::micLeftPan, -50.0f, "L 50");
+    checkText (electry::parameters::micLeftPan, 0.0f, "C");
+    checkText (electry::parameters::micRightPan, 75.0f, "R 75");
     checkText (electry::parameters::room, 1.0f, "100%");
 }
 
@@ -353,7 +363,7 @@ void testEditorRenderingAndSnapshot()
             expect (editor->getLocalBounds().contains (child->getBounds()),
                     "child escaped editor bounds: " + child->getName().toStdString());
     }
-    expect (knobs.size() == 22u, "expected 22 knob controls, got " + std::to_string (knobs.size()));
+    expect (knobs.size() == 26u, "expected 26 knob controls, got " + std::to_string (knobs.size()));
 
     for (std::size_t i = 0; i < knobs.size(); ++i)
     {
