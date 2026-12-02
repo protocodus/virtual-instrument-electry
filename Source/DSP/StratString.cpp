@@ -389,6 +389,23 @@ void StratString::reset() noexcept
     historySquares = 0.0;
     historyLength = recountCountdown = 0;
     lifted = false;
+    fingerEnd = 0.0f;
+    fretContact = 1.0f;
+    fretContactStep = 0.0f;
+    fretContactRamp = 0;
+    activeFretReflect = -1.0f;
+    activeNeckCoupling = 1.0f;
+    openJoinPending = false;
+    openJoinWaitRemaining = 0;
+    openJoinFadeRemaining = 0;
+    openJoinFadeLength = 0;
+    openJoinDrainRemaining = 0;
+    openJoinTension = 1.0;
+    for (Damper& d : dampers)
+    {
+        d.absorption = d.targetAbsorption = d.absorptionStep = 0.0f;
+        d.absorptionRamp = 0;
+    }
     fingerActive = false;
     rubSpeed = rubTarget = rubStep = rubNewtons = 0.0f;
     rubRemaining = 0;
@@ -401,8 +418,34 @@ void StratString::reset() noexcept
 void StratString::setFingerEnd(double kilogramsPerSecond) noexcept
 {
     const double z = characteristicImpedance;
-    lifted = kilogramsPerSecond > 0.0;
-    fingerEnd = lifted ? static_cast<float>((kilogramsPerSecond - z) / (kilogramsPerSecond + z)) : 0.0f;
+    const bool nextLifted = kilogramsPerSecond > 0.0;
+    if (nextLifted)
+    {
+        openJoinPending = false;
+        openJoinWaitRemaining = 0;
+        openJoinFadeRemaining = 0;
+        openJoinDrainRemaining = 0;
+        lifted = true;
+        fingerEnd = static_cast<float>((kilogramsPerSecond - z) / (kilogramsPerSecond + z));
+        // Ramp off the rigid fret/neck termination over ~2.5 ms so releasing a
+        // fretted note does not inject a 1-sample reflection step click.
+        fretContactRamp = tuned ? std::max(1, static_cast<int>(0.0025 * sampleRate)) : 0;
+        fretContactStep = fretContactRamp > 0 ? -fretContact / static_cast<float>(fretContactRamp) : 0.0f;
+        if (fretContactRamp == 0)
+            fretContact = 0.0f;
+    }
+    else
+    {
+        lifted = false;
+        fingerEnd = 0.0f;
+        fretContact = 1.0f;
+        fretContactStep = 0.0f;
+        fretContactRamp = 0;
+        openJoinPending = false;
+        openJoinWaitRemaining = 0;
+        openJoinFadeRemaining = 0;
+        openJoinDrainRemaining = 0;
+    }
 }
 
 void StratString::designLoss(double share) noexcept
@@ -601,6 +644,39 @@ double StratString::fretMetres(double fret) const noexcept
 
 void StratString::setTuning(double newFret, double tensionRatio, bool glide) noexcept
 {
+    // Leaving a lifted fretted note for the open string must drain the fretted
+    // loop smoothly through an impedance-matched boundary before joining the
+    // open rail, avoiding a 1-sample step click across the rail.
+    if (tuned && !glide && lifted && newFret == 0.0 && fret > 0.0)
+    {
+        openJoinTension = tensionRatio;
+        if (!openJoinPending)
+        {
+            openJoinPending = true;
+            fretContactRamp = 0;
+            fretContact = 0.0f;
+            openJoinWaitRemaining = dampers[1].targetAbsorption > 0.0f
+                ? static_cast<int>(0.080 * sampleRate)
+                : 0;
+            openJoinFadeLength = std::max(1, static_cast<int>(0.0025 * sampleRate));
+            openJoinFadeRemaining = openJoinFadeLength;
+            openJoinDrainRemaining = openJoinFadeLength + static_cast<int>(std::ceil(loopDelay)) + 16;
+        }
+        return;
+    }
+    if (openJoinPending)
+    {
+        openJoinPending = false;
+        openJoinWaitRemaining = 0;
+        openJoinFadeRemaining = 0;
+        openJoinDrainRemaining = 0;
+        lifted = false;
+        fingerEnd = 0.0f;
+        fretContact = 1.0f;
+        fretContactStep = 0.0f;
+        fretContactRamp = 0;
+    }
+
     // StratEngine restates every string's tuning whenever the bridge moves,
     // which a bend on any one string does each control period. Asked again
     // for what it last set, once its ramp has finished and its rails stand
@@ -751,14 +827,29 @@ void StratString::setTaps(const std::array<double, tapCount>& metresFromBridge) 
 }
 
 void StratString::setDamper(int damper, double metresFromBridge, double kilogramsPerSecond,
-                            double widthMetres) noexcept
+                            double widthMetres, double rampSeconds) noexcept
 {
     if (damper < 0 || damper >= damperCount)
         return;
-    dampers[static_cast<size_t>(damper)].metres = metresFromBridge;
-    dampers[static_cast<size_t>(damper)].resistance = kilogramsPerSecond;
-    dampers[static_cast<size_t>(damper)].width = widthMetres;
-    placeDampers();
+    Damper& d = dampers[static_cast<size_t>(damper)];
+    d.metres = metresFromBridge;
+    d.resistance = kilogramsPerSecond;
+    d.width = widthMetres;
+    if (rampSeconds > 0.0 && tuned)
+    {
+        const float before = d.absorption;
+        placeDampers();
+        const int steps = std::max(1, static_cast<int>(rampSeconds * sampleRate));
+        d.absorption = before;
+        d.absorptionRamp = steps;
+        d.absorptionStep = (d.targetAbsorption - before) / static_cast<float>(steps);
+    }
+    else
+    {
+        d.absorptionRamp = 0;
+        placeDampers();
+        d.absorption = d.targetAbsorption;
+    }
     if (damper == 0 && tuned)
         updateDamperTuning();
 }
@@ -913,7 +1004,9 @@ void StratString::placeDampers(double lastUsable) noexcept
                 }
                 r *= sampled > 0.0 ? spread / sampled : 1.0;
             }
-            d.absorption = static_cast<float>(r / (2.0 + r));
+            d.targetAbsorption = static_cast<float>(r / (2.0 + r));
+            if (d.absorptionRamp == 0)
+                d.absorption = d.targetAbsorption;
             continue;
         }
         d.position = static_cast<int>(std::lround(at));
@@ -968,7 +1061,9 @@ void StratString::placeDampers(double lastUsable) noexcept
         // adjacent notes differently merely because the grid moves.
         const double near = 1.0 - static_cast<double>(d.next);
         const double share = near * near + static_cast<double>(d.next) * d.next;
-        d.absorption = r > 0.0 ? static_cast<float>(r / (2.0 + r * share)) : 0.0f;
+        d.targetAbsorption = r > 0.0 ? static_cast<float>(r / (2.0 + r * share)) : 0.0f;
+        if (d.absorptionRamp == 0)
+            d.absorption = d.targetAbsorption;
     }
 }
 
@@ -1047,6 +1142,8 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
                         double contactStiffnessNewtonsPerMetre,
                         double wrapScrapeScale) noexcept
 {
+    if (openJoinPending)
+        finishOpenJoin();
     activeContactStiffness = contactStiffnessNewtonsPerMetre > 0.0
         ? contactStiffnessNewtonsPerMetre
         : contactStiffness;
@@ -1506,16 +1603,78 @@ float StratNeck::move(float push, float load) noexcept
     return v;
 }
 
+void StratString::finishOpenJoin() noexcept
+{
+    openJoinPending = false;
+    openJoinWaitRemaining = 0;
+    openJoinFadeRemaining = 0;
+    openJoinDrainRemaining = 0;
+    lifted = false;
+    fingerEnd = 0.0f;
+    fretContact = 1.0f;
+    fretContactStep = 0.0f;
+    fretContactRamp = 0;
+    for (Plane* plane : {&poles, &top})
+    {
+        plane->lossInput = plane->lossState = plane->wrapState = 0.0f;
+        plane->allpassState.fill(0.0f);
+        plane->historySum = 0.0;
+        plane->dcMean = 0.0f;
+    }
+    historySquares = 0.0;
+    historyLength = 0;
+    stretch = stretchStep = 0.0;
+    setTuning(0.0, openJoinTension, false);
+    clearLeft(0, leftLength + 3);
+    clearRight(0, static_cast<int>(loopDelay - leftLength) + 5);
+}
+
 void StratString::process(std::array<float, tapCount>& towardPoles,
                           std::array<float, tapCount>& alongTop) noexcept
 {
     const float z = static_cast<float>(characteristicImpedance);
     const float y = arrive();
-    leave(onFret() ? ownNeck.move(2.0f * z * y, z) : 0.0f, towardPoles, alongTop);
+    const float coupling = fretCoupling();
+    leave(coupling > 0.0f ? ownNeck.move(2.0f * coupling * z * y, coupling * z) : 0.0f,
+          towardPoles, alongTop);
 }
 
 float StratString::arrive() noexcept
 {
+    if (fretContactRamp > 0)
+    {
+        fretContact += fretContactStep;
+        if (--fretContactRamp == 0)
+            fretContact = lifted ? 0.0f : 1.0f;
+    }
+    float openJoinFade = 1.0f;
+    if (openJoinPending)
+    {
+        if (openJoinWaitRemaining > 0)
+        {
+            if (dampers[1].targetAbsorption == 0.0f
+                || (historyLength > 0 && historySquares <= 1e-10 * static_cast<double>(historyLength)))
+                openJoinWaitRemaining = 0;
+            else
+                --openJoinWaitRemaining;
+        }
+        if (openJoinWaitRemaining == 0)
+        {
+            if (openJoinFadeRemaining > 0)
+            {
+                openJoinFade = static_cast<float>(openJoinFadeRemaining)
+                             / static_cast<float>(openJoinFadeLength);
+                --openJoinFadeRemaining;
+            }
+            else
+                openJoinFade = 0.0f;
+        }
+    }
+    activeNeckCoupling = openJoinPending ? 0.0f : fretContact;
+    activeFretReflect = openJoinPending
+        ? -openJoinFade * fingerEnd
+        : -(fretContact + (1.0f - fretContact) * fingerEnd);
+
     // The window of arrivals at the bridge moves on a sample: one a sample
     // old is final, as nothing behind the bridge is written.
     const size_t newest = static_cast<size_t>((write + leftOffset - 1) & railMask);
@@ -1547,7 +1706,8 @@ float StratString::arrive() noexcept
     // Scaled by the period, the bleed takes w / 4 a second on every note,
     // which damps the loop critically: the slope goes in about 0.1 s without
     // swinging back, and those notes stray 0.06 to 0.18 dB.
-    const float meanBleed = dcBleed * static_cast<float>(historyLength);
+    const float meanBleed = (openJoinPending ? openJoinFade : 1.0f)
+                          * dcBleed * static_cast<float>(historyLength);
     const float invLength = historyLength > 0 ? 1.0f / static_cast<float>(historyLength) : 0.0f;
     {
         const Float2 mean = Float2::load(static_cast<float>(poles.historySum),
@@ -1642,7 +1802,7 @@ float StratString::arrive() noexcept
     poles.allpassState[3] = w3[0];
     top.allpassState[3] = w3[1];
     const float topArriving = y[1];
-    leaveFret(top, onFret() ? -topArriving : -fingerEnd * topArriving);
+    leaveFret(top, activeFretReflect * topArriving);
     // A crown collision depends on local displacement and actual clearance,
     // not a travelling wave's velocity at the termination. In particular
     // there is no following crown above the guitar's last fret. Leave the
@@ -1670,8 +1830,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             pressDepth * 0.5 * pi * sampleRate / pressLength
             * (pressLanding * std::sin(0.5 * pi * u) + (1.0 - pressLanding) * std::sin(pi * u)));
     }
-    leaveFret(poles, onFret() ? neckVelocity + fretMotion - arrivingAtNeck
-                              : -fingerEnd * arrivingAtNeck);
+    leaveFret(poles, activeNeckCoupling * (neckVelocity + fretMotion) + activeFretReflect * arrivingAtNeck);
 
     if (stickRemaining > 0)
     {
@@ -1783,6 +1942,15 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         }
     }
 
+    for (Damper& d : dampers)
+    {
+        if (d.absorptionRamp > 0)
+        {
+            d.absorption += d.absorptionStep;
+            if (--d.absorptionRamp == 0)
+                d.absorption = d.targetAbsorption;
+        }
+    }
     if (dampers[0].absorption != 0.0f || dampers[1].absorption != 0.0f)
     {
         damp();
@@ -1795,6 +1963,13 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
     }
 
     write = (write + 1) & railMask;
+    if (openJoinPending && openJoinWaitRemaining == 0)
+    {
+        if (openJoinDrainRemaining > 0)
+            --openJoinDrainRemaining;
+        if (openJoinFadeRemaining == 0 && openJoinDrainRemaining == 0)
+            finishOpenJoin();
+    }
 }
 
 } // namespace electry

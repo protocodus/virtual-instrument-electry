@@ -139,6 +139,11 @@ public:
     // The nut of an open string is a rigid termination too; false only
     // while the released string ends on the fingertip's flesh.
     bool onFret() const noexcept { return !lifted; }
+    bool isLifted() const noexcept { return lifted; }
+    bool isJoiningOpen() const noexcept { return openJoinPending; }
+    // Continuous neck-coupling share [0..1] across the lift transition so
+    // releasing a fretted note ramps off the neck without a 1-sample click.
+    float fretCoupling() const noexcept { return openJoinPending ? 0.0f : fretContact; }
 
     // The fretting finger's own force on the string where it touches it,
     // toward the poles: rubbing, the fingertip sliding along the string at
@@ -156,10 +161,11 @@ public:
 
     // A damper on the string (palm, a touching finger): a point, or a
     // contact spread evenly along a width of string centred there.
-    // Resistance in kg/s, in all; 0 lifts it.
+    // Resistance in kg/s, in all; 0 lifts it. Optional rampSeconds smooths
+    // absorption engagement on a sounding string to avoid step clicks.
     static constexpr int damperCount = 2;
     void setDamper(int damper, double metresFromBridge, double kilogramsPerSecond,
-                   double widthMetres = 0.0) noexcept;
+                   double widthMetres = 0.0, double rampSeconds = 0.0) noexcept;
 
     // Plucks the string: the force at which it slips off the pick (its sign
     // the stroke's direction), the pick's distance from the bridge and the
@@ -228,7 +234,8 @@ public:
     {
         return stickRemaining > 0 || releasePosition < releaseLength || blockedForce != 0.0
             || topBlockedForce != 0.0 || pendingTopForce != 0.0
-            || fingerActive || pressPosition < pressLength;
+            || fingerActive || pressPosition < pressLength
+            || openJoinPending || fretContactRamp > 0;
     }
 
     // Waveguide characteristic impedance sqrt(T mu) at the current tension.
@@ -290,6 +297,8 @@ private:
     // Where the left rail grew this sample, -1 if it did not.
     int skipped = -1;
     float arrivingAtNeck = 0.0f;
+    float activeFretReflect = -1.0f;
+    float activeNeckCoupling = 1.0f;
 
     void designDispersion(double stiffnessNow, double f0) noexcept;
     double positionSamples(double metres) const noexcept;
@@ -368,6 +377,18 @@ private:
     // sends back inverted, (R - Z) / (R + Z).
     bool lifted = false;
     float fingerEnd = 0.0f;
+    float fretContact = 1.0f;
+    float fretContactStep = 0.0f;
+    int fretContactRamp = 0;
+    // Smooth impedance-matched drain before joining open string length after
+    // leaving a lifted fretted note.
+    bool openJoinPending = false;
+    int openJoinWaitRemaining = 0;
+    int openJoinFadeRemaining = 0;
+    int openJoinFadeLength = 0;
+    int openJoinDrainRemaining = 0;
+    double openJoinTension = 1.0;
+    void finishOpenJoin() noexcept;
     // The yielding fret's phase delay at the fundamental, samples: the loop
     // takes it out so a fretted note stays in tune, and the plane along the
     // top, whose fret does not yield, puts it back.
@@ -386,7 +407,10 @@ private:
         double width = 0.0;
         int position = 0; // the first sample point it covers
         int count = 1;
-        float absorption = 0.0f; // at each point
+        float absorption = 0.0f; // live per-sample absorption
+        float targetAbsorption = 0.0f;
+        float absorptionStep = 0.0f;
+        int absorptionRamp = 0;
         // A point between two samples: its share of the next one, which it
         // reads and loads with the current one in proportion.
         float next = 0.0f;

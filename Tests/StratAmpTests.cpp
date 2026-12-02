@@ -252,6 +252,31 @@ void ResetWhilePlaying()
     check(finite(hush) && finite(next), "a reset while the amp plays leaves the output finite");
     check(rms(next.left, next.left.size() / 2, next.left.size()) > 0.02, "and the next chord plays through it");
 }
+
+void KnobAutomationStaysSmooth()
+{
+    StratControls c = withAmp();
+    c.amp.controls.channel = 1;
+    auto p = makePerformer(c);
+    render(*p, 0.2);
+    strum(*p);
+    const Stereo baseline = render(*p, 0.1);
+    const float refStep = largestStep(baseline.left, 0, baseline.left.size());
+
+    double worstJump = 0.0;
+    for (int step = 0; step < 12; ++step)
+    {
+        c.amp.controls.gain = (step % 2 == 0) ? 0.95 : 0.15;
+        c.amp.controls.treble = (step % 2 == 0) ? 0.90 : 0.10;
+        c.amp.controls.presence = (step % 2 == 0) ? 0.90 : 0.10;
+        p->setControls(c);
+        const Stereo seg = render(*p, 0.015);
+        worstJump = std::max<double>(worstJump, largestStep(seg.left, 0, seg.left.size()));
+    }
+    std::printf("knob sweep: max step %.4f V vs ref %.4f V\n", worstJump, refStep);
+    check(finite(baseline) && worstJump <= std::max(0.15, 2.5 * refStep),
+          "sweeping amp knobs stays bounded and step-free");
+}
 } // namespace
 
 int main()
@@ -263,6 +288,7 @@ int main()
     ResetWhilePlaying();
     RoomIsAShare();
     AmpHearsAStrat();
+    KnobAutomationStaysSmooth();
     if (failures > 0)
     {
         std::printf("Electry.StratAmp: %d check(s) failed\n", failures);

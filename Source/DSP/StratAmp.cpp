@@ -21,11 +21,19 @@ bool same(const rigs::MicPlacement& a, const rigs::MicPlacement& b) noexcept
         && a.angle == b.angle;
 }
 
-bool same(const rigs::AmpControls& a, const rigs::AmpControls& b) noexcept
+bool sameKnobs(const rigs::AmpControls& a, const rigs::AmpControls& b) noexcept
 {
-    return a.channel == b.channel && a.gain == b.gain && a.bass == b.bass && a.middle == b.middle
+    return a.gain == b.gain && a.bass == b.bass && a.middle == b.middle
         && a.treble == b.treble && a.presence == b.presence && a.master == b.master;
 }
+
+bool same(const rigs::AmpControls& a, const rigs::AmpControls& b) noexcept
+{
+    return a.channel == b.channel && sameKnobs(a, b);
+}
+
+constexpr int kControlStepSamples = 16;
+constexpr double kControlSmoothSeconds = 0.010;
 
 // The zeroth-order modified Bessel function, for the Kaiser window.
 double besselI0(double x) noexcept
@@ -97,6 +105,9 @@ void StratAmp::prepare(double hostRate)
     down.design();
     mixStep = 1.0 / (kFadeSeconds * hostRate);
     warmSamples = static_cast<int>(kWarmSeconds * hostRate);
+    controlCoeff = 1.0 - std::exp(-static_cast<double>(kControlStepSamples) / (kControlSmoothSeconds * hostRate));
+    controlCountdown = 0;
+    controlsMoving = false;
     fresh = true;
     apply();
     reset();
@@ -108,6 +119,7 @@ void StratAmp::reset() noexcept
     down.clear();
     mix = 0.0;
     warm = current.on ? warmSamples : 0;
+    syncControls();
 }
 
 void StratAmp::setSettings(const AmpSettings& s) noexcept
@@ -138,10 +150,64 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     apply();
 }
 
+void StratAmp::syncControls() noexcept
+{
+    slewedControls = current.controls;
+    controlsMoving = false;
+    controlCountdown = 0;
+    if (!same(slewedControls, applied.controls))
+    {
+        rig->SetAmp(rigs::Amp::HotRod, slewedControls);
+        applied.controls = slewedControls;
+    }
+}
+
+void StratAmp::stepControls() noexcept
+{
+    const auto advance = [this](double& value, double target) noexcept {
+        value += controlCoeff * (target - value);
+        if (std::abs(target - value) < 1.0e-5)
+            value = target;
+    };
+    slewedControls.channel = current.controls.channel;
+    advance(slewedControls.gain, current.controls.gain);
+    advance(slewedControls.bass, current.controls.bass);
+    advance(slewedControls.middle, current.controls.middle);
+    advance(slewedControls.treble, current.controls.treble);
+    advance(slewedControls.presence, current.controls.presence);
+    advance(slewedControls.master, current.controls.master);
+    controlsMoving = !same(slewedControls, current.controls);
+    if (!same(slewedControls, applied.controls))
+    {
+        rig->SetAmp(rigs::Amp::HotRod, slewedControls);
+        applied.controls = slewedControls;
+    }
+}
+
 void StratAmp::apply() noexcept
 {
-    if (fresh || !same(current.controls, applied.controls))
-        rig->SetAmp(rigs::Amp::HotRod, current.controls);
+    if (fresh || !engaged())
+    {
+        slewedControls = current.controls;
+        controlsMoving = false;
+        controlCountdown = 0;
+        if (fresh || !same(slewedControls, applied.controls))
+            rig->SetAmp(rigs::Amp::HotRod, slewedControls);
+        applied.controls = slewedControls;
+    }
+    else if (current.controls.channel != applied.controls.channel)
+    {
+        // Channel swaps crossfade cleanly inside AmpRig; target knobs arrive on the new channel.
+        slewedControls = current.controls;
+        controlsMoving = false;
+        controlCountdown = 0;
+        rig->SetAmp(rigs::Amp::HotRod, slewedControls);
+        applied.controls = slewedControls;
+    }
+    else if (!sameKnobs(current.controls, slewedControls))
+    {
+        controlsMoving = true;
+    }
     if (fresh || current.cabinet != applied.cabinet)
         rig->SetCabinet(current.cabinet);
     for (int side = 0; side < 2; ++side)
@@ -149,7 +215,9 @@ void StratAmp::apply() noexcept
             rig->SetMicrophone(side, current.mics[static_cast<std::size_t>(side)]);
     if (fresh || current.room != applied.room)
         rig->SetRoom(current.room);
+    const rigs::AmpControls savedControls = applied.controls;
     applied = current;
+    applied.controls = savedControls;
     fresh = false;
 }
 
@@ -157,12 +225,23 @@ void StratAmp::process(const float* jack, float* left, float* right, int samples
 {
     if (!engaged())
     {
+        if (controlsMoving)
+            syncControls();
         for (int i = 0; i < samples; ++i)
             right[i] = left[i] = jack[i];
         return;
     }
     for (int i = 0; i < samples; ++i)
     {
+        if (controlsMoving)
+        {
+            if (controlCountdown <= 0)
+            {
+                stepControls();
+                controlCountdown = kControlStepSamples;
+            }
+            --controlCountdown;
+        }
         const double in = jack[i], amp = kAmpVoltsPerJackVolt * in;
         double velocity;
         if (factor == 2)

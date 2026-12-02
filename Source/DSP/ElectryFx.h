@@ -321,6 +321,10 @@ private:
         double couplingHistoryTwo { 0.0 };
         double powerGridOffsetOne { 0.0 };
         double powerGridOffsetTwo { 0.0 };
+        double phaseLastInputVoltage { 0.0 };
+        double phaseCurrentSlope { 0.0 };
+        double phaseGridSlopeOne { 0.0 };
+        double phaseGridSlopeTwo { 0.0 };
         float bias { 0.0f };
         float sag { 0.0f };
         Biquad transformerHighpass {};

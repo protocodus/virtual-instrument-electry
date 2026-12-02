@@ -455,7 +455,16 @@ void StratEngine::setFret(int stringIndex, double fret, bool glide) noexcept
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
     Pending& p = pending[static_cast<size_t>(stringIndex)];
-    strings[static_cast<size_t>(stringIndex)].setFingerEnd(0.0);
+    StratString& string = strings[static_cast<size_t>(stringIndex)];
+    if (fret == 0.0 && !glide && (string.isLifted() || string.isJoiningOpen()))
+    {
+        p.fret = 0.0;
+        p.changed = false;
+        p.glide = false;
+        string.setTuning(0.0, tremolo.tensionRatio(stringIndex), false);
+        return;
+    }
+    string.setFingerEnd(0.0);
     p.fret = fret;
     const double press = fret > 0.0 ? fretPressMetres + actionStretchMetres(fret) : 0.0;
     if (press != tremolo.pressMetres(stringIndex))
@@ -468,8 +477,7 @@ void StratEngine::setFret(int stringIndex, double fret, bool glide) noexcept
     }
     p.changed = false;
     p.glide = false;
-    strings[static_cast<size_t>(stringIndex)].setTuning(
-        fret, tremolo.tensionRatio(stringIndex));
+    string.setTuning(fret, tremolo.tensionRatio(stringIndex));
     updateCoilGeometry(stringIndex);
 }
 
@@ -589,12 +597,14 @@ void StratEngine::updateCoilGeometry(int stringIndex) noexcept
 }
 
 void StratEngine::setDamper(int stringIndex, int damper, double metresFromBridge,
-                            double kilogramsPerSecond, double widthMetres) noexcept
+                            double kilogramsPerSecond, double widthMetres,
+                            double rampSeconds) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
     strings[static_cast<size_t>(stringIndex)].setDamper(damper, metresFromBridge,
-                                                        kilogramsPerSecond, widthMetres);
+                                                        kilogramsPerSecond, widthMetres,
+                                                        rampSeconds);
 }
 
 void StratEngine::pluck(int stringIndex, double forceNewtons, double metresFromBridge,
@@ -696,10 +706,11 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         any = true;
         const float z = static_cast<float>(strings[k].impedance());
         const float arriving = strings[k].arrive();
-        if (strings[k].onFret())
+        const float coupling = strings[k].fretCoupling();
+        if (coupling > 0.0f)
         {
-            push += 2.0f * z * arriving;
-            load += z;
+            push += 2.0f * coupling * z * arriving;
+            load += coupling * z;
         }
     }
     if (!any)
@@ -718,7 +729,14 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         const size_t k = static_cast<size_t>(s);
         if (!running[k])
             continue;
+        const bool wasJoiningOpen = strings[k].isJoiningOpen();
         strings[k].leave(neckVelocity, taps, alongTop);
+        if (wasJoiningOpen && !strings[k].isJoiningOpen())
+        {
+            tremolo.setPress(s, 0.0);
+            strings[k].setTuning(0.0, tremolo.tensionRatio(s), false);
+            updateCoilGeometry(s);
+        }
         bool quiet = true;
         for (int c = 0; c < coilCount; ++c)
         {

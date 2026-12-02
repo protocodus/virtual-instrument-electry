@@ -1,4 +1,5 @@
 #include "DSP/ElectryFx.h"
+#include "DSP/DspCompatibility.h"
 #include "DSP/DspMath.h"
 
 #include <algorithm>
@@ -305,40 +306,6 @@ PhaseMathValue phasePower(double x, AmpModel model) noexcept
     const auto scaleIndex = static_cast<std::size_t>(exponent - PhaseMathTables::minimumExponent);
     return { point.value * power.scale[scaleIndex],
              point.slope * power.slopeScale[scaleIndex] };
-}
-
-PhaseInverterCurrent phaseInverterCurrentAndSlopes(
-    AmpModel model, double plateToCathodeVoltage,
-    double gridToCathodeVoltage) noexcept
-{
-    const auto& tube = phaseInverterParameters(model);
-    const double plate = std::max(plateToCathodeVoltage, 0.0);
-    // This checkpoint remains strictly non-grid-conducting. TubeLib's generic
-    // 2 kOhm/diode grid branch needs the two output coupling-cap states to be
-    // meaningful, so no TriodeK curve is extrapolated past Vgk = 0 here.
-    const double grid = std::min(gridToCathodeVoltage, 0.0);
-    const double root = std::sqrt(tube.kneeVoltage + plate * plate);
-    const double drive = tube.kneeSoftness
-        * (1.0 / tube.mu + grid / root);
-    const auto soft = phaseSoftplus(drive);
-    const double softened = soft.value;
-    const double e1 = plate / tube.kneeSoftness * softened;
-    if (e1 <= 1.0e-18 || plate <= 0.0)
-        return {};
-
-    const auto power = phasePower(e1, model);
-    const double current = power.value / tube.plateScale;
-    const double currentPerE = power.slope / tube.plateScale;
-    const double softSlope = soft.slope;
-    const double drivePlate = -tube.kneeSoftness * grid * plate
-        / (root * root * root);
-    const double ePlate = softened / tube.kneeSoftness
-        + plate / tube.kneeSoftness * softSlope * drivePlate;
-    const double eGrid = gridToCathodeVoltage < 0.0
-        ? plate * softSlope / root : 0.0;
-    return { current,
-             std::max(currentPerE * ePlate, 0.0),
-             std::max(currentPerE * eGrid, 0.0) };
 }
 
 // Keep direct curve inspection and idle calibration on reference math.
@@ -1507,6 +1474,10 @@ void ElectryFx::AmpChannel::reset() noexcept
     couplingHistoryTwo = 0.0;
     powerGridOffsetOne = 0.0;
     powerGridOffsetTwo = 0.0;
+    phaseLastInputVoltage = 0.0;
+    phaseCurrentSlope = 0.0;
+    phaseGridSlopeOne = 0.0;
+    phaseGridSlopeTwo = 0.0;
     bias = 0.0f;
     sag = 0.0f;
     transformerHighpass.reset();
@@ -2326,6 +2297,15 @@ ElectryFx::CoupledPhaseInverterResult ElectryFx::phaseInverterCoupledStep(
     const double rate = std::max(sampleRate, minimumSampleRate);
     const double companionConductance = 2.0
         * circuit.outputCouplingCapacitance * rate;
+    const double invCompanion = 1.0 / companionConductance;
+    const double invGridLeak = 1.0 / circuit.outputGridLeakResistance;
+    const double invPlateResOne = 1.0 / circuit.plateResistanceOne;
+    const double invPlateResTwo = 1.0 / circuit.plateResistanceTwo;
+    const double invMu = 1.0 / circuit.mu;
+    const double kneeVoltage = circuit.kneeVoltage;
+    const double kneeSoftness = circuit.kneeSoftness;
+    const double invKneeSoftness = 1.0 / kneeSoftness;
+    const double invPlateScale = 1.0 / circuit.plateScale;
     const double totalResistance = circuit.tailResistance
                                  + circuit.cathodeResistance;
     const double maximumCurrent = circuit.supply / totalResistance;
@@ -2363,18 +2343,49 @@ ElectryFx::CoupledPhaseInverterResult ElectryFx::phaseInverterCoupledStep(
         double plateCurrentDerivativeTwo { 0.0 };
         double plateGridDerivativeOne { -1.0 };
         double plateGridDerivativeTwo { -1.0 };
+        double oneGridSlope { 0.0 };
 
         [[nodiscard]] double maximumResidual() const noexcept
         {
-            return std::max({ scalarAbs(residualCurrent),
-                              scalarAbs(residualPlateOne),
-                              scalarAbs(residualPlateTwo) });
+            return std::max(scalarAbs(residualCurrent),
+                            std::max(scalarAbs(residualPlateOne),
+                                     scalarAbs(residualPlateTwo)));
         }
+    };
+
+    const auto evalTube = [&] (double plateToCathode, double gridToCathode) noexcept
+        -> PhaseInverterCurrent
+    {
+        const double plate = plateToCathode > 0.0 ? plateToCathode : 0.0;
+        if (plate <= 0.0)
+            return {};
+        const double grid = gridToCathode < 0.0 ? gridToCathode : 0.0;
+        const double rootSquared = kneeVoltage + plate * plate;
+        const double root = std::sqrt(rootSquared);
+        const double invRoot = 1.0 / root;
+        const double driveVal = kneeSoftness * (invMu + grid * invRoot);
+        const auto soft = phaseSoftplus(driveVal);
+        const double softened = soft.value;
+        const double e1 = plate * invKneeSoftness * softened;
+        if (e1 <= 1.0e-18)
+            return {};
+
+        const auto power = phasePower(e1, model);
+        const double current = power.value * invPlateScale;
+        const double currentPerE = power.slope * invPlateScale;
+        const double softSlope = soft.slope;
+        const double drivePlate = -kneeSoftness * grid * plate * invRoot / rootSquared;
+        const double ePlate = softened * invKneeSoftness
+            + plate * invKneeSoftness * softSlope * drivePlate;
+        const double eGrid = gridToCathode < 0.0 ? plate * softSlope * invRoot : 0.0;
+        return { current,
+                 ePlate > 0.0 ? currentPerE * ePlate : 0.0,
+                 eGrid > 0.0 ? currentPerE * eGrid : 0.0 };
     };
 
     const auto evaluate = [&] (double totalCurrent,
                                double gridOffsetOne,
-                               double gridOffsetTwo)
+                               double gridOffsetTwo) noexcept
     {
         Evaluation result {};
         result.totalCurrent = totalCurrent;
@@ -2382,76 +2393,70 @@ ElectryFx::CoupledPhaseInverterResult ElectryFx::phaseInverterCoupledStep(
         result.gridOffsetTwo = gridOffsetTwo;
         result.gridOne = circuit.powerGridBias + gridOffsetOne;
         result.gridTwo = circuit.powerGridBias + gridOffsetTwo;
-        result.gridCurrentOne = lookupPowerGridCurrent(result.gridOne);
-        result.gridCurrentTwo = lookupPowerGridCurrent(result.gridTwo);
-        const auto gridSlope = [] (double gridVoltage, double current)
+
+        double branchCurrentDerivativeOne = invGridLeak;
+        double branchCurrentDerivativeTwo = invGridLeak;
+        double branchPlateDerivativeOne = 1.0 + invGridLeak * invCompanion;
+        double branchPlateDerivativeTwo = 1.0 + invGridLeak * invCompanion;
+
+        if (result.gridOne > 0.0)
         {
-            return gridVoltage > 0.0
-                ? 1.0 / (powerGridInternalResistance
-                    + powerGridThermalVoltage
-                        / (current + powerGridSaturationCurrent))
-                : 0.0;
-        };
-        const double gridSlopeOne = gridSlope(
-            result.gridOne, result.gridCurrentOne);
-        const double gridSlopeTwo = gridSlope(
-            result.gridTwo, result.gridCurrentTwo);
-        const auto makeBranch = [&] (double gridOffset,
-                                     double gridCurrent,
-                                     double currentSlope,
-                                     double idlePlate,
-                                     double history,
-                                     double& plate,
-                                     double& capacitorCurrent,
-                                     double& plateDerivative,
-                                     double& currentDerivative)
-        {
-            const double junctionOffset = gridOffset
-                + circuit.powerGridStopperResistance * gridCurrent;
-            capacitorCurrent = junctionOffset
-                    / circuit.outputGridLeakResistance
-                + gridCurrent;
+            result.gridCurrentOne = lookupPowerGridCurrent(result.gridOne);
+            const double currentSlope = 1.0 / (powerGridInternalResistance
+                + powerGridThermalVoltage / (result.gridCurrentOne + powerGridSaturationCurrent));
+            const double junctionOffset = gridOffsetOne
+                + circuit.powerGridStopperResistance * result.gridCurrentOne;
+            result.capacitorCurrentOne = junctionOffset * invGridLeak + result.gridCurrentOne;
             const double junctionDerivative = 1.0
                 + circuit.powerGridStopperResistance * currentSlope;
-            currentDerivative = junctionDerivative
-                    / circuit.outputGridLeakResistance
-                + currentSlope;
-            plateDerivative = junctionDerivative
-                + currentDerivative / companionConductance;
-            plate = idlePlate + junctionOffset
-                + (capacitorCurrent - history) / companionConductance;
-        };
-        double branchCurrentDerivativeOne = 0.0;
-        double branchCurrentDerivativeTwo = 0.0;
-        double branchPlateDerivativeOne = 0.0;
-        double branchPlateDerivativeTwo = 0.0;
-        makeBranch(gridOffsetOne, result.gridCurrentOne, gridSlopeOne,
-                   calibration.idle.plateOne, historyOne,
-                   result.plateOne, result.capacitorCurrentOne,
-                   branchPlateDerivativeOne,
-                   branchCurrentDerivativeOne);
-        makeBranch(gridOffsetTwo, result.gridCurrentTwo, gridSlopeTwo,
-                   calibration.idle.plateTwo, historyTwo,
-                   result.plateTwo, result.capacitorCurrentTwo,
-                   branchPlateDerivativeTwo,
-                   branchCurrentDerivativeTwo);
+            branchCurrentDerivativeOne = junctionDerivative * invGridLeak + currentSlope;
+            branchPlateDerivativeOne = junctionDerivative + branchCurrentDerivativeOne * invCompanion;
+            result.plateOne = calibration.idle.plateOne + junctionOffset
+                + (result.capacitorCurrentOne - historyOne) * invCompanion;
+        }
+        else
+        {
+            result.capacitorCurrentOne = gridOffsetOne * invGridLeak;
+            result.plateOne = calibration.idle.plateOne + gridOffsetOne
+                + (result.capacitorCurrentOne - historyOne) * invCompanion;
+        }
+
+        if (result.gridTwo > 0.0)
+        {
+            result.gridCurrentTwo = lookupPowerGridCurrent(result.gridTwo);
+            const double currentSlope = 1.0 / (powerGridInternalResistance
+                + powerGridThermalVoltage / (result.gridCurrentTwo + powerGridSaturationCurrent));
+            const double junctionOffset = gridOffsetTwo
+                + circuit.powerGridStopperResistance * result.gridCurrentTwo;
+            result.capacitorCurrentTwo = junctionOffset * invGridLeak + result.gridCurrentTwo;
+            const double junctionDerivative = 1.0
+                + circuit.powerGridStopperResistance * currentSlope;
+            branchCurrentDerivativeTwo = junctionDerivative * invGridLeak + currentSlope;
+            branchPlateDerivativeTwo = junctionDerivative + branchCurrentDerivativeTwo * invCompanion;
+            result.plateTwo = calibration.idle.plateTwo + junctionOffset
+                + (result.capacitorCurrentTwo - historyTwo) * invCompanion;
+        }
+        else
+        {
+            result.capacitorCurrentTwo = gridOffsetTwo * invGridLeak;
+            result.plateTwo = calibration.idle.plateTwo + gridOffsetTwo
+                + (result.capacitorCurrentTwo - historyTwo) * invCompanion;
+        }
 
         const double cathode = totalCurrent * totalResistance;
-        const auto currentOne = phaseInverterCurrentAndSlopes(
-            model, result.plateOne - cathode,
+        const auto currentOne = evalTube(
+            result.plateOne - cathode,
             calibration.idle.tail + inputVoltage - cathode);
-        const auto currentTwo = phaseInverterCurrentAndSlopes(
-            model, result.plateTwo - cathode,
+        const auto currentTwo = evalTube(
+            result.plateTwo - cathode,
             calibration.idle.tail - cathode);
         result.residualCurrent = totalCurrent
             - currentOne.plate - currentTwo.plate;
         result.residualPlateOne =
-            (circuit.supply - result.plateOne)
-                / circuit.plateResistanceOne
+            (circuit.supply - result.plateOne) * invPlateResOne
             - currentOne.plate - result.capacitorCurrentOne;
         result.residualPlateTwo =
-            (circuit.supply - result.plateTwo)
-                / circuit.plateResistanceTwo
+            (circuit.supply - result.plateTwo) * invPlateResTwo
             - currentTwo.plate - result.capacitorCurrentTwo;
         result.currentDerivative = 1.0 + totalResistance
             * (currentOne.plateSlope + currentOne.gridSlope
@@ -2465,28 +2470,35 @@ ElectryFx::CoupledPhaseInverterResult ElectryFx::phaseInverterCoupledStep(
         result.plateCurrentDerivativeTwo = totalResistance
             * (currentTwo.plateSlope + currentTwo.gridSlope);
         result.plateGridDerivativeOne =
-            -branchPlateDerivativeOne / circuit.plateResistanceOne
+            -branchPlateDerivativeOne * invPlateResOne
             -currentOne.plateSlope * branchPlateDerivativeOne
             -branchCurrentDerivativeOne;
         result.plateGridDerivativeTwo =
-            -branchPlateDerivativeTwo / circuit.plateResistanceTwo
+            -branchPlateDerivativeTwo * invPlateResTwo
             -currentTwo.plateSlope * branchPlateDerivativeTwo
             -branchCurrentDerivativeTwo;
+        result.oneGridSlope = currentOne.gridSlope;
         return result;
     };
 
+    const double baseCurrent = calibration.idle.totalCurrent
+        + (isFinite(channel.phaseCurrentDelta)
+            ? channel.phaseCurrentDelta : 0.0);
+    const double baseGridOne = isFinite(channel.powerGridOffsetOne)
+        ? channel.powerGridOffsetOne : 0.0;
+    const double baseGridTwo = isFinite(channel.powerGridOffsetTwo)
+        ? channel.powerGridOffsetTwo : 0.0;
+    const double dVin = isFinite(channel.phaseLastInputVoltage)
+        ? (inputVoltage - channel.phaseLastInputVoltage) : 0.0;
+    const double maxPredDelta = 0.25 * maximumCurrent;
     double totalCurrent = std::clamp(
-        calibration.idle.totalCurrent
-            + (isFinite(channel.phaseCurrentDelta)
-                ? channel.phaseCurrentDelta : 0.0),
+        baseCurrent + std::clamp(dVin * channel.phaseCurrentSlope, -maxPredDelta, maxPredDelta),
         0.0, maximumCurrent);
     double gridOffsetOne = std::clamp(
-        isFinite(channel.powerGridOffsetOne)
-            ? channel.powerGridOffsetOne : 0.0,
+        baseGridOne + std::clamp(dVin * channel.phaseGridSlopeOne, -24.0, 24.0),
         minimumGridOffset, maximumGridOffset);
     double gridOffsetTwo = std::clamp(
-        isFinite(channel.powerGridOffsetTwo)
-            ? channel.powerGridOffsetTwo : 0.0,
+        baseGridTwo + std::clamp(dVin * channel.phaseGridSlopeTwo, -24.0, 24.0),
         minimumGridOffset, maximumGridOffset);
     Evaluation best = evaluate(
         totalCurrent, gridOffsetOne, gridOffsetTwo);
@@ -2564,6 +2576,27 @@ ElectryFx::CoupledPhaseInverterResult ElectryFx::phaseInverterCoupledStep(
             - 2.0 * best.capacitorCurrentOne;
         channel.couplingHistoryTwo = historyTwo
             - 2.0 * best.capacitorCurrentTwo;
+        channel.phaseLastInputVoltage = inputVoltage;
+        const double denominator = best.currentDerivative
+            - best.currentGridDerivativeOne
+                * best.plateCurrentDerivativeOne
+                / best.plateGridDerivativeOne
+            - best.currentGridDerivativeTwo
+                * best.plateCurrentDerivativeTwo
+                / best.plateGridDerivativeTwo;
+        if (isFinite(denominator) && scalarAbs(denominator) >= 1.0e-12
+            && scalarAbs(best.plateGridDerivativeOne) >= 1.0e-12
+            && scalarAbs(best.plateGridDerivativeTwo) >= 1.0e-12)
+        {
+            const double rhs = best.oneGridSlope;
+            const double dIdV = (rhs - best.currentGridDerivativeOne * rhs
+                / best.plateGridDerivativeOne) / denominator;
+            channel.phaseCurrentSlope = dIdV;
+            channel.phaseGridSlopeOne = (rhs - best.plateCurrentDerivativeOne * dIdV)
+                / best.plateGridDerivativeOne;
+            channel.phaseGridSlopeTwo = (-best.plateCurrentDerivativeTwo * dIdV)
+                / best.plateGridDerivativeTwo;
+        }
     }
 
     return {
@@ -2701,42 +2734,39 @@ ElectryFx::PowerTubeResult ElectryFx::powerTubePairLookup(
     };
     const auto interpolatePoint = [] (const PowerTubeLookupPoint& lower,
                                       const PowerTubeLookupPoint& upper,
-                                      double fraction)
+                                      double fraction) noexcept
     {
-        return PowerTubeResult {
-            monotonicLerp(static_cast<double>(lower.output),
-                      static_cast<double>(upper.output), fraction),
-            monotonicLerp(static_cast<double>(lower.supplyDemand),
-                      static_cast<double>(upper.supplyDemand), fraction)
-        };
+        const Double2 lo = Double2::load(static_cast<double>(lower.output),
+                                        static_cast<double>(lower.supplyDemand));
+        const Double2 hi = Double2::load(static_cast<double>(upper.output),
+                                        static_cast<double>(upper.supplyDemand));
+        return lo + Double2::splat(fraction) * (hi - lo);
     };
-    const auto interpolateResult = [] (const PowerTubeResult& lower,
-                                       const PowerTubeResult& upper,
-                                       double fraction)
+    const auto interpolateResult = [] (const Double2& lower,
+                                       const Double2& upper,
+                                       double fraction) noexcept
     {
-        return PowerTubeResult {
-            monotonicLerp(lower.output, upper.output, fraction),
-            monotonicLerp(lower.supplyDemand, upper.supplyDemand, fraction)
-        };
+        return lower + Double2::splat(fraction) * (upper - lower);
     };
     const auto alongLowGrid = [&] (std::size_t highIndex,
-                                   std::size_t railIndex)
+                                   std::size_t railIndex) noexcept
     {
         return interpolatePoint(
             tablePoint(highIndex, lowGridLower, railIndex),
             tablePoint(highIndex, lowGridLower + 1, railIndex),
             lowGridFraction);
     };
-    const auto alongGridPlane = [&] (std::size_t railIndex)
+    const auto alongGridPlane = [&] (std::size_t railIndex) noexcept
     {
         return interpolateResult(
             alongLowGrid(highGridLower, railIndex),
             alongLowGrid(highGridLower + 1, railIndex),
             highGridFraction);
     };
-    auto result = interpolateResult(
+    const Double2 interp = interpolateResult(
         alongGridPlane(railLower), alongGridPlane(railLower + 1),
         railFraction);
+    PowerTubeResult result { interp[0], interp[1] };
     if (differential == 0.0)
         result.output = 0.0;
     else if (differentialDrive < 0.0f)
@@ -3285,43 +3315,94 @@ void ElectryFx::processInternal(float* left, float* right, int numSamples) noexc
 
         // Lead delay and room. Both networks are linear and always clocked, so
         // reaching for either control never starts from a cold, silent line,
-        // and both contribute exactly zero at a mix of zero.
-        std::array<float, 2> delayed {};
-        std::array<float, 2> ambience {};
-        for (int channel = 0; channel < 2; ++channel)
+        // and both contribute exact zero at a mix of zero.
         {
-            const auto index = static_cast<std::size_t>(channel);
-            auto& line = delayLines_[index];
-            const int tap = std::min(delayTaps_[index], lineSize - 1);
-            int readIndex = delayWriteIndex_ - tap;
-            if (readIndex < 0)
-                readIndex += lineSize;
-            delayed[index] = line[static_cast<std::size_t>(readIndex)];
+            const int tap0 = std::min(delayTaps_[0], lineSize - 1);
+            const int tap1 = std::min(delayTaps_[1], lineSize - 1);
+            int read0 = delayWriteIndex_ - tap0;
+            if (read0 < 0)
+                read0 += lineSize;
+            int read1 = delayWriteIndex_ - tap1;
+            if (read1 < 0)
+                read1 += lineSize;
 
-            float feedback = delayDamping_[index].process(delayed[index],
-                                                          delayFeedbackDamping_);
-            delayHighpassState_[index] += delayFeedbackHighpass_
-                * (feedback - delayHighpassState_[index]);
-            feedback -= delayHighpassState_[index];
-            line[static_cast<std::size_t>(delayWriteIndex_)] =
-                samples[index] + feedback * (0.20f + 0.42f * delayMix_);
+            const Float2 delayedV = Float2::load(
+                delayLines_[0][static_cast<std::size_t>(read0)],
+                delayLines_[1][static_cast<std::size_t>(read1)]);
 
-            float diffused = samples[index] + 0.30f * delayed[index] * delayMix_;
-            for (auto& diffuser : diffusers_[index])
-                diffused = diffuser.process(diffused);
-            float tail = 0.0f;
-            for (auto& comb : combs_[index])
-                tail += comb.process(diffused);
-            ambience[index] = 0.5f * tail;
-        }
-        if (++delayWriteIndex_ == lineSize)
-            delayWriteIndex_ = 0;
+            const Float2 oneMinusDamp = Float2::splat(1.0f - delayFeedbackDamping_);
+            const Float2 delayDampPrev = Float2::load(delayDamping_[0].state, delayDamping_[1].state);
+            const Float2 delayDampNext = delayDampPrev + oneMinusDamp * (delayedV - delayDampPrev);
+            delayDamping_[0].state = delayDampNext[0];
+            delayDamping_[1].state = delayDampNext[1];
 
-        for (int channel = 0; channel < 2; ++channel)
-        {
-            const auto index = static_cast<std::size_t>(channel);
-            samples[index] += delayed[index] * 0.55f * delayMix_
-                            + ambience[index] * 0.42f * roomMix_;
+            const Float2 delayHpPrev = Float2::load(delayHighpassState_[0], delayHighpassState_[1]);
+            const Float2 delayHpNext = delayHpPrev + Float2::splat(delayFeedbackHighpass_) * (delayDampNext - delayHpPrev);
+            delayHighpassState_[0] = delayHpNext[0];
+            delayHighpassState_[1] = delayHpNext[1];
+            const Float2 feedback = delayDampNext - delayHpNext;
+
+            const Float2 inV = Float2::load(samples[0], samples[1]);
+            const Float2 delayWriteV = inV + feedback * Float2::splat(0.20f + 0.42f * delayMix_);
+            delayLines_[0][static_cast<std::size_t>(delayWriteIndex_)] = delayWriteV[0];
+            delayLines_[1][static_cast<std::size_t>(delayWriteIndex_)] = delayWriteV[1];
+
+            Float2 diffusedV = inV + Float2::splat(0.30f * delayMix_) * delayedV;
+            for (std::size_t stage = 0; stage < 3; ++stage)
+            {
+                auto& d0 = diffusers_[0][stage];
+                auto& d1 = diffusers_[1][stage];
+                const int s0 = static_cast<int>(d0.line.size());
+                const int s1 = static_cast<int>(d1.line.size());
+                if (s0 > 0 && s1 > 0)
+                {
+                    const auto i0 = static_cast<std::size_t>(d0.writeIndex);
+                    const auto i1 = static_cast<std::size_t>(d1.writeIndex);
+                    const Float2 del = Float2::load(d0.line[i0], d1.line[i1]);
+                    const Float2 coeff = Float2::load(d0.coefficient, d1.coefficient);
+                    const Float2 val = diffusedV + coeff * del;
+                    d0.line[i0] = val[0];
+                    d1.line[i1] = val[1];
+                    d0.writeIndex = d0.writeIndex + 1 >= s0 ? 0 : d0.writeIndex + 1;
+                    d1.writeIndex = d1.writeIndex + 1 >= s1 ? 0 : d1.writeIndex + 1;
+                    diffusedV = del - coeff * val;
+                }
+            }
+
+            Float2 tailV = Float2::splat(0.0f);
+            for (std::size_t stage = 0; stage < 2; ++stage)
+            {
+                auto& c0 = combs_[0][stage];
+                auto& c1 = combs_[1][stage];
+                const int s0 = static_cast<int>(c0.line.size());
+                const int s1 = static_cast<int>(c1.line.size());
+                if (s0 > 0 && s1 > 0)
+                {
+                    const auto i0 = static_cast<std::size_t>(c0.writeIndex);
+                    const auto i1 = static_cast<std::size_t>(c1.writeIndex);
+                    const Float2 del = Float2::load(c0.line[i0], c1.line[i1]);
+                    const Float2 damp = Float2::load(c0.damping, c1.damping);
+                    const Float2 fb = Float2::load(c0.feedback, c1.feedback);
+                    const Float2 stPrev = Float2::load(c0.state, c1.state);
+                    const Float2 stNext = stPrev + (Float2::splat(1.0f) - damp) * (del - stPrev);
+                    c0.state = stNext[0];
+                    c1.state = stNext[1];
+                    const Float2 nextLine = diffusedV + fb * stNext;
+                    c0.line[i0] = nextLine[0];
+                    c1.line[i1] = nextLine[1];
+                    c0.writeIndex = c0.writeIndex + 1 >= s0 ? 0 : c0.writeIndex + 1;
+                    c1.writeIndex = c1.writeIndex + 1 >= s1 ? 0 : c1.writeIndex + 1;
+                    tailV = tailV + del;
+                }
+            }
+
+            if (++delayWriteIndex_ == lineSize)
+                delayWriteIndex_ = 0;
+
+            const Float2 outMix = inV + delayedV * Float2::splat(0.55f * delayMix_)
+                                + tailV * Float2::splat(0.5f * 0.42f * roomMix_);
+            samples[0] = outMix[0];
+            samples[1] = outMix[1];
         }
 
         // Check before limiting, which would conceal infinities, and at the

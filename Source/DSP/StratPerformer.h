@@ -372,6 +372,8 @@ private:
     void startVibrato() noexcept;
     bool pedal = false;
     double hand = 2.0;
+    std::int64_t lastHandMoveAt = -1000000;
+    bool lastWasOpen = false;
     bool nextStrokeUp = false;
     std::uint32_t tilt = tiltSeed; // the picking hand's tilt from stroke to stroke
     std::uint32_t scatter = scatterSeed; // and its place and push

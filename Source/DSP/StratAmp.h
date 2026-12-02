@@ -93,12 +93,18 @@ private:
     };
 
     void apply() noexcept;
+    void syncControls() noexcept;
+    void stepControls() noexcept;
 
     std::unique_ptr<protocodus::dsp::rigs::AmpRig> rig;
     AmpSettings current {}, applied {};
+    protocodus::dsp::rigs::AmpControls slewedControls {};
     bool fresh = true; // nothing applied to the rig since prepare
+    bool controlsMoving = false;
     Halfband up, down;
     int factor = 2;
+    int controlCountdown = 0;
+    double controlCoeff = 1.0;
     double mix = 0.0, mixStep = 0.0;
     int warm = 0, warmSamples = 0;
 };

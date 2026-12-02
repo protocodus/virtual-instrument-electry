@@ -57,6 +57,29 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 2.13.0 — 2026-12-02 — Clean fretted releases, biomechanical hands, and SIMD DSP
+
+Reconciled `origin/main` media commits with `2.12.0` (`amp in a room` and
+guitar-playable keys) and pinned `External/ProtocodusDSP` to `0.6.0`
+(`031580f`). Eliminated the waveguide fretted-release 2–8 kHz click across
+[StratString](Source/DSP/StratString.cpp) and [StratPerformer](Source/DSP/StratPerformer.cpp)
+via 2.5 ms `fretContact`/damper ramps on `liftFromFret` and an impedance-matched
+open join before snapping back to open string length; added regression checks
+in [StratStringTests](Tests/StratStringTests.cpp) and [StratPerformerTests](Tests/StratPerformerTests.cpp).
+
+Added 10 ms continuous knob smoothing in [StratAmp](Source/DSP/StratAmp.cpp) for
+zipper-free amp automation, upgraded biomechanical left/right-hand voicing and
+picking ergonomics (fret-width-aware stretch cost, 4-finger/barre chord
+feasibility, position shift speed penalty, closed-voicing continuity, and
+picking-hand open-string damping on release in `StratPerformer`, plus
+fret-width-aware `frettingCost` in [ElectryEngine](Source/DSP/ElectryEngine.cpp)),
+and sped up hot DSP loops with `Float2`/`Double2` vectorization and Jacobian
+prediction in [ElectryFx](Source/DSP/ElectryFx.cpp) (L/R delay/diffuser/comb
+network, paired `powerTubePairLookup`, and `phaseInverterCoupledStep`), keeping
+`ElectryDSPCxx17`, all 49 DSP `unit` tests, ASan/UBSan, and `Electry.CpuBudget`
+under 10% single-core RT across all four factory demos (`6.20%` Factory Default,
+`8.16%` Blues Rock Lead on Apple M1 Max) without relaxing any quality setting.
+
 ### 2.12.0 — 2026-12-01 — An amp in a room, and only a guitar's keys
 
 On the Strat and the Telecaster (the Rack device), the jack can go into an

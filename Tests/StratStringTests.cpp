@@ -1208,6 +1208,53 @@ void testPalmTuning()
     check(ok && peak < 40.0, "live palm-damper sweeps stay finite and bounded");
 }
 
+void testFrettedReleaseNoClick()
+{
+    const auto band2to8k = [](const std::vector<float>& x, double rate, int start, int count) {
+        double sum = 0.0;
+        for (int f = 2000; f <= 8000; f += 500)
+        {
+            const double w = 2.0 * pi * static_cast<double>(f) / rate;
+            double c = 0.0, s = 0.0;
+            for (int i = 0; i < count; ++i)
+            {
+                const double v = static_cast<double>(x[static_cast<size_t>(start + i)]);
+                c += v * std::cos(w * i);
+                s += v * std::sin(w * i);
+            }
+            sum += (c * c + s * s) / std::max(1, count * count);
+        }
+        return 10.0 * std::log10(std::max(sum, 1e-30));
+    };
+
+    const double rate = 48000.0;
+    for (int s : {0, 1, 2})
+    {
+        auto str = makeString(rate, s, 5);
+        str->pluck(1.8, pickMetres, 0.0003);
+        const auto sustained = run(*str, rate, 0.12, 0);
+        const double pre = band2to8k(sustained, rate, static_cast<int>(0.090 * rate),
+                                     static_cast<int>(0.025 * rate));
+
+        str->setDamper(1, str->fretMetres(5.0) + 0.006, 2.0, 0.025, 0.0025);
+        str->setFingerEnd(2.0);
+        const auto liftBuf = run(*str, rate, 0.035, 0);
+        const double liftSpike = band2to8k(liftBuf, rate, 0, static_cast<int>(0.020 * rate));
+
+        str->setTuning(0.0, 1.0, false);
+        const auto leaveBuf = run(*str, rate, 0.100, 0);
+        double worstLeave = -300.0;
+        for (int off = 0; off <= static_cast<int>(0.075 * rate); off += 240)
+            worstLeave = std::max(worstLeave,
+                                  band2to8k(leaveBuf, rate, off, static_cast<int>(0.020 * rate)));
+
+        std::printf("fretted release click check s=%d: pre %.1f, lift %.1f, leave %.1f dB\n",
+                    s, pre, liftSpike, worstLeave);
+        check(liftSpike < pre + 3.0, "lifting a fretted string does not produce a 2-8 kHz click");
+        check(worstLeave < pre - 10.0, "joining open length after lift does not produce a 2-8 kHz click");
+    }
+}
+
 } // namespace
 
 int main()
@@ -1241,6 +1288,7 @@ int main()
     testBareStringPolarity();
     testResetBitExactness();
     testPalmTuning();
+    testFrettedReleaseNoClick();
     if (failures == 0)
         std::printf("StratString: all checks passed\n");
     return failures == 0 ? 0 : 1;

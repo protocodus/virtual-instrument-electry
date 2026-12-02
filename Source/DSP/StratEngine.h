@@ -116,7 +116,8 @@ public:
     void setBend(int stringIndex, double pitchRatio) noexcept;
     const StratBridge& bridge() const noexcept { return tremolo; }
     void setDamper(int stringIndex, int damper, double metresFromBridge,
-                   double kilogramsPerSecond, double widthMetres = 0.0) noexcept;
+                   double kilogramsPerSecond, double widthMetres = 0.0,
+                   double rampSeconds = 0.0) noexcept;
     // StratString::rub: the fretting finger's own force.
     void rub(int stringIndex, double metresFromBridge, double speed, double newtons) noexcept;
     // A finger taking the string down to `fret` (setFret, then

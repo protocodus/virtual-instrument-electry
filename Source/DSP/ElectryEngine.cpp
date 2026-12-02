@@ -3461,18 +3461,22 @@ float ElectryEngine::frettingCost(int fret, float handPosition) noexcept
 
     const float low = handPosition;
     const float high = low + static_cast<float>(frettingHandReach);
+    // Physical fret spacing narrows exponentially up the neck (2^(-f/12)),
+    // so reaching out of position near the nut spans wider finger stretch than
+    // the same fret delta higher up the fretboard.
+    const float spacingScale = 0.65f + 0.35f * std::exp2(-low / 12.0f);
     if (fret < low)
     {
         // The hand pivots forward from the thumb, so reaching back below the
         // index finger is the more expensive of the two directions.
-        return 1.6f * (low - static_cast<float>(fret));
+        return 1.6f * spacingScale * (low - static_cast<float>(fret));
     }
     if (fret > high)
-        return static_cast<float>(fret) - high;
+        return spacingScale * (static_cast<float>(fret) - high);
 
     // Inside the hand's span every note is reachable; the small tilt prefers
     // the index finger, which breaks ties the way a player's hand does.
-    return 0.05f * (static_cast<float>(fret) - low);
+    return 0.05f * spacingScale * (static_cast<float>(fret) - low);
 }
 
 void ElectryEngine::returnFrettingHandIfIdle(bool newChord) noexcept

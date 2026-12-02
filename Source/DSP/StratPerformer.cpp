@@ -445,6 +445,13 @@ double fingerMetres(const StratEngine& guitar, int s, double fret, double place 
     return at + (guitar.fretMetres(s, f - 1.0) - at) * place;
 }
 
+// Physical distance along the scale from the nut to `fret`, capturing
+// narrower fret spacing at high positions for left-hand span ergonomics.
+double fretPosMetres(int fret) noexcept
+{
+    return fret <= 0 ? 0.0 : scale * (1.0 - std::pow(2.0, -static_cast<double>(fret) / 12.0));
+}
+
 double clamp(double value, double low, double high) noexcept
 {
     return value < low ? low : (value > high ? high : value);
@@ -614,6 +621,8 @@ void StratPerformer::reset() noexcept
     damping = false;
     solo = 0;
     hand = 2.0;
+    lastHandMoveAt = -1000000;
+    lastWasOpen = false;
     nextStrokeUp = false;
     tilt = tiltSeed;
     scatter = scatterSeed;
@@ -933,11 +942,14 @@ void StratPerformer::release(int s) noexcept
     StringState& st = strings[static_cast<size_t>(s)];
     cancelEvents(s, EventKind::liftTouch);
     cancelEvents(s, EventKind::leaveString);
-    // The fretting finger lets go of the fret but stays on the string.
+    // Fretted releases drop the fingertip beside the fret; open-string releases
+    // damp cleanly with the picking-hand side so the fretting hand stays put.
     const double rest = st.fret, place = st.place;
-    const double at = fingerMetres(*guitar, s, rest, place);
+    const double at = rest > 0.0
+        ? fingerMetres(*guitar, s, rest, place)
+        : clamp(current.pickMetres + pickLine[s], 0.055, 0.160);
     stopRub(s);
-    guitar->setDamper(s, 1, at, fingerResistance, fingerWidth);
+    guitar->setDamper(s, 1, at, fingerResistance, fingerWidth, 0.0025);
     const double lift = steadyStroke
         ? liftSeconds
         : logBetween(shortestLiftSeconds, longestLiftSeconds, uniformDraw(fretHand));
@@ -1004,12 +1016,13 @@ void StratPerformer::release(int s) noexcept
     // recording's noise 77 to 85 dB down. The flesh is the finger's, where
     // the finger lies. The strings ring free from the next stroke, as the
     // recording's own lines do in each note.
+    const double restHand = rest > 0.0 ? rest : hand;
     for (int t = 0; t < StratEngine::stringCount; ++t)
     {
         StringState& free = strings[static_cast<size_t>(t)];
         if (free.note >= 0 || free.released || free.handResting)
             continue;
-        guitar->setDamper(t, 1, fingerMetres(*guitar, t, rest, place), fingerResistance, fingerWidth);
+        guitar->setDamper(t, 1, fingerMetres(*guitar, t, restHand, place), fingerResistance, fingerWidth, 0.0025);
         free.handResting = true;
     }
 }
@@ -1540,6 +1553,11 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
     const int placed = count < StratEngine::stringCount ? count : StratEngine::stringCount;
     double best = 1e300;
     bool used[StratEngine::stringCount] {};
+    const double handPosMetres = fretPosMetres(static_cast<int>(std::lround(hand)));
+    const double shiftDt = lastHandMoveAt > -900000
+        ? clamp(static_cast<double>(now - lastHandMoveAt) / std::max(sampleRate, 1.0), 0.025, 0.40)
+        : 0.40;
+    const double shiftSpeedScale = 0.40 / std::max(shiftDt, 0.08);
     const auto noteCost = [&](int s, int fret, const Pending& p) {
         const int note = p.note;
         double c = held[static_cast<size_t>(s)] ? 20.0 : 0.0;
@@ -1563,9 +1581,14 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
         if (fret == 0 && style == Articulation::vibrato && placed == 1)
             c += 50.0;
         if (fret == 0)
-            return c + (hand <= 5.0 ? 0.0 : 3.0);
+            return c + (hand <= 4.5 ? 0.0 : (hand >= 5.0 && !lastWasOpen ? 4.0 : 3.0));
         const double low = hand - 1.0, high = hand + 3.0;
-        c += (fret < low ? low - fret : 0.0) + (fret > high ? fret - high : 0.0);
+        const double outOfBox = (fret < low ? low - fret : 0.0) + (fret > high ? fret - high : 0.0);
+        c += outOfBox;
+        if (outOfBox > 0.0)
+            c += 8.0 * shiftSpeedScale * std::abs(fretPosMetres(fret) - handPosMetres);
+        if (placed == 1 && lastPickedString >= 0)
+            c += 0.04 * std::abs(s - lastPickedString);
         return c + 0.05 * fret;
     };
     const auto search = [&](const auto& self, int i, double cost) -> void {
@@ -1575,25 +1598,77 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
         // through the inlined recursion (-Warray-bounds).
         if (i >= placed || i >= StratEngine::stringCount)
         {
+            std::array<int, 6> shapeFret {};
+            shapeFret.fill(-1);
+            for (int s = 0; s < StratEngine::stringCount; ++s)
+                if (held[static_cast<size_t>(s)] && strings[static_cast<size_t>(s)].note >= 0)
+                    shapeFret[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].fretted
+                        ? static_cast<int>(std::lround(strings[static_cast<size_t>(s)].fret))
+                        : 0;
             int lowest = frets + 1, highest = 0;
             double extra = 0.0;
             for (int a = 0; a < placed; ++a)
             {
-                if (trial[static_cast<size_t>(a)] < 0)
+                const int sa = trial[static_cast<size_t>(a)];
+                if (sa < 0)
                     continue;
-                const int f = notes[a].note - openNote[trial[static_cast<size_t>(a)]];
+                const int f = notes[a].note - openNote[sa];
+                shapeFret[static_cast<size_t>(sa)] = f;
+                for (int b = a + 1; b < placed; ++b)
+                    if (trial[static_cast<size_t>(b)] >= 0
+                        && trial[static_cast<size_t>(b)] < sa)
+                        extra += 2.0;
+            }
+            int frettedCount = 0;
+            for (int s = 0; s < StratEngine::stringCount; ++s)
+            {
+                const int f = shapeFret[static_cast<size_t>(s)];
                 if (f > 0 && f <= frets)
                 {
                     lowest = f < lowest ? f : lowest;
                     highest = f > highest ? f : highest;
+                    ++frettedCount;
                 }
-                for (int b = a + 1; b < placed; ++b)
-                    if (trial[static_cast<size_t>(b)] >= 0
-                        && trial[static_cast<size_t>(b)] < trial[static_cast<size_t>(a)])
-                        extra += 2.0;
             }
-            if (highest - lowest > 4)
-                extra += 3.0 * (highest - lowest - 4);
+            if (lowest <= highest)
+            {
+                const double spanMetres = fretPosMetres(highest) - fretPosMetres(lowest);
+                const int maxComfortFrets = lowest >= 10 ? 5 : 4;
+                if (highest - lowest > maxComfortFrets)
+                    extra += 2.5 * (highest - lowest - maxComfortFrets);
+                if (spanMetres > 0.105)
+                    extra += 160.0 * (spanMetres - 0.105);
+            }
+            // Enforce 4-finger ergonomics: shapes with 5-6 fretted notes must
+            // form a valid index barre at `lowest` without choking an inner open string.
+            if (frettedCount > 4)
+            {
+                int lowBarre = StratEngine::stringCount, highBarre = -1;
+                int barreCount = 0, extraFingers = 0;
+                bool blockedOpen = false;
+                for (int s = 0; s < StratEngine::stringCount; ++s)
+                {
+                    const int f = shapeFret[static_cast<size_t>(s)];
+                    if (f == lowest)
+                    {
+                        lowBarre = std::min(lowBarre, s);
+                        highBarre = std::max(highBarre, s);
+                        ++barreCount;
+                    }
+                    else if (f > lowest)
+                        ++extraFingers;
+                }
+                for (int s = lowBarre + 1; s < highBarre; ++s)
+                    if (shapeFret[static_cast<size_t>(s)] == 0)
+                        blockedOpen = true;
+                if (blockedOpen)
+                    extra += 35.0;
+                const int fingersNeeded = (barreCount >= 2 && !blockedOpen)
+                    ? (1 + extraFingers)
+                    : frettedCount;
+                if (fingersNeeded > 4)
+                    extra += 40.0 * (fingersNeeded - 4);
+            }
             if (cost + extra < best)
             {
                 best = cost + extra;
@@ -1734,7 +1809,8 @@ void StratPerformer::startStroke() noexcept
             last = stringFor[static_cast<size_t>(i)] > last ? stringFor[static_cast<size_t>(i)] : last;
         }
 
-    double lowestFret = frets + 1.0;
+    double lowestFret = frets + 1.0, highestFret = 0.0;
+    bool anyOpen = false;
     for (int i = 0; i < count; ++i)
     {
         const int s = stringFor[static_cast<size_t>(i)];
@@ -1763,7 +1839,7 @@ void StratPerformer::startStroke() noexcept
         const int crossed = strokeUp ? last - s : s - first;
         const int span = std::max(last - first, 1);
         const double strumArc = !steadyStroke && count >= 3
-            ? 1.0 + 0.04 * (1.0 - 2.0 * static_cast<double>(crossed) / static_cast<double>(span))
+            ? 1.0 + (strokeUp ? 0.035 : 0.050) * (1.0 - 2.0 * static_cast<double>(crossed) / static_cast<double>(span))
             : 1.0;
         Event e;
         // A single pick lands at the MIDI frame. On a chord, only the chosen
@@ -1800,8 +1876,13 @@ void StratPerformer::startStroke() noexcept
         st.fret = e.fret;
         st.fretted = !dead && fret > 0;
         st.order = ++orderCounter;
-        if (fret > 0 && fret < lowestFret)
-            lowestFret = fret;
+        if (fret == 0)
+            anyOpen = true;
+        if (fret > 0)
+        {
+            lowestFret = fret < lowestFret ? fret : lowestFret;
+            highestFret = fret > highestFret ? fret : highestFret;
+        }
     }
     // Which strings this stroke's chord has struck so far.
     if (now - chordStart > static_cast<std::int64_t>(chordWithinSeconds * sampleRate))
@@ -1828,9 +1909,21 @@ void StratPerformer::startStroke() noexcept
             letGo.string = s;
             schedule(letGo);
         }
-    // The hand settles where the shape's lowest fretted note sits.
-    if (lowestFret <= frets && (lowestFret < hand - 1.0 || lowestFret > hand + 3.0))
-        hand = lowestFret;
+    // Track the left-hand anchor smoothly across the shape's fretted span.
+    if (lowestFret <= frets)
+    {
+        if (lowestFret < hand - 1.0 || lowestFret > hand + 3.0)
+        {
+            hand = lowestFret;
+            lastHandMoveAt = now;
+        }
+        else if (highestFret > hand + 3.0)
+        {
+            hand = std::max(1.0, highestFret - 3.0);
+            lastHandMoveAt = now;
+        }
+    }
+    lastWasOpen = lowestFret > frets && anyOpen;
     unprepare();
 }
 

@@ -2981,6 +2981,109 @@ void testArticulationAndPickBalance()
     }
 }
 
+void testFrettedReleaseClean()
+{
+    const auto band2to8k = [](const std::vector<float>& x, int start, int count) {
+        double sum = 0.0;
+        for (int f = 2000; f <= 8000; f += 500)
+        {
+            const double w = 2.0 * pi * static_cast<double>(f) / rate;
+            double c = 0.0, s = 0.0;
+            for (int i = 0; i < count; ++i)
+            {
+                const double v = static_cast<double>(x[static_cast<size_t>(start + i)]);
+                c += v * std::cos(w * i);
+                s += v * std::sin(w * i);
+            }
+            sum += (c * c + s * s) / std::max(1, count * count);
+        }
+        return 10.0 * std::log10(std::max(sum, 1e-30));
+    };
+
+    for (const int note : {41, 45, 52, 57})
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.releaseNoise = 0.0;
+        c.lookahead = false;
+        p->setControls(c);
+        p->noteOn(0, note, 110);
+        const auto sustain = render(*p, 0.25);
+        const double pre = band2to8k(sustain, static_cast<int>(0.215 * rate), static_cast<int>(0.025 * rate));
+        const double preRmsDb = 10.0 * std::log10(std::max(energy(sustain, 0.215, 0.025), 1e-30));
+
+        p->noteOff(0, note);
+        const auto rel = render(*p, 0.14);
+        double worst = -300.0;
+        for (int off = 0; off <= static_cast<int>(0.115 * rate); off += static_cast<int>(0.005 * rate))
+            worst = std::max(worst, band2to8k(rel, off, static_cast<int>(0.020 * rate)));
+
+        std::printf("performer fretted release note=%d: pre2-8k %.1f, preRMS %.1f, worst post %.1f dB\n",
+                    note, pre, preRmsDb, worst);
+        check(worst < preRmsDb - 18.0 && worst < -30.0,
+              "releasing a fretted note produces no 2-8 kHz waveguide click");
+    }
+}
+
+void testBiomechanicalHandAndErgonomics()
+{
+    // 1. High-position closed continuity & narrow fret-width 5-fret reach at fret 12..16.
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 52 + 12, 90); // G string 12th fret (or D 14th) -> E4 (64) or F#4 (66)
+        p->noteOn(0, 66, 95);      // D string 16th or G 11th
+        render(*p, 0.05);
+        p->noteOff(0, 64);
+        p->noteOff(0, 66);
+        render(*p, 0.01);
+        // After high notes around fret 12, open pitch E4 (64) in closed line stays fretted if anchor >= 5,
+        // or verify B minor barre {47, 54, 59, 62, 66} voices {-1, 2, 4, 4, 3, 2}.
+        auto q = makePerformer();
+        for (int n : {47, 54, 59, 62, 66})
+            q->noteOn(0, n, 100);
+        render(*q, 0.05);
+        std::array<int, 6> bm {};
+        for (int s = 0; s < 6; ++s)
+            bm[static_cast<size_t>(s)] = q->stringNote(s) >= 0 ? q->stringFret(s) : -1;
+        const std::array<int, 6> expectedBm {-1, 2, 4, 4, 3, 2};
+        check(bm == expectedBm, "biomechanical barre solver voices B minor as {-1,2,4,4,3,2}");
+
+        // Closed-position solo run: anchor moved up to fret 12 prefers closed G=64 on B/G over open string 5.
+        auto r = makePerformer();
+        r->noteOn(0, 76, 95); // E5 on string 5 fret 12 -> moves hand anchor to 12
+        render(*r, 0.05);
+        r->noteOff(0, 76);
+        render(*r, 0.01);
+        r->noteOn(0, 64, 95); // E4 -> with hand at 12, stays closed instead of open high E
+        render(*r, 0.05);
+        int playedOn = -1, playedFret = -1;
+        for (int s = 0; s < 6; ++s)
+            if (r->stringNote(s) == 64)
+            {
+                playedOn = s;
+                playedFret = r->stringFret(s);
+            }
+        check(playedOn >= 0 && playedFret > 0, "high-neck line stays on fretted strings instead of jumping to open");
+    }
+
+    // 2. Open-string release while left hand is up the neck still mutes cleanly via picking hand.
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 76, 95); // sets anchor to fret 12
+        render(*p, 0.05);
+        p->noteOff(0, 76);
+        render(*p, 0.02);
+        p->noteOn(0, 40, 100, 0); // explicit open E2
+        render(*p, 0.12);
+        const auto ring = render(*p, 0.05);
+        p->noteOff(0, 40);
+        const auto decay = render(*p, 0.35);
+        const double eRing = energy(ring, 0.0, 0.05);
+        const double eAfter = energy(decay, 0.20, 0.10);
+        check(eAfter < 1e-3 * eRing, "open string released with hand up the neck damps cleanly");
+    }
+}
+
 int main()
 {
     testFingerWheel();
@@ -3031,6 +3134,8 @@ int main()
     testAllTonesTuned();
     testPerformerStateFixes();
     testArticulationAndPickBalance();
+    testFrettedReleaseClean();
+    testBiomechanicalHandAndErgonomics();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;
