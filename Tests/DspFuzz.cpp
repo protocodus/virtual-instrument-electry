@@ -72,6 +72,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 break;
             case 2:
                 controls.amp.on = (input.Byte() & 1u) != 0;
+                controls.amp.cabinetOn = (input.Byte() & 2u) != 0;
                 controls.amp.controls.channel = static_cast<int>(input.Byte() % 4);
                 controls.amp.controls.gain = finiteOrDefault(input.Scalar(), 0.5);
                 controls.amp.controls.bass = finiteOrDefault(input.Scalar(), 0.5);

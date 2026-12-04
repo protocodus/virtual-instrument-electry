@@ -34,7 +34,7 @@ struct ParameterExpectation
     float tolerance;
 };
 
-constexpr std::array<ParameterExpectation, 40> expectedParameters {{
+constexpr std::array<ParameterExpectation, 41> expectedParameters {{
     { electry::parameters::guitar,           0.0f,   1.0e-5f },
     { electry::parameters::pickupSelector,   4.0f,   1.0e-5f },
     { electry::parameters::telePickup,       0.0f,   1.0e-5f },
@@ -50,6 +50,7 @@ constexpr std::array<ParameterExpectation, 40> expectedParameters {{
     { electry::parameters::lookahead,        0.0f,   1.0e-5f },
     { electry::parameters::output,           0.0f,   1.0e-5f },
     { electry::parameters::ampEnabled,       0.0f,   1.0e-5f },
+    { electry::parameters::cabinetEnabled,   0.0f,   1.0e-5f },
     { electry::parameters::ampChannel,       0.0f,   1.0e-5f },
     { electry::parameters::ampGain,          0.5f,   1.0e-5f },
     { electry::parameters::ampBass,          0.5f,   1.0e-5f },
@@ -161,7 +162,7 @@ void testParameterLayoutAndDefaults()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
     expect (p->getParameters().size() == static_cast<int> (expectedParameters.size()),
-            "processor does not expose exact 40 APVTS parameters");
+            "processor does not expose exact 41 APVTS parameters");
 
     std::set<std::string> uniqueIds;
     for (std::size_t i = 0; i < expectedParameters.size(); ++i)
@@ -286,6 +287,7 @@ void testAudioKeyswitchesAndStratTeleAmp()
     // Switch to Tele bridge + Amp On -> stereo cabinet + room audio.
     setParameterValue (*p, electry::parameters::guitar, 1.0f);
     setParameterValue (*p, electry::parameters::ampEnabled, 1.0f);
+    setParameterValue (*p, electry::parameters::cabinetEnabled, 1.0f);
     setParameterValue (*p, electry::parameters::micLeftPosition, 0.0f);
     setParameterValue (*p, electry::parameters::micRightType, 6.0f);
     setParameterValue (*p, electry::parameters::micRightDistance, 30.0f);

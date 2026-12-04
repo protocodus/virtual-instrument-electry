@@ -26,6 +26,7 @@ inline constexpr auto lookahead        = "lookahead";
 inline constexpr auto output           = "output";
 
 inline constexpr auto ampEnabled       = "ampEnabled";
+inline constexpr auto cabinetEnabled   = "cabinetEnabled";
 inline constexpr auto ampChannel       = "ampChannel";
 inline constexpr auto ampGain          = "ampGain";
 inline constexpr auto ampBass          = "ampBass";
@@ -173,6 +174,7 @@ private:
         std::atomic<float>* output = nullptr;
 
         std::atomic<float>* ampEnabled = nullptr;
+        std::atomic<float>* cabinetEnabled = nullptr;
         std::atomic<float>* ampChannel = nullptr;
         std::atomic<float>* ampGain = nullptr;
         std::atomic<float>* ampBass = nullptr;

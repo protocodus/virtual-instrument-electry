@@ -32,6 +32,7 @@ public:
         stratPickup = find("Strat pickup");
         volume = find("Volume");
         ampEnabled = find("Amp enabled");
+        cabinetEnabled = find("Cabinet enabled");
         ampChannel = find("Amp channel");
         micLeftEnabled = find("Mic L enabled");
         micRightEnabled = find("Mic R enabled");
@@ -51,10 +52,10 @@ public:
         const float boost = std::max(1.0f, std::pow(10.0f, decibels / 20.0f));
         limits.silenceFloor *= boost;
         limits.dcLimit *= boost;
-        // Zero volume or both cabinet microphones disabled with the amp active is silent by design.
-        const bool ampMayRun = most(ampEnabled) >= 0.5f;
+        // Zero volume or both cabinet microphones disabled with the cabinet active is silent by design.
+        const bool cabMayRun = most(cabinetEnabled) >= 0.5f;
         const bool bothMicsOff = minVal(micLeftEnabled) < 0.5f && minVal(micRightEnabled) < 0.5f;
-        if (minVal(volume) <= 0.01f || (ampMayRun && bothMicsOff))
+        if (minVal(volume) <= 0.01f || (cabMayRun && bothMicsOff))
             limits.soundsWhileHeld = false;
         return limits;
     }
@@ -86,23 +87,28 @@ public:
         if (name == "Master")
             return { Reach::Held, "", { { ampEnabled, 1.0f }, { ampChannel, 0.5f } } };
         if (name == "Mic L enabled" || name == "Mic R enabled")
-            return { Reach::Held, "", { { ampEnabled, 1.0f }, { micRightType, 6.0f / 7.0f } } };
+            return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { micRightType, 6.0f / 7.0f } } };
 
-        if (is({ "Amp channel", "Gain", "Bass", "Middle", "Treble", "Presence", "Cabinet",
+        if (is({ "Amp channel", "Gain", "Bass", "Middle", "Treble", "Presence" }))
+        {
+            if (value >= 0.0f)
+                return { Reach::Held, "", { { ampEnabled, 1.0f } } };
+        }
+        if (is({ "Cabinet",
                  "Mic L type", "Mic L position", "Mic L distance", "Mic L angle",
                  "Mic L volume", "Mic L pan", "Mic L phase",
                  "Mic R type", "Mic R position", "Mic R distance", "Mic R angle",
                  "Mic R volume", "Mic R pan", "Mic R phase",
                  "Room" }))
         {
-            if (name == "Amp enabled" || value >= 0.0f)
-                return { Reach::Held, "", { { ampEnabled, 1.0f } } };
+            if (value >= 0.0f)
+                return { Reach::Held, "", { { cabinetEnabled, 1.0f } } };
         }
         return {};
     }
 
 private:
-    std::size_t guitar = 0, stratPickup = 0, volume = 0, ampEnabled = 0, ampChannel = 0,
+    std::size_t guitar = 0, stratPickup = 0, volume = 0, ampEnabled = 0, cabinetEnabled = 0, ampChannel = 0,
                 micLeftEnabled = 0, micRightEnabled = 0, micRightType = 0, output = 0;
 };
 } // namespace

@@ -233,6 +233,7 @@ private:
 
     // Amplifier & cabinet
     ElectryTextButton ampEnableButton { "AMP OFF" };
+    ElectryTextButton cabinetEnableButton { "CAB OFF" };
     ElectryChoiceStrip ampChannelStrip {
         "CHANNEL", { "CLEAN", "OD", "DIST" }, 3, "AMP CHANNEL"
     };
@@ -278,6 +279,7 @@ private:
     std::unique_ptr<ButtonAttachment> fingerBendAttachment;
     std::unique_ptr<ButtonAttachment> lookaheadAttachment;
     std::unique_ptr<ButtonAttachment> ampEnableAttachment;
+    std::unique_ptr<ButtonAttachment> cabinetEnableAttachment;
     std::unique_ptr<ButtonAttachment> micLeftEnableAttachment;
     std::unique_ptr<ButtonAttachment> micLeftPhaseAttachment;
     std::unique_ptr<ButtonAttachment> micRightEnableAttachment;

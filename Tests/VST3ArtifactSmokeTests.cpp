@@ -71,7 +71,7 @@ std::vector<juce::AudioProcessorParameter*> findProductParameters (
     }
 
     expect (result.size() == Size,
-            "VST3 does not expose the exact unique 40-parameter Electry surface");
+            "VST3 does not expose the exact unique 41-parameter Electry surface");
     return result;
 }
 } // namespace
@@ -125,12 +125,12 @@ int main (int argc, char** argv)
                 && plugin->getTotalNumOutputChannels() == 2,
             "instantiated VST3 is not a zero-input, stereo instrument");
 
-    const std::array<juce::String, 40> expectedParameterNames {
+    const std::array<juce::String, 41> expectedParameterNames {
         "Guitar", "Strat pickup", "Tele pickup", "Volume",
         "Tone neck", "Tone middle", "Pick position", "Pick",
         "Strum", "Release noise", "Player feel", "Finger bend wheel",
         "Lookahead", "Output level",
-        "Amp enabled", "Amp channel", "Gain", "Bass",
+        "Amp enabled", "Cabinet enabled", "Amp channel", "Gain", "Bass",
         "Middle", "Treble", "Presence", "Master",
         "Cabinet",
         "Mic L enabled", "Mic L type", "Mic L position", "Mic L distance", "Mic L angle",
@@ -289,6 +289,6 @@ int main (int argc, char** argv)
 
     if (failures == 0)
         std::cout << "Electry built VST3 artifact smoke test passed "
-                     "(40 product parameters; JUCE wrapper parameters excluded)\n";
+                     "(41 product parameters; JUCE wrapper parameters excluded)\n";
     return failures == 0 ? 0 : 1;
 }

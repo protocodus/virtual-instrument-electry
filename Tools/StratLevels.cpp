@@ -189,7 +189,10 @@ int main(int argc, char** argv)
         else if (a == "--strum")
             controls.strumSeconds = value();
         else if (a == "--amp")
+        {
             controls.amp.on = true;
+            controls.amp.cabinetOn = true;
+        }
         else if (a == "--channel")
             controls.amp.controls.channel = static_cast<int>(value());
         else if (a == "--gain")

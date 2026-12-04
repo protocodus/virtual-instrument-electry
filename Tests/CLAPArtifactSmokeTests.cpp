@@ -228,7 +228,7 @@ void testArtifact (const std::filesystem::path& path)
              "CLAP does not advertise MIDI input");
 
     const auto* params = extension<clap_plugin_params_t> (plugin.get(), CLAP_EXT_PARAMS);
-    require (params->count (plugin.get()) == 40, "CLAP must expose 40 product parameters");
+    require (params->count (plugin.get()) == 41, "CLAP must expose 41 product parameters");
     std::vector<clap_param_info_t> parameterInfo;
     std::unordered_set<clap_id> parameterIDs;
     clap_param_info_t outputLevel {};
@@ -397,7 +397,7 @@ int main (int argc, char** argv)
     {
         require (argc == 2, "usage: ElectryCLAPArtifactSmokeTests <CLAP binary>");
         testArtifact (std::filesystem::absolute (argv[1]));
-        std::cout << "Electry built CLAP artifact smoke test passed (40 parameters, state restore, MIDI audio)\n";
+        std::cout << "Electry built CLAP artifact smoke test passed (41 parameters, state restore, MIDI audio)\n";
         return 0;
     }
     catch (const std::exception& error)

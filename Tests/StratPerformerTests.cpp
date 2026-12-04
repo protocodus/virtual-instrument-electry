@@ -2544,7 +2544,7 @@ void testAllControlsAndKeyswitchesHaveSoundImpact()
               > 1e-4,
           "player noise has audible impact");
     check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.amp.on = true; return c; }()))
+                  renderControls([&] { auto c = base; c.amp.on = true; c.amp.cabinetOn = true; return c; }()))
               > 1e-3,
           "the amp has audible impact");
     check(rmsDiff(renderControls(base),

@@ -12,6 +12,7 @@ namespace electry
 struct AmpSettings
 {
     bool on = false;
+    bool cabinetOn = false;
     protocodus::dsp::rigs::AmpControls controls {};
     protocodus::dsp::rigs::Cabinet cabinet = protocodus::dsp::rigs::Cabinet::OpenCombo;
     std::array<protocodus::dsp::rigs::MicPlacement, 2> mics {{
@@ -36,6 +37,8 @@ public:
 
     static constexpr double kJackVoltsPerPascal = 0.0216;
     static constexpr double kAmpVoltsPerJackVolt = 0.234;
+    static constexpr double kDirectOutPerSpeakerVolt = 0.04;
+    static constexpr double kDirectCabinetVoltsPerInput = 40.0;
     static constexpr double kWarmSeconds = 0.08;
     static constexpr double kFadeSeconds = 0.01;
     static constexpr double kControlSmoothSeconds = 0.010;

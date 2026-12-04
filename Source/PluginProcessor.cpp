@@ -77,9 +77,10 @@ constexpr std::array<FactoryParameterValue, 5> teleTwangValues {{
     { electry::parameters::output,         1.1f },
 }};
 
-constexpr std::array<FactoryParameterValue, 8> cleanComboValues {{
+constexpr std::array<FactoryParameterValue, 9> cleanComboValues {{
     { electry::parameters::output,            6.0f },
     { electry::parameters::ampEnabled,        1.0f },
+    { electry::parameters::cabinetEnabled,    1.0f },
     { electry::parameters::ampChannel,        0.0f },
     { electry::parameters::ampGain,           0.40f },
     { electry::parameters::ampTreble,         0.60f },
@@ -88,9 +89,10 @@ constexpr std::array<FactoryParameterValue, 8> cleanComboValues {{
     { electry::parameters::micRightDistance,  30.0f },
 }};
 
-constexpr std::array<FactoryParameterValue, 12> crunchRoomValues {{
+constexpr std::array<FactoryParameterValue, 13> crunchRoomValues {{
     { electry::parameters::output,            6.0f },
     { electry::parameters::ampEnabled,        1.0f },
+    { electry::parameters::cabinetEnabled,    1.0f },
     { electry::parameters::ampChannel,        1.0f },
     { electry::parameters::ampGain,           0.55f },
     { electry::parameters::cabinet,           1.0f },
@@ -103,10 +105,11 @@ constexpr std::array<FactoryParameterValue, 12> crunchRoomValues {{
     { electry::parameters::room,              1.0f },
 }};
 
-constexpr std::array<FactoryParameterValue, 12> leadStackValues {{
+constexpr std::array<FactoryParameterValue, 13> leadStackValues {{
     { electry::parameters::pickupSelector,    0.0f },
     { electry::parameters::output,            4.5f },
     { electry::parameters::ampEnabled,        1.0f },
+    { electry::parameters::cabinetEnabled,    1.0f },
     { electry::parameters::ampChannel,        2.0f },
     { electry::parameters::ampGain,           0.60f },
     { electry::parameters::ampMiddle,         0.60f },
@@ -118,11 +121,12 @@ constexpr std::array<FactoryParameterValue, 12> leadStackValues {{
     { electry::parameters::micRightAngle,     15.0f },
 }};
 
-constexpr std::array<FactoryParameterValue, 9> teleCleanComboValues {{
+constexpr std::array<FactoryParameterValue, 10> teleCleanComboValues {{
     { electry::parameters::guitar,            1.0f },
     { electry::parameters::telePickup,        1.0f },
     { electry::parameters::output,            4.5f },
     { electry::parameters::ampEnabled,        1.0f },
+    { electry::parameters::cabinetEnabled,    1.0f },
     { electry::parameters::ampChannel,        0.0f },
     { electry::parameters::ampGain,           0.42f },
     { electry::parameters::ampPresence,       0.58f },
@@ -321,6 +325,7 @@ ElectryAudioProcessor::ElectryAudioProcessor()
     parameterPointers.output           = parameters.getRawParameterValue (output);
 
     parameterPointers.ampEnabled       = parameters.getRawParameterValue (ampEnabled);
+    parameterPointers.cabinetEnabled   = parameters.getRawParameterValue (cabinetEnabled);
     parameterPointers.ampChannel       = parameters.getRawParameterValue (ampChannel);
     parameterPointers.ampGain          = parameters.getRawParameterValue (ampGain);
     parameterPointers.ampBass          = parameters.getRawParameterValue (ampBass);
@@ -500,6 +505,9 @@ ElectryAudioProcessor::createParameterLayout()
 
     result.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { ampEnabled, 1 }, "Amp enabled", defaults.amp.on));
+
+    result.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { cabinetEnabled, 1 }, "Cabinet enabled", defaults.amp.cabinetOn));
 
     result.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { ampChannel, 1 }, "Amp channel",
@@ -960,6 +968,7 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.outputDecibels = valueOf (parameterPointers.output, -24.0f, 12.0f, 0.0f);
 
     next.amp.on = valueOf (parameterPointers.ampEnabled) >= 0.5f;
+    next.amp.cabinetOn = valueOf (parameterPointers.cabinetEnabled) >= 0.5f;
     next.amp.controls.channel = juce::jlimit (0, 2,
         juce::roundToInt (valueOf (parameterPointers.ampChannel, 0.0f, 2.0f)));
     next.amp.controls.gain = valueOf (parameterPointers.ampGain, 0.0f, 1.0f, 0.5f);

@@ -1242,10 +1242,18 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     ampEnableButton.setComponentID (electry::parameters::ampEnabled);
     ampEnableButton.setClickingTogglesState (true);
     ampEnableButton.setWantsKeyboardFocus (true);
-    ampEnableButton.setTooltip ("Bypass or engage the Hot Rod tube amp, cabinet, microphones and room");
+    ampEnableButton.setTooltip ("Bypass or engage the Hot Rod tube amplifier");
     addAndMakeVisible (ampEnableButton);
     ampEnableAttachment = std::make_unique<ButtonAttachment> (
         processor.parameters, electry::parameters::ampEnabled, ampEnableButton);
+
+    cabinetEnableButton.setComponentID (electry::parameters::cabinetEnabled);
+    cabinetEnableButton.setClickingTogglesState (true);
+    cabinetEnableButton.setWantsKeyboardFocus (true);
+    cabinetEnableButton.setTooltip ("Bypass or engage the speaker cabinet, room, and microphones");
+    addAndMakeVisible (cabinetEnableButton);
+    cabinetEnableAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::cabinetEnabled, cabinetEnableButton);
 
     ampChannelStrip.setComponentID (electry::parameters::ampChannel);
     ampChannelStrip.setTooltipText ("Select Clean, Overdrive, or Distortion preamp channel");
@@ -1394,23 +1402,27 @@ void ElectryAudioProcessorEditor::syncUiState()
 
     const bool ampOn = electryProcessor.parameters.getRawParameterValue (
         electry::parameters::ampEnabled)->load (std::memory_order_relaxed) >= 0.5f;
+    const bool cabOn = electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::cabinetEnabled)->load (std::memory_order_relaxed) >= 0.5f;
     ampEnableButton.setButtonText (ampOn ? "AMP ON" : "AMP OFF");
+    cabinetEnableButton.setButtonText (cabOn ? "CAB ON" : "CAB OFF");
     ampChannelStrip.setEnabledState (ampOn);
-    cabinetStrip.setEnabledState (ampOn);
+    cabinetStrip.setEnabledState (cabOn);
     for (auto* k : { &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
-                     &ampPresenceKnob, &ampMasterKnob,
-                     &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob,
+                     &ampPresenceKnob, &ampMasterKnob })
+        k->setEnabled (ampOn);
+    for (auto* k : { &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob,
                      &micLeftPanKnob, &micLeftVolKnob,
                      &micRightPosKnob, &micRightDistKnob, &micRightAngleKnob,
                      &micRightPanKnob, &micRightVolKnob,
                      &roomKnob })
-        k->setEnabled (ampOn);
-    micLeftButton.setEnabled (ampOn);
-    micLeftPhaseButton.setEnabled (ampOn);
-    micLeftTypeBox.setEnabled (ampOn);
-    micRightButton.setEnabled (ampOn);
-    micRightPhaseButton.setEnabled (ampOn);
-    micRightTypeBox.setEnabled (ampOn);
+        k->setEnabled (cabOn);
+    micLeftButton.setEnabled (cabOn);
+    micLeftPhaseButton.setEnabled (cabOn);
+    micLeftTypeBox.setEnabled (cabOn);
+    micRightButton.setEnabled (cabOn);
+    micRightPhaseButton.setEnabled (cabOn);
+    micRightTypeBox.setEnabled (cabOn);
 
     const int strokeIdx = electryProcessor.getCurrentStrokeIndex();
     const int artIdx = electryProcessor.getCurrentArticulationIndex();
@@ -1566,7 +1578,10 @@ void ElectryAudioProcessorEditor::resized()
         topLeft.removeFromLeft (8);
         ampChannelStrip.setBounds (topLeft);
         leftCol.removeFromTop (8);
-        cabinetStrip.setBounds (leftCol.removeFromTop (44));
+        auto cabRow = leftCol.removeFromTop (44);
+        cabinetEnableButton.setBounds (cabRow.removeFromLeft (92).withTrimmedTop (15));
+        cabRow.removeFromLeft (8);
+        cabinetStrip.setBounds (cabRow);
 
         inner.removeFromLeft (14);
         layoutKnobRow (inner, {

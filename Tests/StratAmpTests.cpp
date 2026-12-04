@@ -92,6 +92,7 @@ StratControls withAmp()
 {
     StratControls c;
     c.amp.on = true;
+    c.amp.cabinetOn = true;
     c.amp.mics[0].position = 0.02;
     c.amp.mics[0].distance = 0.03;
     c.amp.mics[1].type = 6; // the ribbon
@@ -141,6 +142,7 @@ void SwitchingCrossesOver()
 {
     StratControls off = withAmp();
     off.amp.on = false;
+    off.amp.cabinetOn = false;
     auto p = makePerformer(off);
     strum(*p);
     const Stereo before = render(*p, 0.3);
@@ -315,6 +317,43 @@ void MicVolumePanAndPhase()
     const Stereo nulled = runPair(canceled);
     check(rms(nulled.left, 0, nulled.left.size()) < 1e-4, "identical centered mics with one phase-inverted cancel");
 }
+
+void IndependentAmpAndCabinet()
+{
+    // Amp ON, Cabinet OFF -> mono direct amp signal unaffected by mic toggles.
+    StratControls ampOnly = withAmp();
+    ampOnly.amp.on = true;
+    ampOnly.amp.cabinetOn = false;
+    auto pAmp = makePerformer(ampOnly);
+    render(*pAmp, 0.2);
+    strum(*pAmp);
+    const Stereo outAmp = render(*pAmp, 0.6);
+    check(finite(outAmp), "amp-only output is finite");
+    bool mono = true;
+    for (size_t i = 0; i < outAmp.left.size(); ++i)
+        mono = mono && outAmp.left[i] == outAmp.right[i];
+    check(mono && rms(outAmp.left, 0, outAmp.left.size()) > 0.02, "amp-only is mono direct out");
+
+    // Amp OFF, Cabinet ON -> DI directly through speaker + stereo mics.
+    StratControls cabOnly = withAmp();
+    cabOnly.amp.on = false;
+    cabOnly.amp.cabinetOn = true;
+    cabOnly.amp.cabinet = protocodus::dsp::rigs::Cabinet::Modern412;
+    auto pCab = makePerformer(cabOnly);
+    render(*pCab, 0.2);
+    strum(*pCab);
+    const Stereo outCab = render(*pCab, 0.6);
+    check(finite(outCab), "cab-only output is finite");
+    double stereoDiff = 0.0;
+    for (size_t i = 0; i < outCab.left.size(); ++i)
+        stereoDiff += std::pow(static_cast<double>(outCab.left[i]) - outCab.right[i], 2.0);
+    stereoDiff = std::sqrt(stereoDiff / static_cast<double>(outCab.left.size()));
+    std::printf("independent modes: ampOnly %.3f V, cabOnly L %.3f V (diff %.3f V)\n",
+                rms(outAmp.left, 0, outAmp.left.size()),
+                rms(outCab.left, 0, outCab.left.size()), stereoDiff);
+    check(rms(outCab.left, 0, outCab.left.size()) > 0.02 && stereoDiff > 0.005,
+          "cab-only feeds stereo room and dual microphones");
+}
 } // namespace
 
 int main()
@@ -328,6 +367,7 @@ int main()
     AmpHearsAStrat();
     KnobAutomationStaysSmooth();
     MicVolumePanAndPhase();
+    IndependentAmpAndCabinet();
     if (failures > 0)
     {
         std::printf("Electry.StratAmp: %d check(s) failed\n", failures);
