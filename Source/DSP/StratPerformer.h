@@ -1,6 +1,6 @@
 #pragma once
 
-#include "OutputStage.h"
+#include "ProtocodusDSP/Dynamics/OutputStage.h"
 #include "StratAmp.h"
 #include "StratEngine.h"
 
