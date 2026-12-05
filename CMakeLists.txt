@@ -65,7 +65,6 @@ set(ELECTRY_DSP_SOURCES
     Source/DSP/StratString.cpp)
 set(ELECTRY_DSP_HEADERS
     Source/DSP/DspCompatibility.h
-    Source/DSP/OutputStage.h
     Source/DSP/StratAmp.h
     Source/DSP/StratBridge.h
     Source/DSP/StratCircuit.h
@@ -74,7 +73,7 @@ set(ELECTRY_DSP_HEADERS
     Source/DSP/StratString.h)
 
 # Protocodus DSP, the portfolio's shared building blocks (here the amp, its
-# cabinet, the microphones and the room), pinned as a submodule.
+# cabinet, the microphones, the room and the output limiter), pinned as a submodule.
 add_subdirectory(External/ProtocodusDSP)
 
 add_library(ElectryDSP STATIC
