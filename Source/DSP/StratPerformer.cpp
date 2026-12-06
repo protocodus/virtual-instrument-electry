@@ -592,7 +592,7 @@ void StratPerformer::prepare(double rate)
     pullRelease = -std::expm1(-controlSeconds / 0.010);
     guitar->prepare(rate);
     amp.prepare(rate);
-    limiter.Prepare(rate);
+    limiter.Prepare(rate, {}, protocodus::kTruePeakLimiter);
     reset();
     setControls(current);
 }

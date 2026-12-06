@@ -1,6 +1,7 @@
 #include "StratCircuit.h"
 
 #include "DspCompatibility.h"
+#include "ProtocodusDSP/Circuits/LinearCircuit.h"
 
 #include <cmath>
 
@@ -220,8 +221,7 @@ std::array<Coil, 3> coilsFor(StratCircuit::Guitar guitar) noexcept
 
 double StratCircuit::audioTaper(double rotation) noexcept
 {
-    rotation = rotation < 0.0 ? 0.0 : (rotation > 1.0 ? 1.0 : rotation);
-    return (std::pow(81.0, rotation) - 1.0) / 80.0;
+    return protocodus::dsp::circuits::TaperFraction(protocodus::dsp::circuits::Taper::Audio, rotation);
 }
 
 void StratCircuit::prepare(double sampleRate) noexcept
