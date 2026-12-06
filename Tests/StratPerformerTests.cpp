@@ -3359,6 +3359,201 @@ void testRapidRepluckStaysControlled()
     }
 }
 
+void testRealismUpgrades()
+{
+    // 1. Repeated identical strokes with playerNoise = 0.50 produce greater harmonic
+    // spectral variation vs playerNoise = 0.0 while remaining bit-exact across block sizes.
+    {
+        const auto runRepeats = [](double playerNoise, int blockSize) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.playerNoise = playerNoise;
+            c.circuit.position = electry::StratCircuit::Position::bridge;
+            p->setControls(c);
+            p->noteOn(0, StratPerformer::firstStrokeKey, 100);
+            p->noteOff(0, StratPerformer::firstStrokeKey);
+            std::vector<std::vector<float>> segs;
+            for (int k = 0; k < 10; ++k)
+            {
+                p->noteOn(0, 52, 108, 2);
+                segs.push_back(render(*p, 0.12, blockSize));
+                p->noteOff(0, 52);
+                render(*p, 0.18, blockSize);
+            }
+            return segs;
+        };
+        const auto clean = runRepeats(0.0, 251);
+        const auto humanA = runRepeats(0.50, 97);
+        const auto humanB = runRepeats(0.50, 251);
+        check(humanA == humanB, "repeated strokes with playerNoise stay bit-exact across block sizes");
+        const auto meanCosineDistance = [](const std::vector<std::vector<float>>& segs) {
+            constexpr double note52Hz = 164.813778;
+            std::vector<std::vector<double>> specs;
+            for (size_t k = 1; k < segs.size(); ++k)
+            {
+                std::vector<double> v;
+                for (int n = 2; n <= 36; ++n)
+                    v.push_back(std::pow(10.0, level(segs[k], 0.0, 0.035, n * note52Hz) / 20.0));
+                specs.push_back(std::move(v));
+            }
+            double distSum = 0.0;
+            for (size_t i = 0; i + 1 < specs.size(); ++i)
+            {
+                double dot = 0.0, na = 0.0, nb = 0.0;
+                for (size_t b = 0; b < specs[i].size(); ++b)
+                {
+                    dot += specs[i][b] * specs[i + 1][b];
+                    na += specs[i][b] * specs[i][b];
+                    nb += specs[i + 1][b] * specs[i + 1][b];
+                }
+                const double sim = dot / std::max(std::sqrt(na * nb), 1e-30);
+                distSum += 1.0 - std::clamp(sim, -1.0, 1.0);
+            }
+            return distSum / static_cast<double>(specs.size() - 1);
+        };
+        const double humanDist = meanCosineDistance(humanA);
+        const double cleanDist = meanCosineDistance(clean);
+        std::printf("repeated-note attack cosine dist: playerNoise 0.50 %.5f vs 0.0 %.5f\n",
+                    humanDist, cleanDist);
+        check(humanDist > cleanDist && humanDist > 0.001,
+              "playerNoise varies repeated strokes beyond identical deterministic repetitions");
+
+        const auto openProbe = [](double noise) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.playerNoise = noise;
+            p->setControls(c);
+            p->noteOn(0, 40, 100, 0);
+            return render(*p, 0.02);
+        };
+        const auto o0 = openProbe(0.0);
+        const auto oTiny = openProbe(0.001);
+        const auto oFull = openProbe(1.0);
+        double ea = 0.0, eb = 0.0, ec = 0.0;
+        for (size_t i = 0; i < o0.size(); ++i)
+        {
+            ea += static_cast<double>(o0[i]) * o0[i];
+            eb += static_cast<double>(oTiny[i] - o0[i]) * (oTiny[i] - o0[i]);
+            ec += static_cast<double>(oFull[i] - o0[i]) * (oFull[i] - o0[i]);
+        }
+        const double tinyDiffDb = 10.0 * std::log10(std::max(eb, 1e-30) / std::max(ea, 1e-30));
+        const double fullDiffDb = 10.0 * std::log10(std::max(ec, 1e-30) / std::max(ea, 1e-30));
+        std::printf("playerNoise continuity open E (0.001 vs 1.0 re 0): %.1f dB vs %.1f dB\n",
+                    tinyDiffDb, fullDiffDb);
+        check(tinyDiffDb < -45.0 && tinyDiffDb < fullDiffDb - 15.0,
+              "playerNoise adjusts pick excitation continuously from 0 without a step");
+    }
+
+    // 2. KS_DEAD (note 25) funk chuck suppresses open-string fundamental bleed
+    // while retaining a crisp 2-6 kHz attack snap.
+    {
+        auto pDead = makePerformer();
+        pDead->noteOn(0, 25, 110); // Dead note
+        for (int n : {57, 62, 66, 69})
+            pDead->noteOn(0, n, 100);
+        const auto yDead = render(*pDead, 0.25);
+
+        auto pRing = makePerformer();
+        pRing->noteOn(0, 24, 110); // Sustain
+        for (int n : {57, 62, 66, 69})
+            pRing->noteOn(0, n, 100);
+        const auto yRing = render(*pRing, 0.25);
+
+        double deadOpenBleed = -300.0;
+        for (const double fOpen : {110.000, 146.832, 195.998, 246.942, 329.628})
+            deadOpenBleed = std::max(deadOpenBleed, level(yDead, 0.04, 0.14, fOpen));
+        double deadAtkHi = 0.0;
+        for (int f = 2000; f <= 6000; f += 250)
+            deadAtkHi += std::pow(10.0, level(yDead, 0.0, 0.025, f) / 10.0);
+        const double deadAtkDb = 10.0 * std::log10(deadAtkHi);
+        double ringLow = 0.0;
+        for (const double fNote : {220.0, 293.665, 369.994, 440.0})
+            ringLow += std::pow(10.0, level(yRing, 0.04, 0.14, fNote) / 10.0);
+        const double ringLowDb = 10.0 * std::log10(ringLow);
+        std::printf("KS_DEAD funk chuck: max open bleed %.1f dB, ring %.1f dB, 2-6kHz atk %.1f dB\n",
+                    deadOpenBleed, ringLowDb, deadAtkDb);
+        check(deadOpenBleed < deadAtkDb - 20.0 && deadAtkDb > -5.0,
+              "KS_DEAD funk chuck kills open-string fundamental bleed while keeping 2-6 kHz attack snap");
+    }
+
+    // 3. Activity-gated rig floor under high-gain amp + playerNoise > 0:
+    // holds a quiet analog floor during musical pauses, responds live to playerNoise
+    // automation, hum-cancels in Strat pos 2/4, decays cleanly when idle,
+    // and stays bit-exact across block sizes.
+    {
+        const auto renderHighGain = [](electry::StratCircuit::Position pos, int blockSize,
+                                       double pNoise = 0.35) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.circuit.position = pos;
+            c.playerNoise = pNoise;
+            c.amp.on = true;
+            c.amp.controls.channel = 1;
+            c.amp.controls.gain = 0.7;
+            c.amp.room = 0.0;
+            p->setControls(c);
+
+            const auto preIdle = render(*p, 0.25, blockSize);
+            p->noteOn(0, 40, 105);
+            p->noteOn(0, 47, 105);
+            const auto strike = render(*p, 0.15, blockSize);
+            p->noteOn(0, StratPerformer::dampKey, 127);
+            p->noteOff(0, 40);
+            p->noteOff(0, 47);
+            const auto muted = render(*p, 0.65, blockSize);
+            const auto pause = render(*p, 0.35, blockSize);
+            const auto idle = render(*p, 2.80, blockSize);
+            p->noteOff(0, StratPerformer::dampKey);
+            return std::make_tuple(preIdle, strike, muted, pause, idle);
+        };
+        const auto [pre1, s1a, m1a, p1a, i1a] = renderHighGain(electry::StratCircuit::Position::bridge, 37);
+        const auto [pre2, s1b, m1b, p1b, i1b] = renderHighGain(electry::StratCircuit::Position::bridge, 480);
+        const auto [preNoFloor, s0, m0, p0, i0] = renderHighGain(electry::StratCircuit::Position::bridge, 480, 0.0);
+        const auto [preS2, s2, m2, p2, i2] = renderHighGain(electry::StratCircuit::Position::bridgeMiddle, 480);
+
+        check(pre1 == pre2 && s1a == s1b && m1a == m1b && p1a == p1b && i1a == i1b,
+              "high-gain rig floor output is bit-exact across block sizes 37 vs 480");
+        check(pre2 == preNoFloor, "rig floor adds zero signal before any note is played");
+
+        const double pauseRmsDb = 10.0 * std::log10(energy(p1b, 0.15, 0.15) / (0.15 * rate) + 1e-30);
+        const double humBridgeDb = level(p1b, 0.05, 0.25, 60.0);
+        const double humPos2Db = level(p2, 0.05, 0.25, 60.0);
+        float idleTailMax = 0.0f;
+        for (size_t i = static_cast<size_t>(2.6 * rate); i < i1b.size(); ++i)
+            idleTailMax = std::max(idleTailMax, std::abs(i1b[i]));
+        std::printf("rig floor: pauseRMS %.1f dB, 60Hz bridge %.1f vs pos2 %.1f dB, idleTail %.6g\n",
+                    pauseRmsDb, humBridgeDb, humPos2Db, idleTailMax);
+        check(pauseRmsDb > -100.0, "active high-gain amp holds physical noise floor across pauses");
+        check(humPos2Db < humBridgeDb - 10.0, "Strat bridge+middle position hum-cancels 60 Hz mains hum");
+        check(idleTailMax < 1e-5f, "rig floor decays cleanly below -100 dB when idle");
+
+        // Live Player Feel automation mid-pause with amp on raises the rig floor without another pluck.
+        auto pAuto = makePerformer();
+        auto ca = pAuto->controls();
+        ca.circuit.position = electry::StratCircuit::Position::bridge;
+        ca.playerNoise = 0.0;
+        ca.amp.on = true;
+        ca.amp.controls.channel = 1;
+        ca.amp.controls.gain = 0.7;
+        ca.amp.room = 0.0;
+        pAuto->setControls(ca);
+        pAuto->noteOn(0, 40, 105);
+        render(*pAuto, 0.15);
+        pAuto->noteOn(0, StratPerformer::dampKey, 127);
+        pAuto->noteOff(0, 40);
+        render(*pAuto, 0.55);
+        const auto pauseOff = render(*pAuto, 0.15);
+        ca.playerNoise = 0.5;
+        pAuto->setControls(ca);
+        const auto pauseLiveOn = render(*pAuto, 0.15);
+        const double offRms = 10.0 * std::log10(energy(pauseOff, 0.02, 0.10) / (0.10 * rate) + 1e-30);
+        const double liveRms = 10.0 * std::log10(energy(pauseLiveOn, 0.02, 0.10) / (0.10 * rate) + 1e-30);
+        std::printf("rig floor live automation: off %.1f vs live 0.5 %.1f dB\n", offRms, liveRms);
+        check(liveRms > -75.0 && liveRms > offRms + 15.0,
+              "automating playerNoise while amp is on updates the live rig floor");
+    }
+}
+
 int main()
 {
     testFingerWheel();
@@ -3415,6 +3610,7 @@ int main()
     testDownUpStrokeBalance();
     testLookaheadPreservesReleaseMute();
     testRapidRepluckStaysControlled();
+    testRealismUpgrades();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

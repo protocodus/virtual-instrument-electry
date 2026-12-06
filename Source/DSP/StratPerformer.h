@@ -375,6 +375,11 @@ private:
     double hand = 2.0;
     std::int64_t lastHandMoveAt = -1000000;
     bool lastWasOpen = false;
+    std::uint32_t rigNoiseState = 0x5A17C3E1u;
+    double rigHumPhase = 0.0;
+    float rigFloorEnv = 0.0f;
+    int rigHoldSamples = 0;
+    float rigPinkState = 0.0f;
     int lastStrokeString = -1;
     int lastStrokeCount = 0;
     bool nextStrokeUp = false;

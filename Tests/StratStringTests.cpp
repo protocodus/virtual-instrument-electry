@@ -1305,6 +1305,118 @@ void testPickContactArrestAndMonotonicStick()
           "legato zero-speed pluck remains deterministic without pick arrest");
 }
 
+void testPickTransientAndSeedSafety()
+{
+    const double rate = 48000.0;
+    const auto bandEnergy = [](const std::vector<float>& x, double sr, double fLow, double fHigh,
+                               double startSec, double lenSec) {
+        const int start = static_cast<int>(startSec * sr);
+        const int count = static_cast<int>(lenSec * sr);
+        double sum = 0.0;
+        for (double f = fLow; f <= fHigh; f += 250.0)
+        {
+            const double w = 2.0 * pi * f / sr;
+            double c = 0.0, s = 0.0;
+            for (int i = 0; i < count; ++i)
+            {
+                const double v = static_cast<double>(x[static_cast<size_t>(start + i)]);
+                c += v * std::cos(w * i);
+                s += v * std::sin(w * i);
+            }
+            sum += (c * c + s * s) / std::max(1, count * count);
+        }
+        return 10.0 * std::log10(std::max(sum, 1e-30));
+    };
+
+    // 1. Plectrum broadband transient boosts 4-14 kHz attack energy on plain strings
+    // when pickTransient > 0 without distorting wound-string wrap-ridge spectra.
+    auto dry = makeString(rate, 3, 0);
+    auto snap = makeString(rate, 3, 0);
+    const double z3Plain = dry->impedance();
+    dry->pluck(1.9, 0.116, 0.00038, 2.0 * 1.9 / (2.0 * z3Plain), false, 0.5,
+               StratString::contactStiffness, 1.0, 2026.0, 0.0, 1.0);
+    snap->pluck(1.9, 0.116, 0.00038, 2.0 * 1.9 / (2.0 * z3Plain), false, 0.5,
+                StratString::contactStiffness, 1.0, 2026.0, 1.0, 1.0);
+    const auto yDry = run(*dry, rate, 0.04, 0);
+    const auto ySnap = run(*snap, rate, 0.04, 0);
+    bool finiteSnap = true;
+    float maxSnap = 0.0f;
+    for (float v : ySnap)
+    {
+        finiteSnap = finiteSnap && std::isfinite(v);
+        maxSnap = std::max(maxSnap, std::abs(v));
+    }
+    const double dry4to14k = bandEnergy(yDry, rate, 4000.0, 14000.0, 0.0, 0.025);
+    const double snap4to14k = bandEnergy(ySnap, rate, 4000.0, 14000.0, 0.0, 0.025);
+    std::printf("pickTransient 4-14 kHz (0 vs 1): %.1f vs %.1f dB\n", dry4to14k, snap4to14k);
+    check(finiteSnap && maxSnap < 40.0 && snap4to14k > dry4to14k + 1.0,
+          "pickTransient boosts 4-14 kHz attack energy while staying bounded and finite");
+
+    // 2. Distinct strokeSeeds with pickJitter > 0 are deterministic yet distinct,
+    // and pickJitter scales smoothly from 0 to 1 without a step at tiny nonzero values.
+    auto sA1 = makeString(rate, 3, 2);
+    auto sA2 = makeString(rate, 3, 2);
+    auto sB = makeString(rate, 3, 2);
+    auto s0 = makeString(rate, 0, 0);
+    auto sTiny = makeString(rate, 0, 0);
+    auto sFull = makeString(rate, 0, 0);
+    const double z3 = sA1->impedance();
+    const double z0 = s0->impedance();
+    sA1->pluck(2.0, 0.116, 0.00040, 2.0 * 2.0 / (2.0 * z3), false, 0.5,
+               StratString::contactStiffness, 1.0, 2026.0, 1.0, 1.0);
+    sA2->pluck(2.0, 0.116, 0.00040, 2.0 * 2.0 / (2.0 * z3), false, 0.5,
+               StratString::contactStiffness, 1.0, 2026.0, 1.0, 1.0);
+    sB->pluck(2.0, 0.116, 0.00040, 2.0 * 2.0 / (2.0 * z3), false, 0.5,
+              StratString::contactStiffness, 1.0, 9001.0, 1.0, 1.0);
+    const auto bufA1 = run(*sA1, rate, 0.04, 0);
+    const auto bufA2 = run(*sA2, rate, 0.04, 0);
+    const auto bufB = run(*sB, rate, 0.04, 0);
+    check(bufA1 == bufA2, "identical strokeSeed replays deterministically");
+    check(bufA1 != bufB, "distinct strokeSeed with pickJitter > 0 produces distinct waveforms");
+
+    s0->pluck(2.0, pickMetres, 0.00045, 2.0 * 2.0 / (2.0 * z0), false, 0.5,
+              StratString::contactStiffness, 1.0, 0.0, 1.0, 0.0);
+    sTiny->pluck(2.0, pickMetres, 0.00045, 2.0 * 2.0 / (2.0 * z0), false, 0.5,
+                 StratString::contactStiffness, 1.0, 524.0, 1.0, 0.001);
+    sFull->pluck(2.0, pickMetres, 0.00045, 2.0 * 2.0 / (2.0 * z0), false, 0.5,
+                 StratString::contactStiffness, 1.0, 524.0, 1.0, 1.0);
+    const auto y0 = run(*s0, rate, 0.02, 0);
+    const auto yTiny = run(*sTiny, rate, 0.02, 0);
+    const auto yFull = run(*sFull, rate, 0.02, 0);
+    double e0 = 0.0, eTinyDiff = 0.0, eFullDiff = 0.0;
+    for (size_t i = 0; i < y0.size(); ++i)
+    {
+        e0 += static_cast<double>(y0[i]) * y0[i];
+        eTinyDiff += static_cast<double>(yTiny[i] - y0[i]) * (yTiny[i] - y0[i]);
+        eFullDiff += static_cast<double>(yFull[i] - y0[i]) * (yFull[i] - y0[i]);
+    }
+    const double tinyDb = 10.0 * std::log10(std::max(eTinyDiff, 1e-30) / std::max(e0, 1e-30));
+    const double fullDb = 10.0 * std::log10(std::max(eFullDiff, 1e-30) / std::max(e0, 1e-30));
+    std::printf("pickJitter continuity (0.001 vs 1.0 re 0): %.1f dB vs %.1f dB\n", tinyDb, fullDb);
+    check(tinyDb < -45.0 && tinyDb < fullDb - 20.0,
+          "pickJitter scales continuously from 0 to 1 without a sudden jump");
+
+    // 3. Regression for seed 524 short releases at 48/96 kHz (endpoint & clamp) and huge seeds.
+    for (const double sr : {48000.0, 96000.0})
+    {
+        auto sShort = makeString(sr, 3, 0);
+        const double z = sShort->impedance();
+        const double rel = sr > 60000.0 ? 0.0004 : 0.0002;
+        sShort->pluck(2.0, 0.116, rel, 2.0 * 2.0 / (2.0 * z), false, 0.5,
+                      StratString::contactStiffness, 1.0, 524.0, 1.0, 1.0);
+        const auto seg1 = run(*sShort, sr, 0.02, 0);
+        sShort->pluck(2.0, 0.116, rel, 2.0 * 2.0 / (2.0 * z), false, 0.5,
+                      StratString::contactStiffness, 1.0, 1e300, 1.0, 1.0);
+        const auto seg2 = run(*sShort, sr, 0.02, 0);
+        bool ok = true;
+        for (float v : seg1)
+            ok = ok && std::isfinite(v) && std::abs(v) < 40.0f;
+        for (float v : seg2)
+            ok = ok && std::isfinite(v) && std::abs(v) < 40.0f;
+        check(ok, "seeded short-release transient and huge finite seeds stay finite and bounded");
+    }
+}
+
 } // namespace
 
 int main()
@@ -1340,6 +1452,7 @@ int main()
     testPalmTuning();
     testFrettedReleaseNoClick();
     testPickContactArrestAndMonotonicStick();
+    testPickTransientAndSeedSafety();
     if (failures == 0)
         std::printf("StratString: all checks passed\n");
     return failures == 0 ? 0 : 1;

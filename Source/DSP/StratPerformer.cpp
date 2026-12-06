@@ -199,6 +199,10 @@ constexpr double armStreamSeconds = 0.1;
 // heaviest press: flesh pressed on a string.
 constexpr double fingerResistance = 2.0;
 constexpr double fingerWidth = 0.025;
+// Funk chucks and dead-note rakes lay broad flesh across the fretboard to kill
+// open-string pitch bleed while keeping high-band decay inside the measured window.
+constexpr double deadFingerResistance = 2.65;
+constexpr double deadFingerWidth = 0.036;
 
 // The finger that lets a fretted note go lets the string up off the fret
 // before it leaves the string: for a moment the flesh, not the fret, ends
@@ -632,6 +636,11 @@ void StratPerformer::reset() noexcept
     press = pressSeed;
     fretHand = fretHandSeed;
     playerHand = 0xA511E9B3u;
+    rigNoiseState = 0x5A17C3E1u;
+    rigHumPhase = 0.0;
+    rigFloorEnv = 0.0f;
+    rigHoldSamples = 0;
+    rigPinkState = 0.0f;
     strokePick = 0.0;
     steadyStroke = true;
     lastStroke = -1000000;
@@ -1727,7 +1736,11 @@ void StratPerformer::startStroke() noexcept
     steadyStroke = lastStroke < 0;
     strokePick = pickScatterMetres * nextScatter();
     if (!fingers && current.playerNoise > 0.0)
+    {
         strokePick *= 1.0 + 0.65 * current.playerNoise;
+        if (!steadyStroke)
+            strokePick += 0.0040 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
+    }
     const bool palmDown = std::max(wheel, wheelTarget) > 0.0;
     palmOffset = palmDown && !steadyStroke ? palmScatter * normalDraw(press) : 0.0;
     if (palmDown)
@@ -1883,7 +1896,7 @@ void StratPerformer::startStroke() noexcept
             if (!fingers)
                 singleContour = (strokeUp ? 0.975 : 1.020) * (economySweep ? 0.985 : 1.0);
             if (current.playerNoise > 0.0)
-                singleContour *= 1.0 + 0.04 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
+                singleContour *= 1.0 + 0.065 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
         }
         Event e;
         // A single pick lands at the MIDI frame. On a chord, only the chosen
@@ -1894,9 +1907,11 @@ void StratPerformer::startStroke() noexcept
         e.string = s;
         e.fret = dead ? 0.0 : fret;
         e.force = sign * strumArc * singleContour * strokeForce(notes[i].velocity);
-        e.touchMetres = dead ? fingerMetres(*guitar, s, fret, place) : 0.0;
-        e.touchResistance = dead ? fingerResistance : 0.0;
-        e.touchWidth = dead ? fingerWidth : 0.0;
+        e.touchMetres = dead
+            ? clamp(fingerMetres(*guitar, s, fret, place), 0.12, guitar->fretMetres(s, 0.0) - 0.06)
+            : 0.0;
+        e.touchResistance = dead ? deadFingerResistance : 0.0;
+        e.touchWidth = dead ? deadFingerWidth : 0.0;
         e.pinch = latched == Articulation::pinch;
         e.pickOffset = strokePick;
         e.slideFrets = latched == Articulation::slideIn || shiftSlide ? rise : 0.0;
@@ -2310,12 +2325,32 @@ void StratPerformer::runEvent(const Event& e) noexcept
     const double contactStiffness = fingers
         ? 500.0
         : StratString::contactStiffness * (0.65 + 0.70 * current.pick);
-    const double wrapScrapeScale = fingers
+    double wrapScrapeScale = fingers
         ? 0.0
         : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * wheel * wheel);
+    double pickTransient = 0.0;
+    double strokeSeed = 0.0;
+    double pickJitter = 0.0;
+    if (!fingers && !naturalHarmonic)
+    {
+        const double gaugeShare = clamp(impedance(s) / 0.30, 0.35, 1.0);
+        pickTransient = gaugeShare * (0.25 + 1.05 * current.pick) * clamp(force / ordinaryForce, 0.45, 1.35)
+            * (1.0 - 0.35 * wheel * wheel);
+        if (deadOrDamp)
+        {
+            wrapScrapeScale *= 1.45;
+            pickTransient *= 1.45;
+        }
+        if (current.playerNoise > 0.0)
+        {
+            strokeSeed = 1.0 + uniformDraw(playerHand) * 1e6;
+            pickJitter = current.playerNoise;
+            wrapScrapeScale *= 1.0 + 0.28 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
+        }
+    }
     guitar->pluck(s, force, pickAt, relSeconds,
                   pushRatio * force / (2.0 * impedance(s)), nextTiltOpposed(), heldShare,
-                  contactStiffness, wrapScrapeScale);
+                  contactStiffness, wrapScrapeScale, strokeSeed, pickTransient, pickJitter);
     if (e.slideFrets != 0.0 && !damping)
     {
         st.slide = true;
@@ -2607,6 +2642,72 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
         if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
             chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
         guitar->process(left + done, static_cast<int>(chunk));
+        if (current.amp.on)
+        {
+            const auto pos = current.circuit.position;
+            const bool humCanceled = (current.circuit.guitar == StratCircuit::Guitar::strat
+                && (pos == StratCircuit::Position::bridgeMiddle || pos == StratCircuit::Position::middleNeck))
+                || (current.circuit.guitar == StratCircuit::Guitar::tele
+                    && (pos == StratCircuit::Position::middle || pos == StratCircuit::Position::bridgeNeck));
+            const double circuitVol = sanitizeClamped(current.circuit.volume, 0.0, 1.0, 1.0);
+            const float humScale = static_cast<float>(2.0e-4 * current.playerNoise * circuitVol
+                * (humCanceled ? 0.08 : 1.0));
+            const float hissScale = static_cast<float>(7.0e-5 * current.playerNoise
+                * clamp(std::sqrt(sampleRate / 48000.0), 0.5, 2.5));
+            const float pinkPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * 1000.0 / sampleRate));
+            const double humStep = 60.0 / sampleRate;
+            const float attackAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.015 * sampleRate)));
+            const float releaseStep = static_cast<float>(1.0 / (0.65 * sampleRate));
+            const int holdTarget = static_cast<int>(std::lround(0.85 * sampleRate));
+            const bool emitFloor = current.playerNoise > 0.0;
+            for (int i = 0; i < chunk; ++i)
+            {
+                const bool signalPresent = std::abs(left[done + i]) > 2.0e-4f;
+                if (signalPresent)
+                {
+                    rigHoldSamples = holdTarget;
+                    rigFloorEnv += attackAlpha * (1.0f - rigFloorEnv);
+                }
+                else if (rigHoldSamples > 0)
+                {
+                    --rigHoldSamples;
+                }
+                else if (rigFloorEnv > 0.0f)
+                {
+                    rigFloorEnv = rigFloorEnv > releaseStep ? rigFloorEnv - releaseStep : 0.0f;
+                    if (rigFloorEnv < 1e-5f)
+                        rigFloorEnv = 0.0f;
+                }
+                if (emitFloor && rigFloorEnv > 0.0f)
+                {
+                    rigHumPhase += humStep;
+                    if (rigHumPhase >= 1.0)
+                        rigHumPhase -= 1.0;
+                    const double ph = 2.0 * pi * rigHumPhase;
+                    const double s = std::sin(ph);
+                    const double c = std::cos(ph);
+                    const double s2 = 2.0 * s * c;
+                    const double s3 = s * (3.0 - 4.0 * s * s);
+                    const float hum = humScale * static_cast<float>(0.55 * s + 0.30 * s2 + 0.15 * s3);
+                    rigNoiseState ^= rigNoiseState << 13;
+                    rigNoiseState ^= rigNoiseState >> 17;
+                    rigNoiseState ^= rigNoiseState << 5;
+                    const float white = static_cast<float>(static_cast<std::int32_t>(rigNoiseState))
+                        * (1.0f / 2147483648.0f);
+                    rigPinkState += pinkPole * (white - rigPinkState);
+                    if (std::abs(rigPinkState) < 1e-12f)
+                        rigPinkState = 0.0f;
+                    const float hiss = hissScale * (0.45f * white + 0.55f * rigPinkState);
+                    left[done + i] += rigFloorEnv * (hum + hiss);
+                }
+            }
+        }
+        else
+        {
+            rigFloorEnv = 0.0f;
+            rigHoldSamples = 0;
+            rigPinkState = 0.0f;
+        }
         amp.process(left + done, left + done, right + done, static_cast<int>(chunk));
         const double outGain = outputGain;
         for (int i = 0; i < chunk; ++i)

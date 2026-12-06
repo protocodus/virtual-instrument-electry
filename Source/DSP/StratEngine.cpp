@@ -615,7 +615,8 @@ void StratEngine::pluck(int stringIndex, double forceNewtons, double metresFromB
                         double releaseSeconds, double strokeMetresPerSecond,
                         bool opposedPlanes, double heldShare,
                         double contactStiffnessNewtonsPerMetre,
-                        double wrapScrapeScale) noexcept
+                        double wrapScrapeScale, double strokeSeed,
+                        double pickTransient, double pickJitter) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
@@ -629,7 +630,8 @@ void StratEngine::pluck(int stringIndex, double forceNewtons, double metresFromB
         updateCoilGeometry(stringIndex);
     }
     string.pluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
-                 opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale);
+                 opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale,
+                 strokeSeed, pickTransient, pickJitter);
     // The rails leave out the deflected rest the pluck starts from, so the
     // coils, which read the string's distance from their poles, take it
     // here: the string under them already stands that far aside.

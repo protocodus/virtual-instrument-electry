@@ -155,12 +155,13 @@ int main (int argc, char** argv)
                 && ampEnabled->getText (1.0f, 128) == "On",
             "VST3 Amp enabled must name both toggle states");
 
-    expect (plugin->getNumPrograms() == 11,
-            "VST3 does not expose 11 factory programs");
-    const std::array<juce::String, 11> expectedPrograms {
+    expect (plugin->getNumPrograms() == 14,
+            "VST3 does not expose 14 factory programs");
+    const std::array<juce::String, 14> expectedPrograms {
         "Init (Strat Neck)", "Bridge Twang", "Glassy Middle", "In Between",
         "Quack Rhythm", "Neck Blues", "Tele Twang", "Clean Combo",
-        "Crunch Room", "Lead Stack", "Tele Clean Combo"
+        "Crunch Room", "Lead Stack", "Tele Clean Combo",
+        "Slow Strum", "Gentle Overdrive", "Metal Stack"
     };
     for (int index = 0; index < static_cast<int> (expectedPrograms.size()); ++index)
         expect (plugin->getProgramName (index) == expectedPrograms[static_cast<std::size_t> (index)],
@@ -169,10 +170,15 @@ int main (int argc, char** argv)
     plugin->prepareToPlay (48000.0, 256);
     plugin->setNonRealtime (true);
 
-    plugin->setCurrentProgram (1);
+    plugin->setCurrentProgram (0);
     flushParameters (*plugin);
     expect (std::abs (ampEnabled->getValue()) < 1.0e-6f,
-            "VST3 DI preset unexpectedly enabled Amp");
+            "VST3 Init preset unexpectedly enabled Amp");
+
+    plugin->setCurrentProgram (1);
+    flushParameters (*plugin);
+    expect (ampEnabled->getValue() > 0.5f,
+            "VST3 Bridge Twang preset did not enable Amp");
 
     std::vector<float> programValues;
     programValues.reserve (productParameters.size());

@@ -76,8 +76,10 @@ public:
             return { Reach::Held, "", { { guitar, 1.0f } } };
         if (name == "Tone middle")
             return { Reach::Held, "", { { stratPickup, 0.5f } } };
-        if (is({ "Pick position", "Pick", "Strum", "Player feel" }))
+        if (is({ "Pick position", "Pick", "Strum" }))
             return { Reach::NewNotes, "shapes pick excitation and stroke contour at each new pluck" };
+        if (name == "Player feel")
+            return { Reach::NewNotes, "shapes pick excitation on each new pluck; live amp-on pause floor is covered in StratPerformerTests" };
         if (name == "Finger bend wheel")
             return { Reach::NewNotes, "routes positive pitch wheel to single-string finger bending on probe bends" };
         if (name == "Lookahead")

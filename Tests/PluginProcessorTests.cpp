@@ -190,18 +190,30 @@ void testParameterLayoutAndDefaults()
 void testFactoryProgramsAndFormatting()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
-    expect (p->getNumPrograms() == 11, "expected 11 factory programs");
+    expect (p->getNumPrograms() == 14, "expected 14 factory programs");
 
     p->setCurrentProgram (6); // Tele Twang
     expect (parameterValue (*p, electry::parameters::guitar) > 0.5f
-                && parameterValue (*p, electry::parameters::ampEnabled) < 0.5f,
-            "Tele Twang did not switch to DI Telecaster");
+                && parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
+                && parameterValue (*p, electry::parameters::cabinetEnabled) > 0.5f,
+            "Tele Twang did not switch to amped Telecaster");
 
     p->setCurrentProgram (9); // Lead Stack
     expect (parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
                 && std::abs (parameterValue (*p, electry::parameters::ampChannel) - 2.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::cabinet) - 2.0f) < 1e-4f,
             "Lead Stack did not configure Distortion + 4x12 Modern");
+
+    p->setCurrentProgram (12); // Gentle Overdrive
+    expect (parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
+                && std::abs (parameterValue (*p, electry::parameters::ampChannel) - 1.0f) < 1e-4f,
+            "Gentle Overdrive did not configure Overdrive channel");
+
+    p->setCurrentProgram (13); // Metal Stack
+    expect (parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
+                && std::abs (parameterValue (*p, electry::parameters::ampChannel) - 2.0f) < 1e-4f
+                && std::abs (parameterValue (*p, electry::parameters::cabinet) - 2.0f) < 1e-4f,
+            "Metal Stack did not configure Distortion + 4x12 Modern");
 
     p->setCurrentProgram (0); // Init
     expect (parameterValue (*p, electry::parameters::ampEnabled) < 0.5f

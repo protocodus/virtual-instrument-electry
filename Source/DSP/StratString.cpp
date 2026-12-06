@@ -336,6 +336,7 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
 {
     sampleRate = sanitizeSampleRate(rate);
     rampSamples = updateSamples < 1 ? 1 : updateSamples;
+    stringIdx = stringIndex;
     spec = &construction(stringIndex);
 
     designedLossShare = -1.0;
@@ -350,6 +351,8 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     dcPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * dcHz / sampleRate));
     dcBleed = static_cast<float>(0.25 * 2.0 * pi * dcHz / sampleRate);
     roughPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * roughHz / sampleRate));
+    pickHpPole = static_cast<float>(std::exp(-2.0 * pi * 7000.0 / sampleRate));
+    pickNoiseGain = static_cast<float>(std::sqrt(sampleRate / 48000.0));
 
     tuned = false;
     designedStiffness = -1.0;
@@ -382,6 +385,15 @@ void StratString::reset() noexcept
     stickRelease = 0.0;
     activeContactStiffness = contactStiffness;
     activeWrapScrape = 1.0;
+    pickBaseNoiseState = 0u;
+    pickStrokeNoiseState = 0u;
+    pickNoiseBlend = 0.0f;
+    pickHpX1 = 0.0f;
+    pickHpY1 = 0.0f;
+    pickHpY2 = 0.0f;
+    pickTransientDepth = 0.0;
+    pickScrapeJitter = 1.0;
+    pickClickJitter = 1.0;
     forceHeld = blockedForce = 0.0;
     topBlockedForce = pendingTopForce = 0.0;
     topDrive = 1.0f;
@@ -1208,7 +1220,8 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
                         double releaseSeconds, double strokeMetresPerSecond,
                         bool opposedPlanes, double heldShare,
                         double contactStiffnessNewtonsPerMetre,
-                        double wrapScrapeScale) noexcept
+                        double wrapScrapeScale, double strokeSeed,
+                        double pickTransient, double pickJitter) noexcept
 {
     if (!tuned || spec == nullptr)
         return;
@@ -1220,6 +1233,44 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         ? contactStiffnessNewtonsPerMetre
         : contactStiffness;
     activeWrapScrape = wrapScrapeScale > 0.0 ? wrapScrapeScale : 0.0;
+    pickTransientDepth = sanitizeClamped(pickTransient, 0.0, 2.5, 0.0);
+    const double jitter = sanitizeClamped(pickJitter, 0.0, 1.0, 0.0);
+    pickHpX1 = 0.0f;
+    pickHpY1 = 0.0f;
+    pickHpY2 = 0.0f;
+    const auto mixSeed = [](std::uint32_t st) noexcept {
+        st ^= st >> 16;
+        st *= 0x85EBCA6Bu;
+        st ^= st >> 13;
+        st *= 0xC2B2AE35u;
+        st ^= st >> 16;
+        return st != 0u ? st : 0x6D2B79F5u;
+    };
+    const std::uint32_t stringSalt = static_cast<std::uint32_t>(stringIdx + 1) * 0x9E3779B9u;
+    pickBaseNoiseState = mixSeed(stringSalt ^ 0xA511E9B3u);
+    if (isFinite(strokeSeed) && strokeSeed != 0.0 && jitter > 0.0)
+    {
+        const double reduced = std::fmod(std::abs(strokeSeed), 4294967295.0);
+        const std::uint64_t mixed = static_cast<std::uint64_t>(reduced) * 104729ull;
+        std::uint32_t st = mixSeed(static_cast<std::uint32_t>(mixed & 0xFFFFFFFFull) ^ stringSalt);
+        auto nextUnit = [&]() {
+            st ^= st << 13;
+            st ^= st >> 17;
+            st ^= st << 5;
+            return static_cast<double>(st & 0xFFFFFFu) / 16777216.0;
+        };
+        pickScrapeJitter = 1.0 + 0.18 * jitter * (2.0 * nextUnit() - 1.0);
+        pickClickJitter = 1.0 + 0.20 * jitter * (2.0 * nextUnit() - 1.0);
+        pickStrokeNoiseState = st != 0u ? st : 0x6D2B79F5u;
+        pickNoiseBlend = static_cast<float>(jitter);
+    }
+    else
+    {
+        pickStrokeNoiseState = 0u;
+        pickNoiseBlend = 0.0f;
+        pickScrapeJitter = 1.0;
+        pickClickJitter = 1.0;
+    }
     // A release or a contact still running completes first; re-centre the
     // reference on forceEnd so heldShare offsets do not accumulate across
     // strokes while keeping (force - forceHeld) continuous.
@@ -1885,8 +1936,7 @@ float StratString::arrive() noexcept
     // A crown collision depends on local displacement and actual clearance,
     // not a travelling wave's velocity at the termination. In particular
     // there is no following crown above the guitar's last fret. Leave the
-    // bare string symmetric until a positioned, passive contact is supplied;
-    // the former one-sided velocity clip invented a collision without one.
+    // bare string symmetric until a positioned, passive contact is supplied.
     arrivingAtNeck = y[0];
     return arrestGain * arrivingAtNeck;
 }
@@ -1968,6 +2018,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         ++releasePosition;
         const double u = clamp(releasePosition * releaseRate, 0.0, 1.0);
         double shape = 1.0 - std::cos(0.5 * pi * u);
+        double stretchGain = 1.0;
         if (stickRelease > 0.0 && activeWrapScrape > 0.0)
         {
             // Keep the plectrum edge snap and wound wrap-ridge scrape in the
@@ -1977,8 +2028,8 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             const double palmStretch = spec->wrapMetres > 0.0
                 ? clamp((static_cast<double>(releaseLength) / sampleRate) / pickScrapeRefSeconds, 1.0, 3.5)
                 : 1.0;
-            const double clickEnd = 0.50 / palmStretch;
-            const double stretchGain = std::sqrt(palmStretch);
+            const double clickEnd = clamp((0.50 / palmStretch) * pickClickJitter, 0.15, 0.70);
+            stretchGain = std::sqrt(palmStretch);
             if (u < clickEnd)
             {
                 const double uc = u / clickEnd;
@@ -1987,16 +2038,50 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             }
             if (spec->wrapMetres > 0.0)
             {
-                const double wraps = (pickBevelMetres / spec->wrapMetres) * palmStretch;
+                const double wraps = (pickBevelMetres / spec->wrapMetres) * palmStretch * pickScrapeJitter;
                 shape += activeWrapScrape * pickWrapDepth * stretchGain
                     * std::sin(pi * u) * std::sin(2.0 * pi * wraps * u * u);
             }
             else
             {
-                shape += activeWrapScrape * pickPlainScrapeDepth * std::sin(pi * u) * std::sin(2.0 * pi * 3.0 * u);
+                shape += activeWrapScrape * pickPlainScrapeDepth
+                    * std::sin(pi * u) * std::sin(2.0 * pi * 3.0 * pickScrapeJitter * u);
             }
         }
-        shape = clamp(shape, 0.0, 1.08);
+        if (stickRelease > 0.0 && activeWrapScrape > 0.0
+            && pickTransientDepth > 0.0 && pickBaseNoiseState != 0u)
+        {
+            const auto nextWhite = [](std::uint32_t& st) noexcept {
+                st ^= st << 13;
+                st ^= st >> 17;
+                st ^= st << 5;
+                return static_cast<float>(static_cast<std::int32_t>(st))
+                    * (1.0f / 2147483648.0f);
+            };
+            float white = nextWhite(pickBaseNoiseState);
+            if (pickNoiseBlend > 0.0f && pickStrokeNoiseState != 0u)
+                white = (1.0f - pickNoiseBlend) * white + pickNoiseBlend * nextWhite(pickStrokeNoiseState);
+            // Window white noise before the two-stage 7 kHz 1-pole HPF (unity
+            // Nyquist gain) and taper to zero at u == 1 so the combined
+            // release shape stays clamped inside [0, 1.08] and lands cleanly on forceEnd.
+            const double w = (u > 0.0 && u < 1.0) ? std::sin(pi * u) : 0.0;
+            const float x = static_cast<float>(w * static_cast<double>(white));
+            const float g = 0.5f * (1.0f + pickHpPole);
+            const float y1 = g * (x - pickHpX1) + pickHpPole * pickHpY1;
+            const float y2 = g * (y1 - pickHpY1) + pickHpPole * pickHpY2;
+            pickHpX1 = x;
+            pickHpY1 = y1;
+            pickHpY2 = y2;
+            const double endTaper = releasePosition >= releaseLength
+                ? 0.0
+                : (u > 0.85 ? std::cos(0.5 * pi * (u - 0.85) / 0.15) : 1.0);
+            const double clickRipple = clamp(
+                0.42 * activeWrapScrape * pickTransientDepth * stretchGain
+                    * static_cast<double>(pickNoiseGain) * endTaper * static_cast<double>(y2),
+                -0.25, 0.25);
+            shape += clickRipple;
+        }
+        shape = releasePosition >= releaseLength ? 1.0 : clamp(shape, 0.0, 1.08);
         force = forceStart + (forceEnd - forceStart) * shape;
     }
     // One-pole DC blocker on the force.

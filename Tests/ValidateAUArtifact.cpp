@@ -318,10 +318,11 @@ int main(int argc, char** argv)
     std::vector<AudioUnitParameterValue> savedParameterValues(parameterIDs.size());
     CFArrayRef factoryPresets = nullptr;
     UInt32 presetBytes = sizeof(factoryPresets);
-    const std::array<const char*, 11> expectedPresetNames {
+    const std::array<const char*, 14> expectedPresetNames {
         "Init (Strat Neck)", "Bridge Twang", "Glassy Middle", "In Between",
         "Quack Rhythm", "Neck Blues", "Tele Twang", "Clean Combo",
-        "Crunch Room", "Lead Stack", "Tele Clean Combo"
+        "Crunch Room", "Lead Stack", "Tele Clean Combo",
+        "Slow Strum", "Gentle Overdrive", "Metal Stack"
     };
     if (!check(AudioUnitGetProperty(unit,
                                     kAudioUnitProperty_FactoryPresets,
@@ -333,7 +334,7 @@ int main(int argc, char** argv)
         || factoryPresets == nullptr
         || CFArrayGetCount(factoryPresets) != static_cast<CFIndex>(expectedPresetNames.size()))
     {
-        std::cerr << "error: AU does not expose 11 factory presets (got "
+        std::cerr << "error: AU does not expose 14 factory presets (got "
                   << (factoryPresets != nullptr ? CFArrayGetCount(factoryPresets) : 0) << ")\n";
         if (factoryPresets != nullptr)
             CFRelease(factoryPresets);
@@ -455,8 +456,7 @@ int main(int argc, char** argv)
                                     sizeof(changedPreset)),
                "select a different AU factory preset")
         || !expectCurrentPreset(unit, 1, expectedPresetNames[1])
-        || !expectParameterValue(unit, ampEnabledID, 0.0f)
-        || !setFxEnabled(unit, ampEnabledID, 1.0f))
+        || !expectParameterValue(unit, ampEnabledID, 1.0f))
     {
         CFRelease(restoredState);
         AudioUnitUninitialize(unit);

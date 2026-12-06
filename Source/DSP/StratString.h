@@ -183,7 +183,10 @@ public:
                double strokeMetresPerSecond = 0.0, bool opposedPlanes = false,
                double heldShare = 0.0,
                double contactStiffnessNewtonsPerMetre = contactStiffness,
-               double wrapScrapeScale = 1.0) noexcept;
+               double wrapScrapeScale = 1.0,
+               double strokeSeed = 0.0,
+               double pickTransient = 0.0,
+               double pickJitter = 0.0) noexcept;
     // The spring between the hand and the string: fitted with the stroke
     // (StratPerformer's heldShare and pushRatio) to the attacks of two Strats
     // recorded direct. 400 and 1600 N/m leave the neck pickup's first swing
@@ -314,6 +317,7 @@ private:
 
     double sampleRate = 48000.0;
     const Construction* spec = nullptr;
+    int stringIdx = 0;
     int write = 0;
 
     // Fret end.
@@ -443,6 +447,17 @@ private:
     double stickRelease = 0.0;
     double activeContactStiffness = contactStiffness;
     double activeWrapScrape = 1.0;
+    std::uint32_t pickBaseNoiseState = 0u;
+    std::uint32_t pickStrokeNoiseState = 0u;
+    float pickNoiseBlend = 0.0f;
+    float pickHpPole = 0.59f;
+    float pickNoiseGain = 1.0f;
+    float pickHpX1 = 0.0f;
+    float pickHpY1 = 0.0f;
+    float pickHpY2 = 0.0f;
+    double pickTransientDepth = 0.0;
+    double pickScrapeJitter = 1.0;
+    double pickClickJitter = 1.0;
     void startRelease(double from, double to, double seconds) noexcept;
     void updatePickOverlaps() noexcept;
     std::array<double, 3> pickOverlap {};

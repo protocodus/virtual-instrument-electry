@@ -13,8 +13,8 @@ harmonics, finger vibrato and picking-hand control.
 ## Audio demos
 
 Eight curated phrases from [`Docs/audio/midi/`](Docs/audio/midi), each rendered
-through the plug-in processor with the named preset loaded. Presets 1–7 play a
-direct guitar jack (`Amp` off); presets 8–10 engage the amplifier, cabinet,
+through the plug-in processor with the named preset loaded. Preset 1 plays a
+direct guitar jack (`Amp` off); the remaining amplified presets engage the amplifier, cabinet,
 microphones and room.
 
 <!-- audio-demos-begin -->
@@ -48,8 +48,8 @@ beside them:
   vibrato, bends, hammer-on/pull-off legato and pinches through the OD/Dist
   4x12 rig.
 
-Start with **Init (Strat Neck)** or **Tele Twang** for a direct guitar jack, or
-load **Clean Combo**, **Crunch Room**, **Lead Stack** or **Tele Clean Combo** for
+Start with **Init (Strat Neck)** for a direct guitar jack, or load
+**Clean Combo**, **Crunch Room**, **Lead Stack**, **Metal Stack** or **Tele Clean Combo** for
 the full amplified and mic'd room path.
 See [factory presets and quick start](#factory-presets-and-quick-start) for
 playing instructions.
@@ -60,6 +60,19 @@ playing instructions.
 No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
+
+### 3.0.1 — 2026-12-06 — Pick transient realism, damped chucks, activity-gated rig floor & 14 stereo presets
+
+- **Pick attack & clean releases**: added broadband 7 kHz HPF plectrum contact
+  transient, continuous `Player feel` micro-jitter, and clean `[0, 1.08]` release-endpoint
+  clamping in `StratString` / `StratPerformer`.
+- **Damped chucks**: added broad multi-finger dead-note / funk-chuck damping
+  (`deadFingerWidth = 36 mm`, `1.45x` muted pick snap).
+- **Activity-gated rig floor**: added jack-level amp and single-coil hum/hiss
+  noise floor (`0.85 s` hold, `0.65 s` fade, hum-cancelling Strat pos 2/4 & Tele pos 2,
+  live `Player noise` scaling).
+- **Factory preset bank**: expanded to 14 balanced wide-stereo presets (adding
+  **Slow Strum**, **Gentle Overdrive**, and **Metal Stack**, calibrated around `-12.0 VU`).
 
 ### 3.1.1 — 2026-12-02 — Balanced down/upstroke pole orientation, lookahead mute preservation & rapid re-pluck arrest
 
@@ -705,13 +718,14 @@ without amp coloration.
 
 ### Factory presets and quick start
 
-Eleven factory presets configure the Stratocaster, Telecaster, and Amp/Cabinet/Mic
+Fourteen factory presets configure the Stratocaster, Telecaster, and Amp/Cabinet/Mic
 paths:
 
-- Direct DI presets (`Amp` off): **Init (Strat Neck)**, **Bridge Twang**,
-  **Glassy Middle**, **In Between**, **Quack Rhythm**, **Neck Blues**, **Tele Twang**
-- Amplified presets (`Amp` on): **Clean Combo**, **Crunch Room**, **Lead Stack**,
-  **Tele Clean Combo**
+- Direct DI preset (`Amp` off): **Init (Strat Neck)**
+- Amplified presets (`Amp` and `Cabinet` on): **Bridge Twang**, **Glassy Middle**,
+  **In Between**, **Quack Rhythm**, **Neck Blues**, **Tele Twang**, **Clean Combo**,
+  **Crunch Room**, **Lead Stack**, **Tele Clean Combo**, **Slow Strum**,
+  **Gentle Overdrive**, **Metal Stack**
 
 1. Load **Init (Strat Neck)** for a clean direct Strat neck tone or **Crunch Room**
    / **Lead Stack** for the amp, cabinet, dual-mic and room rig.
