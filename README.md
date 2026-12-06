@@ -61,7 +61,7 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
-### 3.0.1 — 2026-12-06 — Pick transient realism, damped chucks, activity-gated rig floor & 14 stereo presets
+### 3.0.0 — 2026-12-06 — Pick transient realism, damped chucks, activity-gated rig floor & 14 stereo presets
 
 - **Pick attack & clean releases**: added broadband 7 kHz HPF plectrum contact
   transient, continuous `Player feel` micro-jitter, and clean `[0, 1.08]` release-endpoint
