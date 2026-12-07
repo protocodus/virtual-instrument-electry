@@ -1,15 +1,15 @@
 #include "StratEngine.h"
 
 #include "DspCompatibility.h"
-
-#include <algorithm>
-#include <cmath>
+#include "ProtocodusDSP/Math/Builtins.h"
+#include "ProtocodusDSP/Math/FastMath.h"
 
 namespace electry
 {
 namespace
 {
-constexpr double pi = 3.14159265358979323846;
+namespace math = protocodus::dsp::math;
+constexpr double pi = math::kPi;
 
 // Coil centres from the saddles: neck 162 mm and middle 98 mm, square to the
 // strings; the bridge coil slants from 46 mm under the low E to 36 mm under
@@ -57,7 +57,7 @@ double fluxSlope(double gap) noexcept
     constexpr double length = 0.01298, radius = 0.00277;
     const auto term = [](double x) {
         const double base = radius * radius + x * x;
-        return (x * x + 3.0 * radius * radius) / (3.0 * base * std::cbrt(base));
+        return (x * x + 3.0 * radius * radius) / (3.0 * base * math::Cbrt(base));
     };
     return term(gap + length) - term(gap);
 }
@@ -99,7 +99,7 @@ constexpr double poleBalanceDb[StratString::stringCount] = {0.0, 1.6, 2.1, 5.95,
 
 double poleBalance(int stringIndex) noexcept
 {
-    return std::pow(10.0, poleBalanceDb[stringIndex] / 20.0);
+    return math::Pow(10.0, poleBalanceDb[stringIndex] / 20.0);
 }
 
 double gapMetres(int stringIndex) noexcept
@@ -246,9 +246,9 @@ std::pair<double, double> StratEngine::intonation(int stringIndex) noexcept
     {
         StratBridge alone;
         alone.setPress(stringIndex, fretPressMetres + actionStretchMetres(fret));
-        const double sharp = std::sqrt(alone.tensionRatio(stringIndex));
+        const double sharp = math::Sqrt(alone.tensionRatio(stringIndex));
         // openMetres - setback * w = y puts this fret on its tempered pitch.
-        const double w = std::pow(2.0, fret / 12.0) / sharp;
+        const double w = math::Pow(2.0, fret / 12.0) / sharp;
         const double y = length / sharp;
         n += 1.0;
         sw += w;
@@ -272,15 +272,15 @@ std::pair<double, double> StratEngine::intonation(int stringIndex) noexcept
 double StratEngine::restPitch(int stringIndex) noexcept
 {
     constexpr double flatCents[stringCount] = {1.86, 1.10, 1.14, 2.26, 1.37, 0.63};
-    return std::pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
+    return math::Pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
 void TeleCoils::prepare(double sampleRate) noexcept
 {
-    neckGain = std::pow(10.0, neckDb / 20.0);
-    bridgeGain = std::pow(10.0, bridgeDb / 20.0);
+    neckGain = math::Pow(10.0, neckDb / 20.0);
+    bridgeGain = math::Pow(10.0, bridgeDb / 20.0);
     const double step = 2.0 * pi * coverHz / sampleRate;
-    pole = std::exp(-step);
+    pole = math::Exp(-step);
     current = 1.0 - (1.0 - pole) / step;
     previous = (1.0 - pole) / step - pole;
     reset();
@@ -369,6 +369,7 @@ void StratEngine::reset() noexcept
     {
         strings[static_cast<size_t>(s)].reset();
         quietSamples[static_cast<size_t>(s)] = quietLimit[static_cast<size_t>(s)];
+        resting[static_cast<size_t>(s)] = true;
         swing[static_cast<size_t>(s)] = {};
         swingTop[static_cast<size_t>(s)] = {};
         // reset clears motion, not the held fret and bend. Keep the pickup
@@ -429,7 +430,7 @@ double StratEngine::actionMetres(double fret) noexcept
 {
     constexpr double atFirst = 0.0005, atSeventeenth = 5.0 / 64.0 * 0.0254;
     const auto fromNut = [](double f) {
-        return StratString::scaleMetres * (1.0 - std::pow(2.0, -f / 12.0));
+        return StratString::scaleMetres * (1.0 - math::Pow(2.0, -f / 12.0));
     };
     return atFirst + (atSeventeenth - atFirst) * (fromNut(fret) - fromNut(1.0))
         / (fromNut(17.0) - fromNut(1.0));
@@ -441,9 +442,9 @@ double StratEngine::actionStretchMetres(double fret) noexcept
         return 0.0;
     const double length = StratString::scaleMetres;
     const double nut = actionMetres(0.0), saddle = actionMetres(1e9);
-    const double toFret = length * (1.0 - std::pow(2.0, -fret / 12.0));
-    return std::hypot(toFret, nut) + std::hypot(length - toFret, saddle)
-        - std::hypot(length, saddle - nut);
+    const double toFret = length * (1.0 - math::Pow(2.0, -fret / 12.0));
+    return math::Hypot(toFret, nut) + math::Hypot(length - toFret, saddle)
+        - math::Hypot(length, saddle - nut);
 }
 
 void StratEngine::setFret(int stringIndex, double fret, bool glide) noexcept
@@ -556,7 +557,7 @@ void StratEngine::updateCoilGeometry(int stringIndex) noexcept
     // the cylindrical pole pieces: a whole-tone bend (pitchRatio ~ 1.122)
     // displaces the string laterally by ~1-1.5 mm over the coils.
     const double r = tremolo.bendRatio(stringIndex);
-    const double lateralMetres = 0.0022 * protocodus::dsp::math::Sqrt(std::min(r * r - 1.0, 1.0));
+    const double lateralMetres = 0.0022 * math::Sqrt(math::Min(r * r - 1.0, 1.0));
     const double fret = pending[static_cast<size_t>(stringIndex)].fret;
     const double speaking = fretMetres(stringIndex, fret);
     // The string runs straight from the saddle to the crown of the fret that
@@ -583,13 +584,13 @@ void StratEngine::updateCoilGeometry(int stringIndex) noexcept
     for (int c = 0; c < coilCount; ++c)
     {
         const double x = coilMetres(guitar, c, stringIndex);
-        const double share = speaking > 0.0 ? std::min(x / speaking, 1.0) : 0.0;
+        const double share = speaking > 0.0 ? math::Min(x / speaking, 1.0) : 0.0;
         constexpr float invPoleSteps = 1.0f / 80.0f;
         const float bend = static_cast<float>(lateralMetres * share / fluxStepMetres);
         bendOffset[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
             = 0.5f * bend * bend * invPoleSteps;
         const double raised = fret >= gapSetFret ? 0.0
-            : (end - saddle) * share + saddle * std::min(x / setSpeaking, 1.0);
+            : (end - saddle) * share + saddle * math::Min(x / setSpeaking, 1.0);
         gapSteps[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
             = static_cast<float>((gapMetres(stringIndex) + raised) / fluxStepMetres);
     }
@@ -711,7 +712,23 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         const size_t k = static_cast<size_t>(s);
         running[k] = neckMoving || quietSamples[k] < quietLimit[k];
         if (!running[k])
+        {
+            if (!resting[k])
+            {
+                // No physical motion remains. Do not freeze the leaky
+                // displacement observer's tiny integration residual while
+                // skipping a string: otherwise the next stroke starts at a
+                // different pickup gap. The string's own residue goes too
+                // (StratString::settle), once per rest. A string that fell
+                // quiet while the neck moved ran on with it until now.
+                swing[k] = {};
+                swingTop[k] = {};
+                strings[k].settle();
+                resting[k] = true;
+            }
             continue;
+        }
+        resting[k] = false;
         any = true;
         const float z = static_cast<float>(strings[k].impedance());
         const float arriving = strings[k].arrive();
@@ -785,16 +802,7 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         // Asked last: a sounding string is rarely quiet at every coil, and
         // isDriven reads several of the string's fields.
         quiet = quiet && !strings[k].isDriven();
-        const bool wasSounding = quietSamples[k] < quietLimit[k];
-        quietSamples[k] = quiet ? std::min(quietSamples[k] + 1, quietLimit[k]) : 0;
-        if (wasSounding && quietSamples[k] == quietLimit[k])
-        {
-            // No physical motion remains. Do not freeze the leaky displacement
-            // observer's tiny integration residual while skipping a string:
-            // otherwise the next stroke starts at a different pickup gap.
-            swing[k] = {};
-            swingTop[k] = {};
-        }
+        quietSamples[k] = quiet ? math::Min(quietSamples[k] + 1, quietLimit[k]) : 0;
     }
 }
 
@@ -827,6 +835,12 @@ void StratEngine::process(float* jackVolts, int samples) noexcept
             float emf[coilCount] {0.0f, 0.0f, 0.0f};
             stepStrings(emf);
             sub[k] = static_cast<float>(stepCircuit(emf));
+        }
+        if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1]))
+        {
+            decimator.Reset();
+            jackVolts[i] = 0.0f;
+            continue;
         }
         jackVolts[i] = decimator.Decimate(sub[0], sub[1]);
     }

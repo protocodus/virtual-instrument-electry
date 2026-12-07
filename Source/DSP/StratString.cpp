@@ -5,14 +5,12 @@
 #include "ProtocodusDSP/Math/FastMath.h"
 #include "ProtocodusDSP/Math/Simd.h"
 
-#include <algorithm>
-#include <cmath>
-
 namespace electry
 {
 namespace
 {
-constexpr double pi = 3.14159265358979323846;
+namespace math = protocodus::dsp::math;
+constexpr double pi = math::kPi;
 // Young's modulus of the strings' steel.
 constexpr double steelModulus = 207e9;
 
@@ -225,20 +223,23 @@ const StratString::Construction& StratString::construction(int stringIndex) noex
 
 double StratString::allpassPhaseDelay(double omega, double a) noexcept
 {
-    return allpassPhaseDelay(omega, std::sin(omega), std::cos(omega), a);
+    double s = 0.0, c = 0.0;
+    math::SinCos(omega, s, c);
+    return allpassPhaseDelay(omega, s, c, a);
 }
 
 double StratString::allpassPhaseDelay(double omega, double s, double c, double a) noexcept
 {
     // (a + z^-1) / (1 + a z^-1), s and c the sine and cosine of omega
-    const double phase = -std::atan2(s, a + c) + std::atan2(a * s, 1.0 + a * c);
+    const double phase = -math::Atan2(s, a + c) + math::Atan2(a * s, 1.0 + a * c);
     return -phase / omega;
 }
 
 double StratString::lossPhaseDelay(double omega, double zero, double pole) noexcept
 {
-    const double s = std::sin(omega), c = std::cos(omega);
-    return (std::atan2(zero * s, 1.0 + zero * c) - std::atan2(pole * s, 1.0 + pole * c)) / omega;
+    double s = 0.0, c = 0.0;
+    math::SinCos(omega, s, c);
+    return (math::Atan2(zero * s, 1.0 + zero * c) - math::Atan2(pole * s, 1.0 + pole * c)) / omega;
 }
 
 protocodus::dsp::math::Complex StratString::wrapResponse(double omega) const noexcept
@@ -293,15 +294,15 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     ownNeck.prepare(sampleRate);
 
     // 5 Hz, an octave under the lowest note the tremolo can dive to.
-    blockCoefficient = std::exp(-2.0 * pi * 5.0 / sampleRate);
+    blockCoefficient = math::Exp(-2.0 * pi * 5.0 / sampleRate);
     // The saddle's 0 Hz bleed (arrive): its low-pass corner, and the bleed per
     // sample of the period that damps the loop critically.
     constexpr double dcHz = 3.5;
-    dcPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * dcHz / sampleRate));
+    dcPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * dcHz / sampleRate));
     dcBleed = static_cast<float>(0.25 * 2.0 * pi * dcHz / sampleRate);
-    roughPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * roughHz / sampleRate));
-    pickHpPole = static_cast<float>(std::exp(-2.0 * pi * 7000.0 / sampleRate));
-    pickNoiseGain = static_cast<float>(std::sqrt(sampleRate / 48000.0));
+    roughPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * roughHz / sampleRate));
+    pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 7000.0 / sampleRate));
+    pickNoiseGain = static_cast<float>(math::Sqrt(sampleRate / 48000.0));
 
     tuned = false;
     designedStiffness = -1.0;
@@ -309,8 +310,9 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     setTuning(0.0, 1.0);
 }
 
-void StratString::reset() noexcept
+void StratString::settle() noexcept
 {
+    stretchCountdown = recountCountdown = historyLength = 0;
     for (Plane* plane : {&poles, &top})
     {
         plane->right.fill(0.0f);
@@ -320,12 +322,24 @@ void StratString::reset() noexcept
         plane->allpassState.fill(0.0f);
         plane->historySum = 0.0;
         plane->dcMean = 0.0f;
-        plane->loopTapPosition = -1.0;
     }
-    write = 0;
     ownNeck.reset();
-    skipped = -1;
     arrivingAtNeck = 0.0f;
+    injected.fill(0.0f);
+    stretch = stretchStep = 0.0;
+    historySquares = 0.0;
+    pickHpX1 = 0.0f;
+    pickHpY1 = 0.0f;
+    pickHpY2 = 0.0f;
+}
+
+void StratString::reset() noexcept
+{
+    settle();
+    for (Plane* plane : {&poles, &top})
+        plane->loopTapPosition = -1.0;
+    write = 0;
+    skipped = -1;
     force = forceStart = forceEnd = 0.0;
     releaseLength = releasePosition = 0;
     pickArrestLength = pickArrestRemaining = 0;
@@ -337,9 +351,6 @@ void StratString::reset() noexcept
     pickBaseNoiseState = 0u;
     pickStrokeNoiseState = 0u;
     pickNoiseBlend = 0.0f;
-    pickHpX1 = 0.0f;
-    pickHpY1 = 0.0f;
-    pickHpY2 = 0.0f;
     pickTransientDepth = 0.0;
     pickScrapeJitter = 1.0;
     pickClickJitter = 1.0;
@@ -347,11 +358,6 @@ void StratString::reset() noexcept
     topBlockedForce = pendingTopForce = 0.0;
     topDrive = 1.0f;
     coilPickOverlap.fill(0.0f);
-    injected.fill(0.0f);
-    stretch = stretchStep = 0.0;
-    stretchCountdown = 0;
-    historySquares = 0.0;
-    historyLength = recountCountdown = 0;
     lifted = false;
     fingerEnd = 0.0f;
     fretContact = 1.0f;
@@ -393,7 +399,7 @@ void StratString::setFingerEnd(double kilogramsPerSecond) noexcept
         fingerEnd = static_cast<float>((kilogramsPerSecond - z) / (kilogramsPerSecond + z));
         // Ramp off the rigid fret/neck termination over ~2.5 ms so releasing a
         // fretted note does not inject a 1-sample reflection step click.
-        fretContactRamp = tuned ? std::max(1, static_cast<int>(0.0025 * sampleRate)) : 0;
+        fretContactRamp = tuned ? math::Max(1, static_cast<int>(0.0025 * sampleRate)) : 0;
         fretContactStep = fretContactRamp > 0 ? -fretContact / static_cast<float>(fretContactRamp) : 0.0f;
         if (fretContactRamp == 0)
             fretContact = 0.0f;
@@ -438,9 +444,9 @@ void StratString::designLoss(double share) noexcept
         double p = 0.0;
         if (trip > 0.0)
         {
-            const double s = std::sin(pi * std::min(wrapHz, 0.45 * sampleRate) / sampleRate);
-            const double k = (std::pow(10.0, trip / 10.0) - 1.0) / (4.0 * s * s);
-            p = ((2.0 * k + 1.0) - std::sqrt(4.0 * k + 1.0)) / (2.0 * k);
+            const double s = math::Sin(pi * math::Min(wrapHz, 0.45 * sampleRate) / sampleRate);
+            const double k = (math::Pow(10.0, trip / 10.0) - 1.0) / (4.0 * s * s);
+            p = ((2.0 * k + 1.0) - math::Sqrt(4.0 * k + 1.0)) / (2.0 * k);
         }
         wrapPole = static_cast<float>(p);
     }
@@ -448,18 +454,18 @@ void StratString::designLoss(double share) noexcept
     const double d8 = -60.0 / spec->t60EighthHarmonic;
     const double dh = -60.0 / spec->t60High;
     const auto perTrip = [&](double decibelsPerSecond) {
-        return std::pow(10.0, decibelsPerSecond * share * period / 20.0);
+        return math::Pow(10.0, decibelsPerSecond * share * period / 20.0);
     };
     const double w1 = 2.0 * pi * spec->openHz / sampleRate;
     // |H|^2 (1 + a^2 + 2a cos w) = k^2 (1 + b^2) + 2 k^2 b cos w at the
     // three points is linear in P = 1 + a^2, Q = 2a and S = 2 k^2 b once
     // k^2 (1 + b^2) is set to 1; the roots inside the unit circle follow.
-    const double w[3] = {w1, 8.0 * w1, 2.0 * pi * std::min(spec->highHz, 0.45 * sampleRate) / sampleRate};
+    const double w[3] = {w1, 8.0 * w1, 2.0 * pi * math::Min(spec->highHz, 0.45 * sampleRate) / sampleRate};
     const double d[3] = {d1, d8, dh};
     double c[3], g[3];
     for (int i = 0; i < 3; ++i)
     {
-        c[i] = std::cos(w[i]);
+        c[i] = math::Cos(w[i]);
         g[i] = perTrip(d[i]) * perTrip(d[i]);
     }
     double m[3][4];
@@ -474,7 +480,7 @@ void StratString::designLoss(double share) noexcept
     {
         int best = col;
         for (int row = col + 1; row < 3; ++row)
-            if (std::abs(m[row][col]) > std::abs(m[best][col]))
+            if (math::Abs(m[row][col]) > math::Abs(m[best][col]))
                 best = row;
         for (int k = 0; k < 4; ++k)
         {
@@ -496,12 +502,12 @@ void StratString::designLoss(double share) noexcept
         // most 0.9994 over shares 0.2 to 4 (the low E at 192 kHz); a tuning
         // past that is held just inside the circle.
         ratio = clamp(ratio, -0.9999, 0.9999);
-        return ratio == 0.0 ? 0.0 : (1.0 - std::sqrt(1.0 - ratio * ratio)) / ratio;
+        return ratio == 0.0 ? 0.0 : (1.0 - math::Sqrt(1.0 - ratio * ratio)) / ratio;
     };
     const double pole = root(q / p);
     const double scale = (1.0 + pole * pole) / p;
     const double zero = root(s);
-    const double gain = std::sqrt(scale / (1.0 + zero * zero));
+    const double gain = math::Sqrt(scale / (1.0 + zero * zero));
     lossGain = static_cast<float>(gain);
     lossZero = static_cast<float>(zero);
     lossPole = static_cast<float>(pole);
@@ -522,7 +528,7 @@ void StratString::designDispersion(double stiffnessNow, double f0) noexcept
         allpassCoefficient = 0.0f;
         return;
     }
-    const double ideal = f0 / std::sqrt(1.0 + stiffnessNow);
+    const double ideal = f0 / math::Sqrt(1.0 + stiffnessNow);
     const double w1 = 2.0 * pi * f0 / sampleRate;
     const double zero = lossZero, pole = lossPole;
     // Only the allpass phase changes during the coefficient search. Keep
@@ -541,15 +547,18 @@ void StratString::designDispersion(double stiffnessNow, double f0) noexcept
     int partialCount = 0;
     for (int n = 2; n <= upper; ++n)
     {
-        const double fn = n * ideal * std::sqrt(1.0 + stiffnessNow * n * n);
+        const double fn = n * ideal * math::Sqrt(1.0 + stiffnessNow * n * n);
         if (fn > 0.45 * sampleRate)
             break;
         const double wn = 2.0 * pi * fn / sampleRate;
+        double sn = 0.0, cn = 0.0;
+        math::SinCos(wn, sn, cn);
         partials[static_cast<size_t>(partialCount++)] = {
-            wn, std::sin(wn), std::cos(wn), lossPhaseDelay(wn, zero, pole),
+            wn, sn, cn, lossPhaseDelay(wn, zero, pole),
             protocodus::dsp::math::Arg(wrapResponse(wn)) / wn, n * sampleRate / fn};
     }
-    const double s1 = std::sin(w1), c1 = std::cos(w1);
+    double s1 = 0.0, c1 = 0.0;
+    math::SinCos(w1, s1, c1);
     const auto error = [&](double a) {
         const double base = fundamentalDelay - dispersionSections * allpassPhaseDelay(w1, s1, c1, a);
         double sum = 0.0;
@@ -600,10 +609,10 @@ void StratString::setIntonation(double openMetres, double saddleSetbackMetres) n
 double StratString::fretMetres(double fret) const noexcept
 {
     if (fret > 0.0)
-        return scaleMetres * std::pow(2.0, -fret / 12.0) + saddleSetback;
+        return scaleMetres * math::Pow(2.0, -fret / 12.0) + saddleSetback;
     // Below the nut the open string's own length scales with the key, at its
     // own tension: the keys under the low E, which no guitar has.
-    return fret < 0.0 ? intonedOpen * std::pow(2.0, -fret / 12.0) : intonedOpen;
+    return fret < 0.0 ? intonedOpen * math::Pow(2.0, -fret / 12.0) : intonedOpen;
 }
 
 void StratString::setTuning(double newFret, double tensionRatio, bool glide) noexcept
@@ -626,9 +635,9 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
             openJoinWaitRemaining = dampers[1].targetAbsorption > 0.0f
                 ? static_cast<int>(0.080 * sampleRate)
                 : 0;
-            openJoinFadeLength = std::max(1, static_cast<int>(0.0025 * sampleRate));
+            openJoinFadeLength = math::Max(1, static_cast<int>(0.0025 * sampleRate));
             openJoinFadeRemaining = openJoinFadeLength;
-            openJoinDrainRemaining = openJoinFadeLength + static_cast<int>(std::ceil(loopDelay)) + 16;
+            openJoinDrainRemaining = openJoinFadeLength + static_cast<int>(math::Ceil(loopDelay)) + 16;
         }
         return;
     }
@@ -656,7 +665,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     tunedTension = tensionRatio;
     const bool fretMoved = newFret != fret;
     fret = newFret;
-    const double openNow = spec->openHz * restPitch * std::sqrt(tensionRatio);
+    const double openNow = spec->openHz * restPitch * math::Sqrt(tensionRatio);
     fundamental = openNow * intonedOpen / fretMetres(fret);
     const double waveSpeed = 2.0 * intonedOpen * openNow;
     samplesPerMetre = sampleRate / waveSpeed;
@@ -675,9 +684,9 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     // Friction at the saddle and the nut keeps the stretch on the speaking
     // length, as the time the glide takes is short.
     {
-        const double openTension = spec->kilogramsPerMetre * std::pow(2.0 * scaleMetres * spec->openHz, 2.0);
+        const double openTension = spec->kilogramsPerMetre * math::Pow(2.0 * scaleMetres * spec->openHz, 2.0);
         const double stretchStiffness
-            = 2.0 * scaleMetres * std::sqrt(steelModulus * openTension * spec->stiffness / pi);
+            = 2.0 * scaleMetres * math::Sqrt(steelModulus * openTension * spec->stiffness / pi);
         const double tensionNow = spec->kilogramsPerMetre * waveSpeed * waveSpeed;
         const double speaking = fretMetres(fret);
         stretchSamplesPerJoule
@@ -689,13 +698,13 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     const double perSecond = spec->wound ? woundPerSecondShare : plainPerSecondShare;
     const double share = (perSecond * spec->openHz / fundamental + 1.0 - perSecond)
         * (fret > 0.0 ? fretFingerLoss : 1.0);
-    if (designedLossShare < 0.0 || std::abs(share - designedLossShare) > 1e-3)
+    if (designedLossShare < 0.0 || math::Abs(share - designedLossShare) > 1e-3)
         designLoss(share);
 
     // B grows as the speaking length squared shrinks and falls with tension.
-    const double stiffnessNow = spec->stiffness * std::pow(2.0, fret / 6.0) / tensionRatio;
+    const double stiffnessNow = spec->stiffness * math::Pow(2.0, fret / 6.0) / tensionRatio;
     if (designedStiffness < 0.0
-        || std::abs(stiffnessNow / designedStiffness - 1.0) > 0.02)
+        || math::Abs(stiffnessNow / designedStiffness - 1.0) > 0.02)
         designDispersion(stiffnessNow, fundamental);
 
     const double w0 = 2.0 * pi * fundamental / sampleRate;
@@ -750,7 +759,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     // change, until the split drifts from the string's middle; a glide
     // follows the middle. The left rail then moves one sample at a time.
     const double split = total - leftLength;
-    if (glide || std::abs(split - half) > 0.1 * half + 2.0)
+    if (glide || math::Abs(split - half) > 0.1 * half + 2.0)
         leftTarget = halfWhole;
     loopDelayTarget = total;
     rampRemaining = rampSamples;
@@ -832,7 +841,7 @@ void StratString::setDamper(int damper, double metresFromBridge, double kilogram
     {
         const float before = d.absorption;
         placeDampers();
-        const int steps = std::max(1, static_cast<int>(rampSeconds * sampleRate));
+        const int steps = math::Max(1, static_cast<int>(rampSeconds * sampleRate));
         d.absorption = before;
         d.absorptionRamp = steps;
         d.absorptionStep = (d.targetAbsorption - before) / static_cast<float>(steps);
@@ -943,7 +952,7 @@ void StratString::updateDamperTuning() noexcept
         return;
     }
     const double split = total - leftLength;
-    if (std::abs(split - half) > 0.1 * half + 2.0)
+    if (math::Abs(split - half) > 0.1 * half + 2.0)
         leftTarget = halfWhole;
     loopDelayTarget = total;
     rampRemaining = rampSamples;
@@ -971,11 +980,11 @@ void StratString::placeDampers(double lastUsable) noexcept
         d.next = 0.0f;
         const double at = clamp(positionSamples(d.metres), 1.0, usable);
         const int last = static_cast<int>(usable);
-        d.count = std::clamp(static_cast<int>(std::lround(positionSamples(d.width))), 1, last);
+        d.count = math::Clamp(static_cast<int>(math::Lround(positionSamples(d.width))), 1, last);
         if (d.count > 1)
         {
             // A contact: its resistance shared among the points it covers.
-            d.position = std::clamp(static_cast<int>(std::lround(at - 0.5 * (d.count - 1))), 1,
+            d.position = math::Clamp(static_cast<int>(math::Lround(at - 0.5 * (d.count - 1))), 1,
                                     last - d.count + 1);
             double r = d.resistance / (z * d.count);
             // Near the saddle a light contact takes each mode's energy as
@@ -987,15 +996,15 @@ void StratString::placeDampers(double lastUsable) noexcept
             // takes that out; a firm contact depends little on it.
             const double kd = 2.0 * pi * 2.0 * fundamental / sampleRate;
             const double span = positionSamples(d.width), from = at - 0.5 * span;
-            if (kd * std::max(from + span, static_cast<double>(d.position + d.count - 1))
+            if (kd * math::Max(from + span, static_cast<double>(d.position + d.count - 1))
                 < 0.5 * pi)
             {
-                const double spread = 0.5 - (std::sin(2.0 * kd * (from + span))
-                                             - std::sin(2.0 * kd * from)) / (4.0 * kd * span);
+                const double spread = 0.5 - (math::Sin(2.0 * kd * (from + span))
+                                             - math::Sin(2.0 * kd * from)) / (4.0 * kd * span);
                 double sampled = 0.0;
                 for (int i = 0; i < d.count; ++i)
                 {
-                    const double v = std::sin(kd * (d.position + i));
+                    const double v = math::Sin(kd * (d.position + i));
                     sampled += v * v / d.count;
                 }
                 r *= sampled > 0.0 ? spread / sampled : 1.0;
@@ -1005,7 +1014,7 @@ void StratString::placeDampers(double lastUsable) noexcept
                 d.absorption = d.targetAbsorption;
             continue;
         }
-        d.position = static_cast<int>(std::lround(at));
+        d.position = static_cast<int>(math::Lround(at));
         // On its sample point the dashpot gets the resistance that loses as
         // much each period at the second partial as R would at its true
         // place. A palm 20 mm from the saddle is two samples along a high E at
@@ -1024,8 +1033,8 @@ void StratString::placeDampers(double lastUsable) noexcept
         // the distance.
         double r = d.resistance / z;
         const double kd = 2.0 * pi * 2.0 * fundamental / sampleRate;
-        const double spring = 1.0 / std::tan(kd * at), rounded = 1.0 / std::tan(kd * d.position);
-        const bool nearSaddle = kd * std::max(at, static_cast<double>(d.position)) < 0.5 * pi;
+        const double spring = 1.0 / math::Tan(kd * at), rounded = 1.0 / math::Tan(kd * d.position);
+        const bool nearSaddle = kd * math::Max(at, static_cast<double>(d.position)) < 0.5 * pi;
         if (r > 0.0 && nearSaddle && r * r < 1.0 + spring * spring)
         {
             // loss r'^2 + (2 loss - 4) r' + loss (1 + rounded^2) = 0, its
@@ -1033,8 +1042,8 @@ void StratString::placeDampers(double lastUsable) noexcept
             const double loss = 4.0 * r / ((1.0 + r) * (1.0 + r) + spring * spring);
             const double b = 4.0 - 2.0 * loss;
             const double disc = b * b - 4.0 * loss * loss * (1.0 + rounded * rounded);
-            r = disc <= 0.0 ? std::sqrt(1.0 + rounded * rounded)
-                            : (b - std::sqrt(disc)) / (2.0 * loss);
+            r = disc <= 0.0 ? math::Sqrt(1.0 + rounded * rounded)
+                            : (b - math::Sqrt(disc)) / (2.0 * loss);
         }
         else if (!nearSaddle)
         {
@@ -1076,7 +1085,7 @@ void StratString::measureStretch() noexcept
     // standing still, it arrives as a constant, the history's mean, and is no
     // part of the swing. Counted, it would start a hard pick sharper by half
     // again and more.
-    const int period = std::min(static_cast<int>(std::lround(sampleRate / fundamental - stretch)),
+    const int period = math::Min(static_cast<int>(math::Lround(sampleRate / fundamental - stretch)),
                                 railSize - leftLength - 2 * leftOffset);
     const auto arrival = [this](const Plane& plane, int age) {
         return static_cast<double>(
@@ -1104,10 +1113,10 @@ void StratString::measureStretch() noexcept
         historySquares -= v * v;
     }
     const double energy = characteristicImpedance / sampleRate
-        * std::max(0.0, historySquares - poles.historySum * poles.historySum / period);
+        * math::Max(0.0, historySquares - poles.historySum * poles.historySum / period);
     // A semitone at most, far past any pick: the loop must stay inside its rails.
-    const double target = std::min(stretchSamplesPerJoule * energy, 0.06 * sampleRate / fundamental);
-    if (std::abs(target - stretch) < 1e-12)
+    const double target = math::Min(stretchSamplesPerJoule * energy, 0.06 * sampleRate / fundamental);
+    if (math::Abs(target - stretch) < 1e-12)
     {
         stretch = target;
         stretchStep = 0.0;
@@ -1141,8 +1150,8 @@ void StratString::bakePickArrest() noexcept
     }
     const float g = arrestGain;
     const int minL = -historyLength - 4;
-    const int maxL = std::max(leftLength, leftTarget) + 4;
-    const int maxR = static_cast<int>(std::ceil(std::max(loopDelay, loopDelayTarget))) + 8;
+    const int maxL = math::Max(leftLength, leftTarget) + 4;
+    const int maxR = static_cast<int>(math::Ceil(math::Max(loopDelay, loopDelayTarget))) + 8;
     for (Plane* plane : {&poles, &top})
     {
         for (int s = minL; s <= maxL; ++s)
@@ -1200,7 +1209,11 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     pickBaseNoiseState = mixSeed(stringSalt ^ 0xA511E9B3u);
     if (isFinite(strokeSeed) && strokeSeed != 0.0 && jitter > 0.0)
     {
-        const double reduced = std::fmod(std::abs(strokeSeed), 4294967295.0);
+        const double absSeed = math::Abs(strokeSeed);
+        constexpr double modBase = 4294967295.0;
+        const double reduced = absSeed < modBase * 4503599627370496.0
+            ? math::Clamp(absSeed - math::Floor(absSeed / modBase) * modBase, 0.0, modBase)
+            : 0.0;
         const std::uint64_t mixed = static_cast<std::uint64_t>(reduced) * 104729ull;
         std::uint32_t st = mixSeed(static_cast<std::uint32_t>(mixed & 0xFFFFFFFFull) ^ stringSalt);
         auto nextUnit = [&]() {
@@ -1240,12 +1253,12 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     if (strokeMetresPerSecond > 0.0 && forceNewtons != 0.0)
     {
         const double priorRms = historyLength > 0
-            ? std::sqrt(std::max(0.0, historySquares) / static_cast<double>(historyLength))
+            ? math::Sqrt(math::Max(0.0, historySquares) / static_cast<double>(historyLength))
             : 0.0;
-        const double strokeVel = std::abs(forceNewtons) / (2.0 * characteristicImpedance);
+        const double strokeVel = math::Abs(forceNewtons) / (2.0 * characteristicImpedance);
         if (priorRms > 0.08 * strokeVel)
         {
-            pickArrestLength = std::max(1, static_cast<int>(std::lround(0.0015 * sampleRate)));
+            pickArrestLength = math::Max(1, static_cast<int>(math::Lround(0.0015 * sampleRate)));
             pickArrestRemaining = pickArrestLength;
         }
         // At most 30 ms, should the string run from the pick.
@@ -1275,8 +1288,8 @@ double StratString::restingDeflection(double forceNewtons, double atMetres) cons
     // its ends, y(x) = F x (L - p) / (T L) on the bridge side of the force
     // at p and F p (L - x) / (T L) beyond it.
     const double speaking = fretMetres(fret);
-    const double near = std::min(pickMetres, atMetres);
-    const double far = std::min(std::max(pickMetres, atMetres), speaking);
+    const double near = math::Min(pickMetres, atMetres);
+    const double far = math::Min(math::Max(pickMetres, atMetres), speaking);
     const double tensionNow = characteristicImpedance / samplesPerMetre * sampleRate;
     return forceNewtons * near * (speaking - far) / (tensionNow * speaking);
 }
@@ -1286,7 +1299,7 @@ void StratString::startRelease(double from, double to, double seconds) noexcept
     forceStart = from;
     forceEnd = to;
     const double samples = seconds * sampleRate;
-    releaseLength = samples > 1.0 ? static_cast<int>(std::ceil(samples)) : 1;
+    releaseLength = samples > 1.0 ? static_cast<int>(math::Ceil(samples)) : 1;
     releaseRate = samples > 1.0 ? 1.0 / samples : 1.0;
     releasePosition = 0;
 }
@@ -1304,13 +1317,13 @@ void StratString::rub(double metresFromBridge, double speed, double newtons) noe
             fingerMetres = metresFromBridge;
             fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, lastUsablePosition()));
         }
-        else if (std::abs(metresFromBridge - fingerMetres) * samplesPerMetre >= 0.5)
+        else if (math::Abs(metresFromBridge - fingerMetres) * samplesPerMetre >= 0.5)
         {
             fingerMetres = metresFromBridge;
             fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, lastUsablePosition()));
         }
     }
-    rubTarget = static_cast<float>(std::abs(speed));
+    rubTarget = static_cast<float>(math::Abs(speed));
     rubNewtons = static_cast<float>(newtons);
     rubRemaining = rampSamples;
     rubStep = (rubTarget - rubSpeed) / static_cast<float>(rampSamples);
@@ -1322,9 +1335,9 @@ void StratString::press(double depthMetres, double seconds, double landingScale)
     pressDepth = depthMetres;
     // Up to twice the rigid stroke's speed the path still runs one way,
     // starting slower and landing faster: a finger driven into the fret.
-    pressLanding = std::min(landingShare * landingScale, 2.0);
+    pressLanding = math::Min(landingShare * landingScale, 2.0);
     pressPosition = 0;
-    pressLength = std::max(1, static_cast<int>(std::ceil(seconds * sampleRate)));
+    pressLength = math::Max(1, static_cast<int>(math::Ceil(seconds * sampleRate)));
 }
 
 float StratString::fingerForce() noexcept
@@ -1453,16 +1466,16 @@ double StratString::neckPhaseDelay(double omega) const noexcept
     for (const NeckMode& mode : neckModes)
     {
         const double w = 2.0 * pi * mode.hz;
-        const double c = w / std::tan(w / (2.0 * sampleRate));
+        const double c = w / math::Tan(w / (2.0 * sampleRate));
         const double bandwidth = w / mode.q;
-        const double at = c * std::tan(0.5 * omega);
+        const double at = c * math::Tan(0.5 * omega);
         // Y = G b j at / (w^2 - at^2 + j b at)
         const double re = w * w - at * at, im = bandwidth * at;
         const double scale = characteristicImpedance * mode.conductance * bandwidth * at / (re * re + im * im);
         zyRe += scale * im;
         zyIm += scale * re;
     }
-    const double phase = std::atan2(-zyIm, 1.0 - zyRe) - std::atan2(zyIm, 1.0 + zyRe);
+    const double phase = math::Atan2(-zyIm, 1.0 - zyRe) - math::Atan2(zyIm, 1.0 + zyRe);
     return -phase / omega;
 }
 
@@ -1641,7 +1654,7 @@ void StratNeck::prepare(double sampleRate) noexcept
     {
         const StratString::NeckMode& mode = StratString::neckModes[k];
         const double w = 2.0 * pi * mode.hz;
-        const double c = w / std::tan(w / (2.0 * sampleRate));
+        const double c = w / math::Tan(w / (2.0 * sampleRate));
         const double bandwidth = w / mode.q;
         const double a0 = c * c + bandwidth * c + w * w;
         modes[k].numerator = static_cast<float>(mode.conductance * bandwidth * c / a0);

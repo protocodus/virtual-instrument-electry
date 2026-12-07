@@ -15,30 +15,11 @@
 namespace electry
 {
 
-#if defined(__GNUC__) || defined(__clang__)
-// Packed 2-lane SIMD struct keeps member alignment at scalar alignment (4 for
-// Float2) so x86_64 Jukebox Clang 15 never emits aligned SSE movaps instructions
-// against 8-aligned heap members, while avoiding Simd.h::Float2's per-op
-// KeepFloat2Width inline-asm barriers (~13% CPU regression in StratString's
-// 96 kHz loop: 0.62s vs 0.55s user CPU on RenderStrat).
-struct alignas(4) Float2
-{
-    typedef float Lanes __attribute__((vector_size(8)));
-    Lanes v;
-
-    ELECTRY_FORCE_INLINE static Float2 Splat(float x) noexcept { return Float2 { Lanes { x, x } }; }
-    ELECTRY_FORCE_INLINE static Float2 Of(float a, float b) noexcept { return Float2 { Lanes { a, b } }; }
-    ELECTRY_FORCE_INLINE float operator[](int i) const noexcept { return v[i]; }
-    ELECTRY_FORCE_INLINE Float2 operator+(Float2 o) const noexcept { return Float2 { v + o.v }; }
-    ELECTRY_FORCE_INLINE Float2 operator-(Float2 o) const noexcept { return Float2 { v - o.v }; }
-    ELECTRY_FORCE_INLINE Float2 operator*(Float2 o) const noexcept { return Float2 { v * o.v }; }
-    ELECTRY_FORCE_INLINE Float2& operator+=(Float2 o) noexcept { v += o.v; return *this; }
-    ELECTRY_FORCE_INLINE Float2& operator-=(Float2 o) noexcept { v -= o.v; return *this; }
-} __attribute__((packed, aligned(4)));
+// Barrier-free 2-lane SIMD float pair (alignof == 4) from ProtocodusDSP,
+// avoiding KeepFloat2Width inline-asm barriers (~13% CPU regression in
+// StratString's 96 kHz loop) while keeping SSE/NEON alignment safe on x86_64.
+using Float2 = protocodus::dsp::math::Float2Fast;
 static_assert(sizeof(Float2) == 8 && alignof(Float2) == 4, "Float2 ABI");
-#else
-using Float2 = protocodus::dsp::math::Float2;
-#endif
 using Double2 = protocodus::dsp::math::Double2;
 
 template <typename To, typename From>

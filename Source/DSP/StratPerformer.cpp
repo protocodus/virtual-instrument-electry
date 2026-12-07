@@ -3,13 +3,12 @@
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
 
-#include <cmath>
-
 namespace electry
 {
 namespace
 {
-constexpr double pi = 3.14159265358979323846;
+namespace math = protocodus::dsp::math;
+constexpr double pi = math::kPi;
 constexpr int openNote[StratEngine::stringCount] = {40, 45, 50, 55, 59, 64};
 
 bool stringTakes(int s, int note) noexcept
@@ -414,14 +413,12 @@ constexpr double maximumFingerBend = 4.0;
 // (2026-11-23). It replaced a tanh knee from -3.1 dBFS, which distorted the
 // hardest strums it bent.
 constexpr double jackToHost = 0.1;
-// The shared limiter's ceiling is -1.5 dBFS. A direct guitar's pick attacks
-// stand 9 to 11 dB over its meter reading, and the owner asked for ordinary
-// playing at -11 VU with the limiter left out of it (2026-11-25), which
-// needs the ceiling at -0.5 dBFS. A limiter's gain depends only on its input
-// over its ceiling, so the signal goes through it that much lower and comes
-// back up.
-constexpr float jackToLimiter =
-    static_cast<float>(jackToHost * protocodus::OutputStage<2>::kCeiling / StratPerformer::outputCeiling);
+// The shared limiter's default ceiling is -1.5 dBFS. A direct guitar's pick
+// attacks stand 9 to 11 dB over its meter reading, and the owner asked for
+// ordinary playing at -11 VU with the limiter left out of it (2026-11-25),
+// which needs the ceiling at -0.5 dBFS. Configuring LimiterSettings::ceiling
+// directly in volts avoids pre/post rescaling and any 1-ULP post-division
+// overshoot.
 
 // The string's wave impedance at standard tension, kg/s.
 double impedance(int s) noexcept
@@ -446,7 +443,7 @@ constexpr double nearestPlace = 0.15, farthestPlace = 0.6;
 // Metres from string s's saddle, as the intonation has set it.
 double fingerMetres(const StratEngine& guitar, int s, double fret, double place = placeShare) noexcept
 {
-    const double f = fret < 1.0 ? 3.0 : std::floor(fret + 0.5);
+    const double f = fret < 1.0 ? 3.0 : math::Floor(fret + 0.5);
     const double at = guitar.fretMetres(s, f);
     return at + (guitar.fretMetres(s, f - 1.0) - at) * place;
 }
@@ -455,7 +452,7 @@ double fingerMetres(const StratEngine& guitar, int s, double fret, double place 
 // narrower fret spacing at high positions for left-hand span ergonomics.
 double fretPosMetres(int fret) noexcept
 {
-    return fret <= 0 ? 0.0 : scale * (1.0 - std::pow(2.0, -static_cast<double>(fret) / 12.0));
+    return fret <= 0 ? 0.0 : scale * (1.0 - math::Pow(2.0, -static_cast<double>(fret) / 12.0));
 }
 
 double clamp(double value, double low, double high) noexcept
@@ -488,7 +485,7 @@ double normalDraw(protocodus::dsp::math::Random& rng) noexcept
 // From `low` to `high` evenly in log, at u in [0, 1].
 double logBetween(double low, double high, double u) noexcept
 {
-    return low * std::pow(high / low, u);
+    return low * math::Pow(high / low, u);
 }
 
 // Minimum jerk: where a hand moving from 0 to 1 over u in [0, 1] is, and its
@@ -511,18 +508,18 @@ PinchPlacement pinchPlacement(double length, double pick, double coilMetres) noe
     PinchPlacement best;
     best.node = 0.25 * length;
     double bestScore = -1e9;
-    const double clampedPick = clamp(pick, 0.012, std::max(0.012, 0.85 * length));
+    const double clampedPick = clamp(pick, 0.012, math::Max(0.012, 0.85 * length));
     for (int k = 3; k <= pinchHighestPartial; ++k)
     {
         // Pickup spatial sensitivity |sin(k * pi * coil / length)| avoids dead pickup nulls!
-        const double coupling = std::abs(std::sin(k * pi * clamp(coilMetres / length, 0.01, 0.99)));
+        const double coupling = math::Abs(math::Sin(k * pi * clamp(coilMetres / length, 0.01, 0.99)));
         // Sweet spot for pinch scream partials is k = 3..6
         const double sweet = (k >= 3 && k <= 6) ? 1.35 : (k == 7 ? 1.0 : 0.72);
         const double halfWave = 0.5 * length / k;
         for (int j = 1; j < k; ++j)
         {
             const double x = j * length / k;
-            const double dist = std::abs(x - clampedPick);
+            const double dist = math::Abs(x - clampedPick);
             if (dist > 0.14)
                 continue;
             const double reachBonus = dist <= pinchReachMetres ? 0.5 : 0.0;
@@ -575,14 +572,14 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
         const double antinode = (m + 0.5) * length / partial;
         if (antinode < 0.025 || antinode > 0.245 || antinode > 0.85 * length)
             continue;
-        const double d = std::abs(antinode - preferredPick);
+        const double d = math::Abs(antinode - preferredPick);
         if (d < bestDist)
         {
             bestDist = d;
             best = antinode;
         }
     }
-    return clamp(best, 0.025, std::min(0.245, std::max(0.025, 0.85 * length)));
+    return clamp(best, 0.025, math::Min(0.245, math::Max(0.025, 0.85 * length)));
 }
 
 } // namespace
@@ -596,11 +593,13 @@ void StratPerformer::prepare(double rate)
     // A fingertip takes time to load and unload the string. Two cascaded
     // stages give a continuous S-shaped response to a coarse wheel message.
     const double controlSeconds = static_cast<double>(StratEngine::controlPeriod) / sampleRate;
-    pullRise = -std::expm1(-controlSeconds / 0.014);
-    pullRelease = -std::expm1(-controlSeconds / 0.010);
+    pullRise = -math::Expm1(-controlSeconds / 0.014);
+    pullRelease = -math::Expm1(-controlSeconds / 0.010);
     guitar->prepare(rate);
     amp.prepare(rate);
-    limiter.Prepare(rate, {}, protocodus::kTruePeakLimiter);
+    protocodus::LimiterSettings limiterSettings = protocodus::kTruePeakLimiter;
+    limiterSettings.ceiling = static_cast<float>(StratPerformer::outputCeiling / jackToHost);
+    limiter.Prepare(rate, {}, limiterSettings);
     reset();
     setControls(current);
 }
@@ -671,7 +670,7 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
             --delayedCount;
             dispatch(m);
         }
-    latency = controls.lookahead ? static_cast<int>(std::lround(lookaheadSeconds * sampleRate)) : 0;
+    latency = controls.lookahead ? static_cast<int>(math::Lround(lookaheadSeconds * sampleRate)) : 0;
     const bool wasFingerWheel = fingerWheel();
     current = controls;
     const bool changedBendMode = fingerWheel() != wasFingerWheel;
@@ -689,14 +688,14 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.outputDecibels = sanitizeClamped(controls.outputDecibels, -24.0, 12.0, 0.0);
     guitar->setControls(current.circuit);
     amp.setSettings(current.amp);
-    outputGain = std::pow(10.0, current.outputDecibels / 20.0);
+    outputGain = math::Pow(10.0, current.outputDecibels / 20.0);
     applyPalm();
 }
 
 void StratPerformer::setMasterTune(double cents) noexcept
 {
     cents = sanitizeClamped(cents, -100.0, 100.0, 0.0);
-    guitar->setMasterTune(std::pow(2.0, cents / 1200.0));
+    guitar->setMasterTune(math::Pow(2.0, cents / 1200.0));
 }
 
 int StratPerformer::stringNote(int s) const noexcept
@@ -707,7 +706,7 @@ int StratPerformer::stringNote(int s) const noexcept
 int StratPerformer::stringFret(int s) const noexcept
 {
     return s >= 0 && s < StratEngine::stringCount
-        ? static_cast<int>(std::floor(strings[static_cast<size_t>(s)].fret + 0.5))
+        ? static_cast<int>(math::Floor(strings[static_cast<size_t>(s)].fret + 0.5))
         : 0;
 }
 
@@ -715,7 +714,7 @@ double StratPerformer::velocityForce(int velocity) const noexcept
 {
     const auto share = [](int vel) {
         const double v = clamp(vel / 127.0, 0.0, 1.0);
-        return lightestShare + (1.0 - lightestShare) * std::pow(v, velocityExponent);
+        return lightestShare + (1.0 - lightestShare) * math::Pow(v, velocityExponent);
     };
     return ordinaryForce * share(velocity) / share(ordinaryVelocity);
 }
@@ -724,13 +723,13 @@ double StratPerformer::releaseSeconds(int s, double force) const noexcept
 {
     if (fingers)
     {
-        const double tip = 0.5 * pi * std::sqrt(mediumTipKilograms / mediumStiffness);
+        const double tip = 0.5 * pi * math::Sqrt(mediumTipKilograms / mediumStiffness);
         return fingerReleaseShare * (impedance(s) * gripDepth / force + tip);
     }
     const double thickness = thinThickness + (heavyThickness - thinThickness) * current.pick;
     const double ratio = thickness / mediumThickness;
     const double stiffness = mediumStiffness * ratio * ratio * ratio;
-    const double tip = 0.5 * pi * std::sqrt(mediumTipKilograms * ratio / stiffness);
+    const double tip = 0.5 * pi * math::Sqrt(mediumTipKilograms * ratio / stiffness);
     // A thinner, more flexible pick yields deeper along the string before
     // slipping off; at the medium reference gauge (pick = 0.5, ratio = 1)
     // this equals the calibrated gripDepth.
@@ -748,13 +747,13 @@ void StratPerformer::applyPalm() noexcept
             guitar->setDamper(s, 0, palmMetres, 0.0, palmWidth);
         return;
     }
-    const double engage = std::min(wheel / 0.1, 1.0);
+    const double engage = math::Min(wheel / 0.1, 1.0);
     const double pressure = clamp((wheel - 0.1) / 0.9 + palmOffset, 0.0, 1.0);
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
         const double rest = palmRestPerSecond * StratString::construction(s).kilogramsPerMetre;
         const double resistance
-            = rest * std::pow(palmPressedResistance / rest, pressure);
+            = rest * math::Pow(palmPressedResistance / rest, pressure);
         guitar->setDamper(s, 0, palmMetres, engage * resistance, palmWidth);
     }
 }
@@ -992,7 +991,7 @@ void StratPerformer::release(int s) noexcept
     const auto brushLength = static_cast<std::int64_t>(lift * sampleRate);
     if (noise > 0.0 && brushLength > 0)
     {
-        const double u0 = std::min(0.5, 0.5 * static_cast<double>(StratEngine::controlPeriod)
+        const double u0 = math::Min(0.5, 0.5 * static_cast<double>(StratEngine::controlPeriod)
                                             / static_cast<double>(brushLength));
         const double v0 = releaseBrushMetres * sampleRate / static_cast<double>(brushLength)
             * 6.0 * u0 * (1.0 - u0);
@@ -1128,7 +1127,7 @@ double StratPerformer::nextScatter() noexcept
 
 double StratPerformer::strokeForce(int velocity) noexcept
 {
-    return velocityForce(velocity) * std::exp(forceScatter * nextScatter());
+    return velocityForce(velocity) * math::Exp(forceScatter * nextScatter());
 }
 
 void StratPerformer::pitchBend(int channel, double position) noexcept
@@ -1160,7 +1159,7 @@ void StratPerformer::playPitchBend(int channel, double position) noexcept
         // a measurement of the hand.
         mainWheelPosition = position;
         if (fingerWheel())
-            position = std::min(0.0, position);
+            position = math::Min(0.0, position);
         const std::int64_t interval = now - lastArmMessage;
         const bool streaming = lastArmMessage >= 0 && interval > 0
             && interval <= static_cast<std::int64_t>(armStreamSeconds * sampleRate);
@@ -1384,13 +1383,13 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
         if (!pullOff)
         {
             at = clamp(speaking * (1.0 - 0.16 * (0.85 + 0.30 * place)),
-                       0.015, std::max(0.015, speaking - 0.012));
+                       0.015, math::Max(0.015, speaking - 0.012));
         }
         else
         {
-            const double oldAt = guitar->fretMetres(s, std::max(from, 1.0));
-            at = clamp(std::min(oldAt, speaking * 0.84),
-                       0.015, std::max(0.015, speaking - 0.012));
+            const double oldAt = guitar->fretMetres(s, math::Max(from, 1.0));
+            at = clamp(math::Min(oldAt, speaking * 0.84),
+                       0.015, math::Max(0.015, speaking - 0.012));
             const double noise = current.releaseNoise > 0.0 && !damping
                 ? rubForce(s, 0.65 * releaseBrushNewtons * (2.0 * current.releaseNoise))
                 : 0.0;
@@ -1404,7 +1403,7 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
                 st.rubNewtons = noise;
             }
         }
-        const double f0 = std::max(guitar->fundamentalHz(s), 60.0);
+        const double f0 = math::Max(guitar->fundamentalHz(s), 60.0);
         const double rel = clamp((pullOff ? 0.24 : 0.20) / f0,
                                  pullOff ? 0.00040 : 0.00032,
                                  pullOff ? 0.0015 : 0.0012);
@@ -1427,7 +1426,7 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
         st.slideTo = fret;
         st.slideStart = now;
         st.slideLength = static_cast<std::int64_t>(
-            (slideBaseSeconds + slideSecondsPerFret * std::abs(fret - from)) * sampleRate);
+            (slideBaseSeconds + slideSecondsPerFret * math::Abs(fret - from)) * sampleRate);
     }
     cancelEvents(s, EventKind::strike);
     st.note = p.note;
@@ -1458,7 +1457,7 @@ bool StratPerformer::playHarmonic(const Pending& p, double force) noexcept
     const auto partialOn = [&](int s) {
         for (int k = 2; k <= 6; ++k)
             if (!strings[static_cast<size_t>(s)].keyDown
-                && std::abs(openNote[s] + 12.0 * std::log2(k) - p.note) < 0.3)
+                && math::Abs(openNote[s] + 12.0 * math::Log2(static_cast<double>(k)) - p.note) < 0.3)
                 return k;
         return 0;
     };
@@ -1575,11 +1574,11 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
     const int placed = count < StratEngine::stringCount ? count : StratEngine::stringCount;
     double best = 1e300;
     bool used[StratEngine::stringCount] {};
-    const double handPosMetres = fretPosMetres(static_cast<int>(std::lround(hand)));
+    const double handPosMetres = fretPosMetres(static_cast<int>(math::Lround(hand)));
     const double shiftDt = lastHandMoveAt > -900000
-        ? clamp(static_cast<double>(now - lastHandMoveAt) / std::max(sampleRate, 1.0), 0.025, 0.40)
+        ? clamp(static_cast<double>(now - lastHandMoveAt) / math::Max(sampleRate, 1.0), 0.025, 0.40)
         : 0.40;
-    const double shiftSpeedScale = 0.40 / std::max(shiftDt, 0.08);
+    const double shiftSpeedScale = 0.40 / math::Max(shiftDt, 0.08);
     const auto noteCost = [&](int s, int fret, const Pending& p) {
         const int note = p.note;
         double c = held[static_cast<size_t>(s)] ? 20.0 : 0.0;
@@ -1608,9 +1607,9 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
         const double outOfBox = (fret < low ? low - fret : 0.0) + (fret > high ? fret - high : 0.0);
         c += outOfBox;
         if (outOfBox > 0.0)
-            c += 8.0 * shiftSpeedScale * std::abs(fretPosMetres(fret) - handPosMetres);
+            c += 8.0 * shiftSpeedScale * math::Abs(fretPosMetres(fret) - handPosMetres);
         if (placed == 1 && lastPickedString >= 0)
-            c += 0.04 * std::abs(s - lastPickedString);
+            c += 0.04 * static_cast<double>(s > lastPickedString ? s - lastPickedString : lastPickedString - s);
         return c + 0.05 * fret;
     };
     const auto search = [&](const auto& self, int i, double cost) -> void {
@@ -1625,7 +1624,7 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
             for (int s = 0; s < StratEngine::stringCount; ++s)
                 if (held[static_cast<size_t>(s)] && strings[static_cast<size_t>(s)].note >= 0)
                     shapeFret[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].fretted
-                        ? static_cast<int>(std::lround(strings[static_cast<size_t>(s)].fret))
+                        ? static_cast<int>(math::Lround(strings[static_cast<size_t>(s)].fret))
                         : 0;
             int lowest = frets + 1, highest = 0;
             double extra = 0.0;
@@ -1673,8 +1672,8 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
                     const int f = shapeFret[static_cast<size_t>(s)];
                     if (f == lowest)
                     {
-                        lowBarre = std::min(lowBarre, s);
-                        highBarre = std::max(highBarre, s);
+                        lowBarre = math::Min(lowBarre, s);
+                        highBarre = math::Max(highBarre, s);
                         ++barreCount;
                     }
                     else if (f > lowest)
@@ -1723,7 +1722,7 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
 // further, so a soft strum is at most twice the setting.
 double StratPerformer::strumTravelSeconds(double strumSeconds, double velocity) noexcept
 {
-    return strumSeconds * ordinaryVelocity / std::max(velocity, 0.5 * ordinaryVelocity);
+    return strumSeconds * ordinaryVelocity / math::Max(velocity, 0.5 * ordinaryVelocity);
 }
 
 void StratPerformer::startStroke() noexcept
@@ -1749,7 +1748,7 @@ void StratPerformer::startStroke() noexcept
         if (!steadyStroke)
             strokePick += 0.0040 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
     }
-    const bool palmDown = std::max(wheel, wheelTarget) > 0.0;
+    const bool palmDown = math::Max(wheel, wheelTarget) > 0.0;
     palmOffset = palmDown && !steadyStroke ? palmScatter * normalDraw(press) : 0.0;
     if (palmDown)
         applyPalm();
@@ -1799,7 +1798,7 @@ void StratPerformer::startStroke() noexcept
                 : -1;
             if (line >= 0 && from >= 1.0 && from != p.note - openNote[line])
             {
-                notes[count].note = openNote[line] + static_cast<int>(std::lround(from));
+                notes[count].note = openNote[line] + static_cast<int>(math::Lround(from));
                 notes[count].string = line;
                 shift[count] = p.note - notes[count].note;
                 picked[count] = true;
@@ -1881,7 +1880,7 @@ void StratPerformer::startStroke() noexcept
         const bool shiftSlide = picked[i] && s == notes[i].string;
         const int rise = shiftSlide ? shift[i]
             : picked[i]             ? 0
-                                    : std::min(shift[i], std::max(target - 1, 0));
+                                    : math::Min(shift[i], math::Max(target - 1, 0));
         const int fret = target - rise;
         if (fret > frets)
             continue;
@@ -1894,7 +1893,7 @@ void StratPerformer::startStroke() noexcept
         // multi-string chord strum the wrist imparts slightly more momentum to
         // the leading strings of the stroke than the trailing ones.
         const int crossed = strokeUp ? last - s : s - first;
-        const int span = std::max(last - first, 1);
+        const int span = math::Max(last - first, 1);
         const double strumArc = !steadyStroke && count >= 3
             ? 1.0 + (strokeUp ? 0.035 : 0.050) * (1.0 - 2.0 * static_cast<double>(crossed) / static_cast<double>(span))
             : 1.0;
@@ -1910,7 +1909,7 @@ void StratPerformer::startStroke() noexcept
         // A single pick lands at the MIDI frame. On a chord, only the chosen
         // strum speed, the stroke's velocity and the strings crossed offset
         // each pick.
-        e.time = now + std::llround(crossed * travel * sampleRate);
+        e.time = now + math::Lround(crossed * travel * sampleRate);
         e.kind = EventKind::strike;
         e.string = s;
         e.fret = dead ? 0.0 : fret;
@@ -1986,7 +1985,7 @@ void StratPerformer::startStroke() noexcept
         }
         else if (highestFret > hand + 3.0)
         {
-            hand = std::max(1.0, highestFret - 3.0);
+            hand = math::Max(1.0, highestFret - 3.0);
             lastHandMoveAt = now;
         }
     }
@@ -2116,7 +2115,7 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
         const double from = st.keyDown ? st.fret : st.restFret;
         if (resting && from > 0.0 && from != fret)
         {
-            const double frets = std::abs(fret - from);
+            const double frets = math::Abs(fret - from);
             const auto glide = static_cast<std::int64_t>(
                 (slideBaseSeconds + slideSecondsPerFret * frets) * sampleRate);
             const std::int64_t maxShift = latest - minPress - start;
@@ -2134,7 +2133,7 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
                 schedule(e);
             }
         }
-        const std::int64_t pressStart = std::max(start + shiftLen, muteDone);
+        const std::int64_t pressStart = math::Max(start + shiftLen, muteDone);
         const std::int64_t remPress = latest - pressStart;
         pressLen = remPress < fullPress ? remPress : fullPress;
         Event p;
@@ -2245,8 +2244,8 @@ void StratPerformer::runEvent(const Event& e) noexcept
         if (pinched)
         {
             const double pinchRef = e.fret > frets
-                ? clamp(pickAt, 0.012, std::max(0.012, 0.45 * speaking))
-                : clamp(pickAt, 0.025, std::min(0.250, 0.85 * speaking));
+                ? clamp(pickAt, 0.012, math::Max(0.012, 0.45 * speaking))
+                : clamp(pickAt, 0.025, math::Min(0.250, 0.85 * speaking));
             const double coil = activePickupMetres(current.circuit, s);
             const PinchPlacement pp = pinchPlacement(speaking, pinchRef, coil);
             pinchAntinodeOffset = pp.antinodeOffset;
@@ -2274,7 +2273,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
         effectiveForce *= (e.harmonicPartial <= 2 ? 1.40 : 1.55);
     else if (deadOrDamp && !fingers)
         effectiveForce *= 1.45;
-    const double force = std::abs(effectiveForce);
+    const double force = math::Abs(effectiveForce);
     // An upstroke catches the string from the treble side at a slightly steeper
     // wrist angle, striking 2.5 mm nearer the bridge with a slightly crisper
     // release than a downstroke.
@@ -2282,7 +2281,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
     // a string reached after another stroke has already been scheduled.
     const bool upstroke = effectiveForce < 0.0;
     if (pinched)
-        pickAt = clamp(pickAt, 0.010, std::max(0.010, speaking - 0.010));
+        pickAt = clamp(pickAt, 0.010, math::Max(0.010, speaking - 0.010));
     else if (naturalHarmonic)
     {
         const double pref = fingers ? pickAt + fingerOffsetMetres : pickAt;
@@ -2295,14 +2294,14 @@ void StratPerformer::runEvent(const Event& e) noexcept
         else if (upstroke)
             pickAt -= 0.0025;
         // On high frets keep the strike safely inside the speaking length.
-        pickAt = clamp(pickAt, 0.025, std::min(0.250, 0.85 * speaking));
+        pickAt = clamp(pickAt, 0.025, math::Min(0.250, 0.85 * speaking));
     }
     // Near the bridge saddle the string's transverse boundary stiffness is
     // higher so the pick slips off more crisply; over the neck it yields longer.
     const double refPick = 0.109 + pickLine[s];
     const double boundaryYield = pinched
-        ? std::pow(clamp(current.pickMetres / 0.109, 0.35, 2.2), 0.22)
-        : std::pow(clamp(pickAt / refPick, 0.35, 2.2), 0.22);
+        ? math::Pow(clamp(current.pickMetres / 0.109, 0.35, 2.2), 0.22)
+        : math::Pow(clamp(pickAt / refPick, 0.35, 2.2), 0.22);
     double relSeconds
         = boundaryYield * (upstroke && !fingers ? 0.92 : 1.0) * releaseSeconds(s, force);
     if (pinched)
@@ -2367,7 +2366,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
         st.slideTo = e.fret + e.slideFrets;
         st.slideStart = now;
         st.slideLength = static_cast<std::int64_t>(
-            (slideBaseSeconds + slideSecondsPerFret * std::abs(e.slideFrets)) * sampleRate);
+            (slideBaseSeconds + slideSecondsPerFret * math::Abs(e.slideFrets)) * sampleRate);
     }
     if (e.bendSemitones > 0.0 && !damping)
     {
@@ -2402,13 +2401,13 @@ double StratPerformer::rubForce(int s, double newtons) noexcept
 double StratPerformer::nextPlace() noexcept
 {
     return steadyStroke ? placeShare
-                        : clamp(placeShare * std::exp(placeScatter * normalDraw(fretHand)),
+                        : clamp(placeShare * math::Exp(placeScatter * normalDraw(fretHand)),
                                 nearestPlace, farthestPlace);
 }
 
 double StratPerformer::handScale(double logSpread) noexcept
 {
-    return steadyStroke ? 1.0 : std::exp(logSpread * normalDraw(fretHand));
+    return steadyStroke ? 1.0 : math::Exp(logSpread * normalDraw(fretHand));
 }
 
 // A newly fretted note: the hand rocks from it afresh, after the pick. Any
@@ -2416,7 +2415,7 @@ double StratPerformer::handScale(double logSpread) noexcept
 // rather than snapping down in a single control step.
 void StratPerformer::startVibrato() noexcept
 {
-    const double currentRock = vibratoCycleDepth * (0.5 - 0.5 * std::cos(vibratoPhase));
+    const double currentRock = vibratoCycleDepth * (0.5 - 0.5 * math::Cos(vibratoPhase));
     if (currentRock > 0.0)
         for (StringState& st : strings)
             if (st.fretted && st.struckAt >= 0)
@@ -2426,8 +2425,8 @@ void StratPerformer::startVibrato() noexcept
             }
     vibratoPhase = 0.0;
     vibratoHold = static_cast<std::int64_t>(vibratoDelaySeconds * sampleRate);
-    vibratoCycleHz = vibratoHz * std::exp(-vibratoPeriodScatter * normalDraw(wobble));
-    vibratoCycleDepth = std::exp(vibratoDepthScatter * normalDraw(wobble));
+    vibratoCycleHz = vibratoHz * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
+    vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
 }
 
 void StratPerformer::controlUpdate() noexcept
@@ -2435,14 +2434,14 @@ void StratPerformer::controlUpdate() noexcept
     if (wheel != wheelTarget)
     {
         wheel += 0.35 * (wheelTarget - wheel);
-        if (std::abs(wheelTarget - wheel) < 1e-4)
+        if (math::Abs(wheelTarget - wheel) < 1e-4)
             wheel = wheelTarget;
         applyPalm();
     }
     if (vibratoDepth != vibratoTarget)
     {
         vibratoDepth += 0.35 * (vibratoTarget - vibratoDepth);
-        if (std::abs(vibratoTarget - vibratoDepth) < 1e-4)
+        if (math::Abs(vibratoTarget - vibratoDepth) < 1e-4)
             vibratoDepth = vibratoTarget;
     }
     if (armLength > 0)
@@ -2463,11 +2462,11 @@ void StratPerformer::controlUpdate() noexcept
         if (vibratoPhase > 2.0 * pi)
         {
             vibratoPhase -= 2.0 * pi;
-            vibratoCycleHz = vibratoHz * std::exp(-vibratoPeriodScatter * normalDraw(wobble));
-            vibratoCycleDepth = std::exp(vibratoDepthScatter * normalDraw(wobble));
+            vibratoCycleHz = vibratoHz * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
+            vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
         }
     }
-    const double rock = vibratoCycleDepth * (0.5 - 0.5 * std::cos(vibratoPhase));
+    const double rock = vibratoCycleDepth * (0.5 - 0.5 * math::Cos(vibratoPhase));
     const auto settleLength = static_cast<std::int64_t>(pressSeconds * sampleRate);
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
@@ -2479,7 +2478,7 @@ void StratPerformer::controlUpdate() noexcept
             // (fingerMetres), crosses the one before. So a slide steps
             // through every fret between, as a fretted glissando does.
             const double place = st.place;
-            const auto stopped = [place](double fret) { return std::ceil(fret - place); };
+            const auto stopped = [place](double fret) { return math::Ceil(fret - place); };
             const double before = stopped(st.fret);
             const double u = st.slideLength > 0
                 ? static_cast<double>(now - st.slideStart) / static_cast<double>(st.slideLength)
@@ -2518,7 +2517,7 @@ void StratPerformer::controlUpdate() noexcept
             }
             // The pressing finger rubs along the string as it goes.
             const double travel
-                = std::abs(guitar->fretMetres(s, st.slideTo) - guitar->fretMetres(s, st.slideFrom));
+                = math::Abs(guitar->fretMetres(s, st.slideTo) - guitar->fretMetres(s, st.slideFrom));
             const double speed = st.slide && st.slideLength > 0
                 ? travel * sampleRate / st.slideLength * 6.0 * u * (1.0 - u)
                 : 0.0;
@@ -2547,7 +2546,7 @@ void StratPerformer::controlUpdate() noexcept
             {
                 const double travel = st.shiftTo - st.shiftFrom;
                 guitar->rub(s, st.shiftFrom + travel * reach(u),
-                            std::abs(travel) * sampleRate / st.shiftLength * reachSpeed(u),
+                            math::Abs(travel) * sampleRate / st.shiftLength * reachSpeed(u),
                             st.rubNewtons);
             }
         }
@@ -2594,17 +2593,17 @@ void StratPerformer::controlUpdate() noexcept
         if (fingerWheel() || st.wheelPull > 0.0 || st.wheelMotion > 0.0)
         {
             if (st.channel == 0 && fingerWheel() && lastPickedString == s)
-                playerPull = 2.0 * std::max(mainWheelPosition, 0.0);
+                playerPull = 2.0 * math::Max(mainWheelPosition, 0.0);
             const double rate = playerPull > st.wheelMotion ? pullRise : pullRelease;
             st.wheelMotion += rate * (playerPull - st.wheelMotion);
             st.wheelPull += rate * (st.wheelMotion - st.wheelPull);
-            if (std::abs(st.wheelPull - playerPull) < 1.0e-5
-                && std::abs(st.wheelMotion - playerPull) < 1.0e-5)
+            if (math::Abs(st.wheelPull - playerPull) < 1.0e-5
+                && math::Abs(st.wheelMotion - playerPull) < 1.0e-5)
                 st.wheelPull = st.wheelMotion = playerPull;
             playerPull = st.wheelPull;
         }
         const double semitones = playerPull + pushed + depth * stringRock;
-        const double ratio = std::pow(2.0, semitones / 12.0);
+        const double ratio = math::Pow(2.0, semitones / 12.0);
         if (ratio != st.bend)
         {
             guitar->setBend(s, ratio);
@@ -2661,12 +2660,12 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
             const float humScale = static_cast<float>(2.0e-4 * current.playerNoise * circuitVol
                 * (humCanceled ? 0.08 : 1.0));
             const float hissScale = static_cast<float>(7.0e-5 * current.playerNoise
-                * clamp(std::sqrt(sampleRate / 48000.0), 0.5, 2.5));
-            const float pinkPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * 1000.0 / sampleRate));
+                * clamp(math::Sqrt(sampleRate / 48000.0), 0.5, 2.5));
+            const float pinkPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * 1000.0 / sampleRate));
             const double humStep = 60.0 / sampleRate;
-            const float attackAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.015 * sampleRate)));
+            const float attackAlpha = static_cast<float>(1.0 - math::Exp(-1.0 / (0.015 * sampleRate)));
             const float releaseStep = static_cast<float>(1.0 / (0.65 * sampleRate));
-            const int holdTarget = static_cast<int>(std::lround(0.85 * sampleRate));
+            const int holdTarget = static_cast<int>(math::Lround(0.85 * sampleRate));
             const bool emitFloor = current.playerNoise > 0.0;
             for (int i = 0; i < chunk; ++i)
             {
@@ -2721,11 +2720,11 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
         {
             // The limiter runs on every sample, silence included, so its
             // delay line stays one look-ahead long.
-            std::array<float, 2> frame {static_cast<float>(left[done + i] * outGain) * jackToLimiter,
-                                        static_cast<float>(right[done + i] * outGain) * jackToLimiter};
+            std::array<float, 2> frame {static_cast<float>(left[done + i] * outGain),
+                                        static_cast<float>(right[done + i] * outGain)};
             limiter.Process(frame);
-            left[done + i] = frame[0] / jackToLimiter;
-            right[done + i] = frame[1] / jackToLimiter;
+            left[done + i] = frame[0];
+            right[done + i] = frame[1];
         }
         done += static_cast<int>(chunk);
         now += chunk;

@@ -782,15 +782,17 @@ the declared RPN 0 bend range.
   reported to the DAW), pick scrape/wrap friction (`Pick`, `Pick position`),
   velocity-responsive chord strumming (`Strum`), fretting release noise
   (`Release noise`), and player feel pitch glide/micro-variation (`Player feel`).
-  Output passes through a transparent `-0.5 dBFS` look-ahead peak limiter at
-  10 V nominal full scale, scaled by `0.1x` in the JUCE plug-in wrapper to
-  `[-1, +1]` DAW full scale.
+  Output passes through a transparent `-0.5 dBFS` look-ahead peak limiter
+  (`ProtocodusDSP/Dynamics/OutputStage.h`) configured directly in volts
+  (`LimiterSettings::ceiling` at 10 V nominal full scale, scaled by `0.1x` in
+  the JUCE plug-in wrapper to `[-1, +1]` DAW full scale).
 - **Pickup circuit (`StratCircuit`):** Models pickup coil resistance,
   inductance, capacitance, shielding cover/baseplate differences between Strat
   and Tele pickups, passive audio-taper Volume/Tone pots, selector switch wiring,
-  and cable/amp load in a matrix-exponential linear-ramp state-space step.
+  and cable/amp load in a matrix-exponential linear-ramp state-space step
+  (`ProtocodusDSP::circuits::StateSpaceCircuit<9, 3, 1>`).
 - **Amp, cabinet, mics & room (`StratAmp` / `ProtocodusDSP`):** Wraps
-  `protocodus::dsp::rigs::AmpStage` (`ProtocodusDSP 0.7.0`), running at 2x
+  `protocodus::dsp::rigs::AmpStage` (`ProtocodusDSP 0.25.0`), running at 2x
   internal oversampling with smooth control interpolation, clickless enable/bypass
   fade, dual stereo microphone placement and stereo room ambience.
 
@@ -839,9 +841,9 @@ the declared RPN 0 bend range.
 | --- | --- | --- | --- |
 | String core | Karjalainen, Välimäki and Tolonen single-delay-loop waveguides | Six strings (E2–E4), each with two coupled polarisations, third-order Lagrange fractional delays, `B`-derived allpass dispersion and decay-targeted loop loss | Real-time SDL string synthesis calibrated against open and fretted Strat DI measurements; not a finite-element string solver |
 | Floating bridge & dead spots | Fender synchronized tremolo mechanics; Fleischer electric-guitar neck conductance studies | Shared string-tension bridge solve (`StratBridge`) and fret-Gaussian neck absorption (`StratNeck`) | Bounded physical bridge and dead-spot coupling; not a measured modal survey of one specific guitar |
-| Pickups & wiring | Zollner (*Physics of the Electric Guitar*) coil bench measurements; Down's/Hawley's Strat & Tele coil geometry | Strat 5-way and Tele 3-way coil inductance/capacitance/loss with continuous matrix-exponential pot/cable integration (`StratCircuit`) | Bench-informed lumped pickup circuit plus nonlinear string flux; not a 3D magnetic finite-element model |
-| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, commit `8f2a8cf`) | 2x oversampled 3-channel tube amplifier, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
-| Output stage | `ProtocodusDSP/Dynamics/OutputStage.h` shared look-ahead limiter | 2 ms look-ahead peak ceiling at `-0.5 dBFS` (10 V nominal full scale; `0.1x` DAW scaling in the JUCE plug-in) | Clean transient peak protection below full scale without soft-clip saturation |
+| Pickups & wiring | Zollner (*Physics of the Electric Guitar*) coil bench measurements; Down's/Hawley's Strat & Tele coil geometry | Strat 5-way and Tele 3-way coil inductance/capacitance/loss with continuous matrix-exponential pot/cable integration (`StratCircuit` / `ProtocodusDSP::circuits::StateSpaceCircuit`) | Bench-informed lumped pickup circuit plus nonlinear string flux; not a 3D magnetic finite-element model |
+| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, commit `8fb96c4`, `0.25.0`) | 2x oversampled 3-channel tube amplifier, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
+| Output stage | `ProtocodusDSP/Dynamics/OutputStage.h` shared look-ahead limiter | 2 ms look-ahead peak ceiling at `-0.5 dBFS` (`LimiterSettings::ceiling` at 10 V nominal full scale; `0.1x` DAW scaling in the JUCE plug-in) | Clean transient peak protection below full scale without soft-clip saturation |
 
 ## Known gaps
 

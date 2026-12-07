@@ -103,6 +103,8 @@ public:
     // A string run faster than its host (StratEngine) takes its tuning
     // updates every updateSamples of its own.
     void prepare(double sampleRate, int stringIndex, int updateSamples = controlPeriod) noexcept;
+    // Clears residual motion on rest while keeping tuning, taps, and controls intact.
+    void settle() noexcept;
     void reset() noexcept;
 
     // fret: 0 open, fractional while sliding, below 0 a string longer than

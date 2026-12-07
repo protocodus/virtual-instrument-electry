@@ -173,6 +173,7 @@ private:
     std::array<Pending, stringCount> pending {};
     std::array<int, stringCount> quietSamples {};
     std::array<int, stringCount> quietLimit {};
+    std::array<bool, stringCount> resting {};
     // The coil reads velocity times the flux law's slope at the string's
     // distance from the poles: steel[s] times fluxTable at that distance in
     // table steps, which is the gap at the string's fret less the swing

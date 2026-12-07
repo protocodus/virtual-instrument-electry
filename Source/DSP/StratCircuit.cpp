@@ -2,23 +2,12 @@
 
 #include "DspCompatibility.h"
 #include "ProtocodusDSP/Circuits/LinearCircuit.h"
-#include "ProtocodusDSP/Circuits/StateSpaceCircuit.h"
 #include "ProtocodusDSP/Math/Builtins.h"
-#include "ProtocodusDSP/Math/Simd.h"
 
 namespace electry
 {
 namespace
 {
-
-// The augmented system [x; u; du] that integrates a linearly interpolated
-// input exactly: its exponential over one sample carries phi and both input
-// matrices.
-constexpr int augmentedSize
-    = StratCircuit::stateCount + 2 * StratCircuit::inputCount;
-using Matrix = std::array<double, augmentedSize * augmentedSize>;
-
-constexpr int n = augmentedSize;
 
 struct Wiring
 {
@@ -88,9 +77,9 @@ double StratCircuit::audioTaper(double rotation) noexcept
     return protocodus::dsp::circuits::TaperFraction(protocodus::dsp::circuits::Taper::Audio, rotation);
 }
 
-void StratCircuit::prepare(double sampleRate) noexcept
+void StratCircuit::prepare(double rate) noexcept
 {
-    samplePeriod = 1.0 / sanitizeSampleRate(sampleRate);
+    sampleRate = sanitizeSampleRate(rate);
     updateCoefficients();
     reset();
 }
@@ -109,9 +98,8 @@ void StratCircuit::setControls(const Controls& controls) noexcept
 
 void StratCircuit::reset() noexcept
 {
-    state.fill(0.0);
+    solver.Reset();
     lastInput.fill(0.0);
-    idle = true;
 }
 
 void StratCircuit::updateCoefficients() noexcept
@@ -156,158 +144,71 @@ void StratCircuit::updateCoefficients() noexcept
         nodeX[6 + t] = toneConductance[t] / total;
     nodeX[8] = topConductance / total;
 
-    double a[stateCount][stateCount] {};
+    double a[stateCount * stateCount] {};
     // A branch of conductance g from node X into a capacitor C.
     const auto feedFromX = [&](int row, double g, double c) {
         for (int j = 0; j < stateCount; ++j)
-            a[row][j] += g * nodeX[j] / c;
-        a[row][row] -= g / c;
+            a[row * stateCount + j] += g * nodeX[j] / c;
+        a[row * stateCount + row] -= g / c;
     };
     double coilImpedance[3];
     for (int k = 0; k < 3; ++k)
     {
         const Coil& coil = coils[static_cast<size_t>(k)];
         coilImpedance[k] = protocodus::dsp::math::Sqrt(coil.henries / coil.farads);
-        a[k][k] = -coil.ohms / coil.henries;
-        a[k][3 + k] = -coilImpedance[k] / coil.henries;
-        a[3 + k][k] = 1.0 / (coilImpedance[k] * coil.farads);
-        a[3 + k][3 + k] -= 1.0 / (coil.eddyOhms * coil.farads);
+        a[k * stateCount + k] = -coil.ohms / coil.henries;
+        a[k * stateCount + 3 + k] = -coilImpedance[k] / coil.henries;
+        a[(3 + k) * stateCount + k] = 1.0 / (coilImpedance[k] * coil.farads);
+        a[(3 + k) * stateCount + 3 + k] -= 1.0 / (coil.eddyOhms * coil.farads);
         feedFromX(3 + k, coilConductance[k], coil.farads);
     }
     for (int t = 0; t < 2; ++t)
         feedFromX(6 + t, toneConductance[t], toneFarads);
     feedFromX(8, topConductance, cableFarads);
-    a[8][8] -= groundConductance / cableFarads;
+    a[8 * stateCount + 8] -= groundConductance / cableFarads;
 
-    Matrix augmented {};
-    const double h = samplePeriod;
-    for (int row = 0; row < stateCount; ++row)
-        for (int column = 0; column < stateCount; ++column)
-            augmented[row * n + column] = a[row][column] * h;
+    double b[stateCount * inputCount] {};
     for (int k = 0; k < inputCount; ++k)
-    {
-        augmented[k * n + stateCount + k] = h * coilImpedance[k] / coils[static_cast<size_t>(k)].henries;
-        augmented[(stateCount + k) * n + stateCount + inputCount + k] = 1.0;
-    }
+        b[k * inputCount + k] = coilImpedance[k] / coils[static_cast<size_t>(k)].henries;
 
-    Matrix e {};
-    protocodus::dsp::circuits::MatrixExpPade13<augmentedSize> expm;
-    if (!expm.Compute(augmented.data(), augmentedSize, e.data()))
+    if (!solver.Discretize(sampleRate, a, b, stateCount, inputCount, 1))
         return;
 
-    activeCount = 0;
-    activeCoilCount = 0;
+    double c[stateCount] {};
+    c[8] = 1.0;
+    solver.SetOutputMatrices(c, nullptr);
+
+    std::array<std::size_t, stateCount> activeStates {};
+    std::size_t activeStateCount = 0;
+    std::array<std::size_t, inputCount> activeInputs {};
+    std::size_t activeInputCount = 0;
     for (int k = 0; k < 3; ++k)
     {
         connectedCoil[static_cast<size_t>(k)] = wiring.coil[k];
         if (wiring.coil[k])
         {
-            activeCoils[static_cast<size_t>(activeCoilCount++)] = k;
-            activeRows[static_cast<size_t>(activeCount++)] = k;
-            activeRows[static_cast<size_t>(activeCount++)] = 3 + k;
+            activeInputs[activeInputCount++] = static_cast<std::size_t>(k);
+            activeStates[activeStateCount++] = static_cast<std::size_t>(k);
+            activeStates[activeStateCount++] = static_cast<std::size_t>(3 + k);
         }
     }
     for (int t = 0; t < 2; ++t)
-    {
-        connectedTone[static_cast<size_t>(t)] = wiring.tone[t];
         if (wiring.tone[t])
-            activeRows[static_cast<size_t>(activeCount++)] = 6 + t;
-    }
-    activeRows[static_cast<size_t>(activeCount++)] = 8;
-    for (int row = 0; row < stateCount; ++row)
-    {
-        for (int column = 0; column < stateCount; ++column)
-            phi[row * stateCount + column] = e[row * n + column];
-        for (int k = 0; k < inputCount; ++k)
-        {
-            const double level = e[row * n + stateCount + k];
-            const double ramp = e[row * n + stateCount + inputCount + k];
-            previousInput[row * inputCount + k] = level - ramp;
-            currentInput[row * inputCount + k] = ramp;
-        }
-    }
-    for (int j = 0; j < activeCount; ++j)
-    {
-        const int column = activeRows[static_cast<size_t>(j)];
-        for (int i = 0; i < activeCount; ++i)
-        {
-            const int row = activeRows[static_cast<size_t>(i)];
-            activePhiCol[static_cast<size_t>(j)][static_cast<size_t>(i)]
-                = phi[static_cast<size_t>(row * stateCount + column)];
-        }
-    }
-    for (int c = 0; c < activeCoilCount; ++c)
-    {
-        const int k = activeCoils[static_cast<size_t>(c)];
-        for (int i = 0; i < activeCount; ++i)
-        {
-            const int row = activeRows[static_cast<size_t>(i)];
-            activePrevCol[static_cast<size_t>(c)][static_cast<size_t>(i)]
-                = previousInput[static_cast<size_t>(row * inputCount + k)];
-            activeCurrCol[static_cast<size_t>(c)][static_cast<size_t>(i)]
-                = currentInput[static_cast<size_t>(row * inputCount + k)];
-        }
-    }
+            activeStates[activeStateCount++] = static_cast<std::size_t>(6 + t);
+    activeStates[activeStateCount++] = 8;
+    solver.SetActiveSubspace(activeStates.data(), activeStateCount, activeInputs.data(), activeInputCount);
 }
 
 double StratCircuit::process(double neck, double middle,
                              double bridge) noexcept
 {
-    if (idle && neck == 0.0 && middle == 0.0 && bridge == 0.0)
+    const double input[inputCount] = {
+        isFinite(neck) ? neck : 0.0,
+        isFinite(middle) ? middle : 0.0,
+        isFinite(bridge) ? bridge : 0.0,
+    };
+    if (solver.IsIdle() && input[0] == 0.0 && input[1] == 0.0 && input[2] == 0.0)
         return 0.0;
-
-    const double input[inputCount] = {neck, middle, bridge};
-    std::array<double, stateCount> next {};
-    double activeState[stateCount] {};
-    for (int j = 0; j < activeCount; ++j)
-        activeState[j] = state[static_cast<size_t>(activeRows[static_cast<size_t>(j)])];
-    double prevIn[inputCount] {};
-    double currIn[inputCount] {};
-    for (int c = 0; c < activeCoilCount; ++c)
-    {
-        const int k = activeCoils[static_cast<size_t>(c)];
-        prevIn[c] = lastInput[static_cast<size_t>(k)];
-        currIn[c] = input[k];
-    }
-
-    // Connected subspace: vertical 2-row Double2 keeps each row's exact left-to-right
-    // accumulation order over active columns and active coil inputs.
-    int i = 0;
-    for (; i + 1 < activeCount; i += 2)
-    {
-        Double2 sum = Double2::Splat(0.0);
-        for (int j = 0; j < activeCount; ++j)
-        {
-            const Double2 col = Double2::Of(activePhiCol[static_cast<size_t>(j)][static_cast<size_t>(i)],
-                                            activePhiCol[static_cast<size_t>(j)][static_cast<size_t>(i + 1)]);
-            sum += col * Double2::Splat(activeState[j]);
-        }
-        for (int c = 0; c < activeCoilCount; ++c)
-        {
-            const Double2 prevW = Double2::Of(activePrevCol[static_cast<size_t>(c)][static_cast<size_t>(i)],
-                                              activePrevCol[static_cast<size_t>(c)][static_cast<size_t>(i + 1)]);
-            const Double2 currW = Double2::Of(activeCurrCol[static_cast<size_t>(c)][static_cast<size_t>(i)],
-                                              activeCurrCol[static_cast<size_t>(c)][static_cast<size_t>(i + 1)]);
-            sum += prevW * Double2::Splat(prevIn[c]) + currW * Double2::Splat(currIn[c]);
-        }
-        const int r0 = activeRows[static_cast<size_t>(i)];
-        const int r1 = activeRows[static_cast<size_t>(i + 1)];
-        const double v0 = sum[0];
-        const double v1 = sum[1];
-        next[static_cast<size_t>(r0)] = scalarAbs(v0) < 1e-30 ? 0.0 : v0;
-        next[static_cast<size_t>(r1)] = scalarAbs(v1) < 1e-30 ? 0.0 : v1;
-    }
-    if (i < activeCount)
-    {
-        double sum = 0.0;
-        for (int j = 0; j < activeCount; ++j)
-            sum += activePhiCol[static_cast<size_t>(j)][static_cast<size_t>(i)] * activeState[j];
-        for (int c = 0; c < activeCoilCount; ++c)
-            sum += activePrevCol[static_cast<size_t>(c)][static_cast<size_t>(i)] * prevIn[c]
-                + activeCurrCol[static_cast<size_t>(c)][static_cast<size_t>(i)] * currIn[c];
-        const int row = activeRows[static_cast<size_t>(i)];
-        next[static_cast<size_t>(row)] = scalarAbs(sum) < 1e-30 ? 0.0 : sum;
-    }
 
     // Disconnected coils still track their own 2-state tank so switching to
     // them mid-note needs no state mapping.
@@ -315,41 +216,32 @@ double StratCircuit::process(double neck, double middle,
     {
         if (connectedCoil[static_cast<size_t>(k)])
             continue;
-        const double s0 = state[static_cast<size_t>(k)];
-        const double s1 = state[static_cast<size_t>(3 + k)];
+        const std::size_t r0 = static_cast<std::size_t>(k);
+        const std::size_t r1 = static_cast<std::size_t>(3 + k);
+        const double s0 = solver.State(r0);
+        const double s1 = solver.State(r1);
         const double u0 = lastInput[static_cast<size_t>(k)];
         const double u1 = input[k];
         if (s0 != 0.0 || s1 != 0.0 || u0 != 0.0 || u1 != 0.0)
         {
-            const int r0 = k;
-            const int r1 = 3 + k;
-            const double sum0 = phi[static_cast<size_t>(r0 * stateCount + r0)] * s0
-                + phi[static_cast<size_t>(r0 * stateCount + r1)] * s1
-                + previousInput[static_cast<size_t>(r0 * inputCount + k)] * u0
-                + currentInput[static_cast<size_t>(r0 * inputCount + k)] * u1;
-            const double sum1 = phi[static_cast<size_t>(r1 * stateCount + r0)] * s0
-                + phi[static_cast<size_t>(r1 * stateCount + r1)] * s1
-                + previousInput[static_cast<size_t>(r1 * inputCount + k)] * u0
-                + currentInput[static_cast<size_t>(r1 * inputCount + k)] * u1;
-            next[static_cast<size_t>(r0)] = scalarAbs(sum0) < 1e-30 ? 0.0 : sum0;
-            next[static_cast<size_t>(r1)] = scalarAbs(sum1) < 1e-30 ? 0.0 : sum1;
+            const double sum0 = solver.Phi(r0, r0) * s0
+                + solver.Phi(r0, r1) * s1
+                + solver.PreviousInputGain(r0, r0) * u0
+                + solver.CurrentInputGain(r0, r0) * u1;
+            const double sum1 = solver.Phi(r1, r0) * s0
+                + solver.Phi(r1, r1) * s1
+                + solver.PreviousInputGain(r1, r0) * u0
+                + solver.CurrentInputGain(r1, r0) * u1;
+            solver.SetState(r0, scalarAbs(sum0) < 1e-30 ? 0.0 : sum0);
+            solver.SetState(r1, scalarAbs(sum1) < 1e-30 ? 0.0 : sum1);
         }
     }
 
-    // Disconnected tone capacitors have zero conductance to node X (phi = 1).
-    for (int t = 0; t < 2; ++t)
-        if (!connectedTone[static_cast<size_t>(t)])
-            next[static_cast<size_t>(6 + t)] = state[static_cast<size_t>(6 + t)];
-
-    state = next;
-    bool zeroAll = (neck == 0.0 && middle == 0.0 && bridge == 0.0);
+    double out = 0.0;
+    solver.Process(input, &out);
     for (int k = 0; k < inputCount; ++k)
-        lastInput[k] = input[k];
-    if (zeroAll)
-        for (double x : state)
-            zeroAll = zeroAll && (x == 0.0);
-    idle = zeroAll;
-    return state[8];
+        lastInput[static_cast<size_t>(k)] = input[k];
+    return out;
 }
 
 } // namespace electry

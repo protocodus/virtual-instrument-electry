@@ -1,6 +1,9 @@
 #pragma once
 
+#include "ProtocodusDSP/Circuits/StateSpaceCircuit.h"
+
 #include <array>
+#include <cstddef>
 
 namespace electry
 {
@@ -169,30 +172,11 @@ public:
 private:
     void updateCoefficients() noexcept;
 
-    double samplePeriod = 1.0 / 48000.0;
+    double sampleRate = 48000.0;
     Controls current;
-    // x[n+1] = phi x[n] + previousInput u[n] + currentInput u[n+1]
-    std::array<double, stateCount * stateCount> phi {};
-    std::array<double, stateCount * inputCount> previousInput {};
-    std::array<double, stateCount * inputCount> currentInput {};
-    std::array<double, stateCount> state {};
+    protocodus::dsp::circuits::StateSpaceCircuit<stateCount, inputCount, 1> solver;
     std::array<double, inputCount> lastInput {};
-    // Connected-subspace bookkeeping for fast exact state updates: only coils
-    // and tone capacitors joined to node X by the 5-way switch couple to the
-    // output; disconnected coils evolve as isolated 2-state tanks and
-    // disconnected tone capacitors hold their charge.
-    std::array<int, stateCount> activeRows {};
-    int activeCount = 0;
-    std::array<int, inputCount> activeCoils {};
-    int activeCoilCount = 0;
     std::array<bool, inputCount> connectedCoil {};
-    std::array<bool, 2> connectedTone {};
-    // Contiguous column-major packed active subspace matrices (col j, row i)
-    // so paired-row loads walk contiguous addresses without changing sum order.
-    std::array<std::array<double, stateCount>, stateCount> activePhiCol {};
-    std::array<std::array<double, stateCount>, inputCount> activePrevCol {};
-    std::array<std::array<double, stateCount>, inputCount> activeCurrCol {};
-    bool idle = true;
 };
 
 } // namespace electry
