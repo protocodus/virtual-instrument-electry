@@ -196,18 +196,6 @@ constexpr double oversampleBelowHz = 64000.0;
 // 19 kHz. It delays the jack by 15.5 of the host's samples, 0.35 ms there.
 constexpr double halfbandBeta = 6.76;
 
-double besselI0(double x) noexcept
-{
-    double sum = 1.0, term = 1.0;
-    for (int k = 1; k < 100 && term > 1e-15 * sum; ++k)
-    {
-        const double h = x / (2.0 * k);
-        term *= h * h;
-        sum += term;
-    }
-    return sum;
-}
-
 } // namespace
 
 double StratEngine::coilMetres(StratCircuit::Guitar guitar, int coil, int stringIndex) noexcept
@@ -348,20 +336,29 @@ void StratEngine::prepare(double sampleRate) noexcept
     circuit.prepare(stringRate);
     neck.prepare(stringRate);
     {
+        constexpr int halfbandPairs = 16;
         const double centre = 2.0 * halfbandPairs - 1.0;
+        const double i0Beta = protocodus::dsp::math::BesselI0(halfbandBeta);
+        std::array<double, halfbandPairs> innerToOuter {};
         double sum = 0.0;
         for (int j = 0; j < halfbandPairs; ++j)
         {
             const double n = 2.0 * j + 1.0;
             const double r = n / centre;
             const double tap = ((j & 1) != 0 ? -1.0 : 1.0) / (pi * n)
-                * besselI0(halfbandBeta * std::sqrt(1.0 - r * r)) / besselI0(halfbandBeta);
-            halfband[static_cast<size_t>(j)] = static_cast<float>(tap);
+                * protocodus::dsp::math::BesselI0(halfbandBeta * protocodus::dsp::math::Sqrt(1.0 - r * r))
+                / i0Beta;
+            // Match the pre-normalization float rounding before 0.25 / sum scaling.
+            innerToOuter[static_cast<size_t>(j)] = static_cast<double>(static_cast<float>(tap));
             sum += tap;
         }
-        // The pairs carry the other half of the gain at DC.
-        for (float& tap : halfband)
-            tap = static_cast<float>(tap * 0.25 / sum);
+        std::array<double, halfbandPairs> outerToInner {};
+        for (int j = 0; j < halfbandPairs; ++j)
+            outerToInner[static_cast<size_t>(halfbandPairs - 1 - j)]
+                = static_cast<double>(static_cast<float>(innerToOuter[static_cast<size_t>(j)] * 0.25 / sum));
+        decimator.LoadOuterToInnerTaps(outerToInner, 0.5);
+        // Quiet when both finite subsamples are zero; sleeps after 64 quiet subsamples.
+        decimator.SetQuietBypass(true, 0.0);
     }
     reset();
 }
@@ -381,9 +378,7 @@ void StratEngine::reset() noexcept
     neck.reset();
     teleCoils.reset();
     circuit.reset();
-    jackHistory.fill(0.0f);
-    jackWrite = 0;
-    jackQuiet = halfbandHistory;
+    decimator.Reset();
     phase = 0;
 }
 
@@ -561,7 +556,7 @@ void StratEngine::updateCoilGeometry(int stringIndex) noexcept
     // the cylindrical pole pieces: a whole-tone bend (pitchRatio ~ 1.122)
     // displaces the string laterally by ~1-1.5 mm over the coils.
     const double r = tremolo.bendRatio(stringIndex);
-    const double lateralMetres = 0.0022 * std::sqrt(std::min(r * r - 1.0, 1.0));
+    const double lateralMetres = 0.0022 * protocodus::dsp::math::Sqrt(std::min(r * r - 1.0, 1.0));
     const double fret = pending[static_cast<size_t>(stringIndex)].fret;
     const double speaking = fretMetres(stringIndex, fret);
     // The string runs straight from the saddle to the crown of the fret that
@@ -813,8 +808,6 @@ double StratEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
 
 void StratEngine::process(float* jackVolts, int samples) noexcept
 {
-    constexpr int mask = halfbandHistory - 1;
-    constexpr int centre = 2 * halfbandPairs - 1;
     for (int i = 0; i < samples; ++i)
     {
         if (phase == 0)
@@ -833,35 +826,9 @@ void StratEngine::process(float* jackVolts, int samples) noexcept
         {
             float emf[coilCount] {0.0f, 0.0f, 0.0f};
             stepStrings(emf);
-            const float s = static_cast<float>(stepCircuit(emf));
-            sub[k] = s;
-            jackWrite = (jackWrite + 1) & mask;
-            jackHistory[static_cast<size_t>(jackWrite)] = s;
-            jackHistory[static_cast<size_t>(jackWrite + halfbandHistory)] = s;
+            sub[k] = static_cast<float>(stepCircuit(emf));
         }
-        if (sub[0] == 0.0f && sub[1] == 0.0f)
-        {
-            if (jackQuiet < halfbandHistory)
-                jackQuiet += 2;
-            if (jackQuiet >= halfbandHistory)
-            {
-                jackVolts[i] = 0.0f;
-                continue;
-            }
-        }
-        else
-            jackQuiet = 0;
-        int middle = (jackWrite - centre) & mask;
-        if (middle < centre)
-            middle += halfbandHistory;
-        const float* const hPtr = jackHistory.data() + middle;
-        float y = 0.5f * hPtr[0];
-        for (int j = 0; j < halfbandPairs; ++j)
-        {
-            const int offset = 2 * j + 1;
-            y += halfband[static_cast<size_t>(j)] * (hPtr[offset] + hPtr[-offset]);
-        }
-        jackVolts[i] = y;
+        jackVolts[i] = decimator.Decimate(sub[0], sub[1]);
     }
 }
 

@@ -1,8 +1,6 @@
 #include "StratBridge.h"
 #include "DspCompatibility.h"
 
-#include <cmath>
-
 namespace electry
 {
 namespace

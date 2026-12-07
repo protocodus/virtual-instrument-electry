@@ -1,5 +1,9 @@
 #include "StratString.h"
 #include "DspCompatibility.h"
+#include "ProtocodusDSP/Filters/DelayLine.h"
+#include "ProtocodusDSP/Math/Builtins.h"
+#include "ProtocodusDSP/Math/FastMath.h"
+#include "ProtocodusDSP/Math/Simd.h"
 
 #include <algorithm>
 #include <cmath>
@@ -237,99 +241,44 @@ double StratString::lossPhaseDelay(double omega, double zero, double pole) noexc
     return (std::atan2(zero * s, 1.0 + zero * c) - std::atan2(pole * s, 1.0 + pole * c)) / omega;
 }
 
-std::complex<double> StratString::wrapResponse(double omega) const noexcept
+protocodus::dsp::math::Complex StratString::wrapResponse(double omega) const noexcept
 {
     const double p = wrapPole;
-    return (1.0 - p) / (1.0 - p * std::polar(1.0, -omega));
+    return (1.0 - p) / (1.0 - p * protocodus::dsp::math::Polar(1.0, -omega));
 }
 
 StratString::Tap StratString::tapAt(double position) noexcept
 {
     // Third-order Lagrange over the four samples at base..base+3, with the
     // read point inside the middle interval.
+    const int base0 = protocodus::dsp::math::FloorToInt(position);
     Tap tap;
-    tap.base = static_cast<int>(std::floor(position)) - 1;
-    const double t = position - tap.base;
-    tap.weight[0] = static_cast<float>(-(t - 1.0) * (t - 2.0) * (t - 3.0) / 6.0);
-    tap.weight[1] = static_cast<float>(t * (t - 2.0) * (t - 3.0) / 2.0);
-    tap.weight[2] = static_cast<float>(-t * (t - 1.0) * (t - 3.0) / 2.0);
-    tap.weight[3] = static_cast<float>(t * (t - 1.0) * (t - 2.0) / 6.0);
+    tap.base = base0 - 1;
+    double w[4] {};
+    protocodus::dsp::filters::Lagrange3Weights(position - static_cast<double>(base0), w);
+    for (int i = 0; i < 4; ++i)
+        tap.weight[i] = static_cast<float>(w[i]);
     return tap;
 }
 
 StratString::LoopTap StratString::loopTapAt(double position) noexcept
 {
     // Seventh-order Lagrange over base..base+7, the read point inside the
-    // middle interval: weight k is the product of (t - m) / (k - m), m != k,
-    // the products before and after k built up from either end. Written out
-    // in float: the read point moves every sample while the string's stretch
-    // settles, and the weights are kept in float anyway. Positions are
-    // positive, so truncation is the floor.
+    // middle interval [y3, y4]. Positions are positive, so truncation is floor.
+    const int base0 = static_cast<int>(position);
     LoopTap tap;
-    tap.base = static_cast<int>(position) - 3;
-    const float t = static_cast<float>(position - tap.base);
-    const float b1 = t, b2 = b1 * (t - 1.0f), b3 = b2 * (t - 2.0f), b4 = b3 * (t - 3.0f),
-                b5 = b4 * (t - 4.0f), b6 = b5 * (t - 5.0f), b7 = b6 * (t - 6.0f);
-    const float a6 = t - 7.0f, a5 = a6 * (t - 6.0f), a4 = a5 * (t - 5.0f), a3 = a4 * (t - 4.0f),
-                a2 = a3 * (t - 3.0f), a1 = a2 * (t - 2.0f), a0 = a1 * (t - 1.0f);
-    tap.weight[0] = a0 * (-1.0f / 5040.0f);
-    tap.weight[1] = b1 * a1 * (1.0f / 720.0f);
-    tap.weight[2] = b2 * a2 * (-1.0f / 240.0f);
-    tap.weight[3] = b3 * a3 * (1.0f / 144.0f);
-    tap.weight[4] = b4 * a4 * (-1.0f / 144.0f);
-    tap.weight[5] = b5 * a5 * (1.0f / 240.0f);
-    tap.weight[6] = b6 * a6 * (-1.0f / 720.0f);
-    tap.weight[7] = b7 * (1.0f / 5040.0f);
+    tap.base = base0 - 3;
+    double w[8] {};
+    protocodus::dsp::filters::Lagrange7Weights(position - static_cast<double>(base0), w);
+    for (int i = 0; i < 8; ++i)
+        tap.weight[i] = static_cast<float>(w[i]);
     return tap;
 }
 
 void StratString::loopTapPair(double first, double second, LoopTap& a, LoopTap& b) noexcept
 {
-    // loopTapAt for both planes at once, lane by lane the same float
-    // arithmetic, laid out so the compiler can run the two lanes together:
-    // while a string's stretch settles both read points move every sample.
-    const double position[2] = {first, second};
-    int base[2];
-    float t[2], w[2][8];
-    for (int k = 0; k < 2; ++k)
-    {
-        base[k] = static_cast<int>(position[k]) - 3;
-        t[k] = static_cast<float>(position[k] - base[k]);
-    }
-    float b1[2], b2[2], b3[2], b4[2], b5[2], b6[2], b7[2];
-    float a0[2], a1[2], a2[2], a3[2], a4[2], a5[2], a6[2];
-    for (int k = 0; k < 2; ++k)
-    {
-        b1[k] = t[k];
-        b2[k] = b1[k] * (t[k] - 1.0f);
-        b3[k] = b2[k] * (t[k] - 2.0f);
-        b4[k] = b3[k] * (t[k] - 3.0f);
-        b5[k] = b4[k] * (t[k] - 4.0f);
-        b6[k] = b5[k] * (t[k] - 5.0f);
-        b7[k] = b6[k] * (t[k] - 6.0f);
-        a6[k] = t[k] - 7.0f;
-        a5[k] = a6[k] * (t[k] - 6.0f);
-        a4[k] = a5[k] * (t[k] - 5.0f);
-        a3[k] = a4[k] * (t[k] - 4.0f);
-        a2[k] = a3[k] * (t[k] - 3.0f);
-        a1[k] = a2[k] * (t[k] - 2.0f);
-        a0[k] = a1[k] * (t[k] - 1.0f);
-        w[k][0] = a0[k] * (-1.0f / 5040.0f);
-        w[k][1] = b1[k] * a1[k] * (1.0f / 720.0f);
-        w[k][2] = b2[k] * a2[k] * (-1.0f / 240.0f);
-        w[k][3] = b3[k] * a3[k] * (1.0f / 144.0f);
-        w[k][4] = b4[k] * a4[k] * (-1.0f / 144.0f);
-        w[k][5] = b5[k] * a5[k] * (1.0f / 240.0f);
-        w[k][6] = b6[k] * a6[k] * (-1.0f / 720.0f);
-        w[k][7] = b7[k] * (1.0f / 5040.0f);
-    }
-    a.base = base[0];
-    b.base = base[1];
-    for (int j = 0; j < 8; ++j)
-    {
-        a.weight[j] = w[0][j];
-        b.weight[j] = w[1][j];
-    }
+    a = loopTapAt(first);
+    b = loopTapAt(second);
 }
 
 void StratString::prepare(double rate, int stringIndex, int updateSamples) noexcept
@@ -581,7 +530,7 @@ void StratString::designDispersion(double stiffnessNow, double f0) noexcept
     // recomputing them for all 42 trials. Store loss and wrap separately:
     // the original (base + loss) - wrap + dispersion association matters.
     const double fundamentalDelay = sampleRate / f0 - lossPhaseDelay(w1, zero, pole)
-        + std::arg(wrapResponse(w1)) / w1;
+        + protocodus::dsp::math::Arg(wrapResponse(w1)) / w1;
     // The search varies only the coefficient, so each partial's sine and
     // cosine are taken once too.
     struct Partial
@@ -598,7 +547,7 @@ void StratString::designDispersion(double stiffnessNow, double f0) noexcept
         const double wn = 2.0 * pi * fn / sampleRate;
         partials[static_cast<size_t>(partialCount++)] = {
             wn, std::sin(wn), std::cos(wn), lossPhaseDelay(wn, zero, pole),
-            std::arg(wrapResponse(wn)) / wn, n * sampleRate / fn};
+            protocodus::dsp::math::Arg(wrapResponse(wn)) / wn, n * sampleRate / fn};
     }
     const double s1 = std::sin(w1), c1 = std::cos(w1);
     const auto error = [&](double a) {
@@ -751,7 +700,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
 
     const double w0 = 2.0 * pi * fundamental / sampleRate;
     neckDelay = neckPhaseDelay(w0);
-    const double filterDelay = lossPhaseDelay(w0, lossZero, lossPole) - std::arg(wrapResponse(w0)) / w0
+    const double filterDelay = lossPhaseDelay(w0, lossZero, lossPole) - protocodus::dsp::math::Arg(wrapResponse(w0)) / w0
         + dispersionSections * allpassPhaseDelay(w0, allpassCoefficient) + neckDelay;
     baseLoopDelay = sampleRate / fundamental - filterDelay;
     double total = clamp(baseLoopDelay, 8.0, 2.0 * (railSize - 2 * leftOffset - 8));
@@ -920,17 +869,18 @@ double StratString::damperPhaseDelay(double omega) const noexcept
     double phase = 0.0;
     for (int iter = 0; iter < 8; ++iter)
     {
-        const std::complex<double> step
-            = std::exp(std::complex<double>(2.0 * sigma, -2.0 * omega));
-        std::complex<double> gamma = -std::exp(
-            std::complex<double>(2.0 * sigma * d.position, -2.0 * omega * d.position));
+        using protocodus::dsp::math::Complex;
+        const Complex step
+            = protocodus::dsp::math::Exp(Complex(2.0 * sigma, -2.0 * omega));
+        Complex gamma = -protocodus::dsp::math::Exp(
+            Complex(2.0 * sigma * d.position, -2.0 * omega * d.position));
         bool valid = true;
         for (int i = 0; i < d.count; ++i)
         {
             if (i > 0)
                 gamma *= step;
-            const std::complex<double> denom = 1.0 + a * gamma;
-            if (std::norm(denom) <= 1e-18)
+            const Complex denom = 1.0 + a * gamma;
+            if (protocodus::dsp::math::Norm(denom) <= 1e-18)
             {
                 valid = false;
                 break;
@@ -939,19 +889,19 @@ double StratString::damperPhaseDelay(double omega) const noexcept
         }
         if (!valid)
             break;
-        const std::complex<double> undamped
-            = -std::exp(std::complex<double>(2.0 * sigma * last, -2.0 * omega * last));
-        const std::complex<double> ratio = gamma / undamped;
-        const double mag = std::abs(ratio);
-        const double nextPhase = std::arg(ratio);
-        if (!(mag > 1e-12) || !std::isfinite(nextPhase))
+        const Complex undamped
+            = -protocodus::dsp::math::Exp(Complex(2.0 * sigma * last, -2.0 * omega * last));
+        const Complex ratio = gamma / undamped;
+        const double mag = protocodus::dsp::math::Abs(ratio);
+        const double nextPhase = protocodus::dsp::math::Arg(ratio);
+        if (!(mag > 1e-12) || !protocodus::dsp::math::IsFinite(nextPhase))
             break;
         phase = nextPhase;
         const double loopSamples = period + phase / omega;
         if (!(loopSamples > 0.0))
             break;
-        const double nextSigma = clamp(-std::log(mag) / loopSamples, 0.0, maxSigma);
-        if (std::abs(nextSigma - sigma) < 1e-11)
+        const double nextSigma = clamp(-protocodus::dsp::math::Log(mag) / loopSamples, 0.0, maxSigma);
+        if (protocodus::dsp::math::Abs(nextSigma - sigma) < 1e-11)
         {
             sigma = nextSigma;
             break;
@@ -1524,10 +1474,10 @@ ELECTRY_FORCE_INLINE void StratString::readPickupPair(const Tap& tap, float& tow
     const int r = (write - tap.base) & railMask;
     const int l = (write + leftOffset + tap.base) & railMask;
     const float* const w = tap.weight;
-    const Float2 w0 = Float2::splat(w[0]);
-    const Float2 w1 = Float2::splat(w[1]);
-    const Float2 w2 = Float2::splat(w[2]);
-    const Float2 w3 = Float2::splat(w[3]);
+    const Float2 w0 = Float2::Splat(w[0]);
+    const Float2 w1 = Float2::Splat(w[1]);
+    const Float2 w2 = Float2::Splat(w[2]);
+    const Float2 w3 = Float2::Splat(w[3]);
     if (r >= 3 && l <= railMask - 3)
     {
         const float* const pr = poles.right.data() + r;
@@ -1535,11 +1485,11 @@ ELECTRY_FORCE_INLINE void StratString::readPickupPair(const Tap& tap, float& tow
         const float* const tr = top.right.data() + r;
         const float* const tl = top.left.data() + l;
         const Float2 rightSum
-            = w0 * Float2::load(pr[0], tr[0]) + w1 * Float2::load(pr[-1], tr[-1])
-            + w2 * Float2::load(pr[-2], tr[-2]) + w3 * Float2::load(pr[-3], tr[-3]);
+            = w0 * Float2::Of(pr[0], tr[0]) + w1 * Float2::Of(pr[-1], tr[-1])
+            + w2 * Float2::Of(pr[-2], tr[-2]) + w3 * Float2::Of(pr[-3], tr[-3]);
         const Float2 leftSum
-            = w0 * Float2::load(pl[0], tl[0]) + w1 * Float2::load(pl[1], tl[1])
-            + w2 * Float2::load(pl[2], tl[2]) + w3 * Float2::load(pl[3], tl[3]);
+            = w0 * Float2::Of(pl[0], tl[0]) + w1 * Float2::Of(pl[1], tl[1])
+            + w2 * Float2::Of(pl[2], tl[2]) + w3 * Float2::Of(pl[3], tl[3]);
         const Float2 total = rightSum + leftSum;
         towardPoles = total[0];
         alongTop = total[1];
@@ -1550,15 +1500,15 @@ ELECTRY_FORCE_INLINE void StratString::readPickupPair(const Tap& tap, float& tow
     const size_t l0 = static_cast<size_t>(l), l1 = static_cast<size_t>((l + 1) & railMask),
                  l2 = static_cast<size_t>((l + 2) & railMask), l3 = static_cast<size_t>((l + 3) & railMask);
     const Float2 rightSum
-        = w0 * Float2::load(poles.right[r0], top.right[r0])
-        + w1 * Float2::load(poles.right[r1], top.right[r1])
-        + w2 * Float2::load(poles.right[r2], top.right[r2])
-        + w3 * Float2::load(poles.right[r3], top.right[r3]);
+        = w0 * Float2::Of(poles.right[r0], top.right[r0])
+        + w1 * Float2::Of(poles.right[r1], top.right[r1])
+        + w2 * Float2::Of(poles.right[r2], top.right[r2])
+        + w3 * Float2::Of(poles.right[r3], top.right[r3]);
     const Float2 leftSum
-        = w0 * Float2::load(poles.left[l0], top.left[l0])
-        + w1 * Float2::load(poles.left[l1], top.left[l1])
-        + w2 * Float2::load(poles.left[l2], top.left[l2])
-        + w3 * Float2::load(poles.left[l3], top.left[l3]);
+        = w0 * Float2::Of(poles.left[l0], top.left[l0])
+        + w1 * Float2::Of(poles.left[l1], top.left[l1])
+        + w2 * Float2::Of(poles.left[l2], top.left[l2])
+        + w3 * Float2::Of(poles.left[l3], top.left[l3]);
     const Float2 total = rightSum + leftSum;
     towardPoles = total[0];
     alongTop = total[1];
@@ -1610,12 +1560,12 @@ void dampSpanPair(float* __restrict polesRight, float* __restrict polesLeft,
                   int count, float absorption) noexcept
 {
     const int last = count - 1;
-    const Float2 absV = Float2::splat(absorption);
+    const Float2 absV = Float2::Splat(absorption);
     for (int i = 0; i < count; ++i)
     {
         const int rIdx = last - i;
-        const Float2 r = Float2::load(polesRight[rIdx], topRight[rIdx]);
-        const Float2 l = Float2::load(polesLeft[i], topLeft[i]);
+        const Float2 r = Float2::Of(polesRight[rIdx], topRight[rIdx]);
+        const Float2 l = Float2::Of(polesLeft[i], topLeft[i]);
         const Float2 v = absV * (r + l);
         polesRight[rIdx] -= v[0];
         topRight[rIdx] -= v[1];
@@ -1642,13 +1592,13 @@ void StratString::damp() noexcept
             const size_t l0 = static_cast<size_t>((write + leftOffset + d.position) & railMask);
             const size_t r1 = static_cast<size_t>((write - d.position - 1) & railMask);
             const size_t l1 = static_cast<size_t>((write + leftOffset + d.position + 1) & railMask);
-            const Float2 nearV = Float2::splat(1.0f - d.next);
-            const Float2 nextV = Float2::splat(d.next);
-            const Float2 absV = Float2::splat(d.absorption);
-            const Float2 r0v = Float2::load(poles.right[r0], top.right[r0]);
-            const Float2 l0v = Float2::load(poles.left[l0], top.left[l0]);
-            const Float2 r1v = Float2::load(poles.right[r1], top.right[r1]);
-            const Float2 l1v = Float2::load(poles.left[l1], top.left[l1]);
+            const Float2 nearV = Float2::Splat(1.0f - d.next);
+            const Float2 nextV = Float2::Splat(d.next);
+            const Float2 absV = Float2::Splat(d.absorption);
+            const Float2 r0v = Float2::Of(poles.right[r0], top.right[r0]);
+            const Float2 l0v = Float2::Of(poles.left[l0], top.left[l0]);
+            const Float2 r1v = Float2::Of(poles.right[r1], top.right[r1]);
+            const Float2 l1v = Float2::Of(poles.left[l1], top.left[l1]);
             const Float2 v = absV * (nearV * (r0v + l0v) + nextV * (r1v + l1v));
             const Float2 dv0 = nearV * v;
             const Float2 dv1 = nextV * v;
@@ -1840,17 +1790,17 @@ float StratString::arrive() noexcept
                           * dcBleed * static_cast<float>(historyLength);
     const float invLength = historyLength > 0 ? 1.0f / static_cast<float>(historyLength) : 0.0f;
     {
-        const Float2 mean = Float2::load(static_cast<float>(poles.historySum),
-                                         static_cast<float>(top.historySum))
-            * Float2::splat(invLength);
-        const Float2 dc = Float2::load(poles.dcMean, top.dcMean);
-        const Float2 nextDc = dc + Float2::splat(dcPole) * (mean - dc);
+        const Float2 mean = Float2::Of(static_cast<float>(poles.historySum),
+                                       static_cast<float>(top.historySum))
+            * Float2::Splat(invLength);
+        const Float2 dc = Float2::Of(poles.dcMean, top.dcMean);
+        const Float2 nextDc = dc + Float2::Splat(dcPole) * (mean - dc);
         poles.dcMean = nextDc[0];
         top.dcMean = nextDc[1];
         const size_t rw = static_cast<size_t>(write & railMask);
         const size_t lw = static_cast<size_t>((write + leftOffset) & railMask);
-        const Float2 refl = Float2::load(-poles.left[lw], -top.left[lw])
-            + Float2::splat(meanBleed) * nextDc;
+        const Float2 refl = Float2::Of(-poles.left[lw], -top.left[lw])
+            + Float2::Splat(meanBleed) * nextDc;
         poles.right[rw] = refl[0];
         top.right[rw] = refl[1];
     }
@@ -1893,12 +1843,12 @@ float StratString::arrive() noexcept
         }
     }
     // Process top and poles loop filter + wrap + 4-stage allpass together in Float2.
-    const Float2 atFret = Float2::load(readRight(poles, poles.loopTap), readRight(top, top.loopTap));
-    const Float2 lGain = Float2::splat(lossGain);
-    const Float2 lZero = Float2::splat(lossZero);
-    const Float2 lPole = Float2::splat(lossPole);
-    const Float2 lInput = Float2::load(poles.lossInput, top.lossInput);
-    Float2 lState = Float2::load(poles.lossState, top.lossState);
+    const Float2 atFret = Float2::Of(readRight(poles, poles.loopTap), readRight(top, top.loopTap));
+    const Float2 lGain = Float2::Splat(lossGain);
+    const Float2 lZero = Float2::Splat(lossZero);
+    const Float2 lPole = Float2::Splat(lossPole);
+    const Float2 lInput = Float2::Of(poles.lossInput, top.lossInput);
+    Float2 lState = Float2::Of(poles.lossState, top.lossState);
     lState = lGain * (atFret + lZero * lInput) - lPole * lState;
     poles.lossState = lState[0];
     top.lossState = lState[1];
@@ -1907,18 +1857,18 @@ float StratString::arrive() noexcept
     Float2 y = lState;
     if (wrapPole != 0.0f)
     {
-        const Float2 wp = Float2::splat(wrapPole);
-        const Float2 oneMinusWp = Float2::splat(1.0f - wrapPole);
-        const Float2 wState = oneMinusWp * y + wp * Float2::load(poles.wrapState, top.wrapState);
+        const Float2 wp = Float2::Splat(wrapPole);
+        const Float2 oneMinusWp = Float2::Splat(1.0f - wrapPole);
+        const Float2 wState = oneMinusWp * y + wp * Float2::Of(poles.wrapState, top.wrapState);
         poles.wrapState = wState[0];
         top.wrapState = wState[1];
         y = wState;
     }
-    const Float2 a = Float2::splat(allpassCoefficient);
-    const Float2 s0 = Float2::load(poles.allpassState[0], top.allpassState[0]);
-    const Float2 s1 = Float2::load(poles.allpassState[1], top.allpassState[1]);
-    const Float2 s2 = Float2::load(poles.allpassState[2], top.allpassState[2]);
-    const Float2 s3 = Float2::load(poles.allpassState[3], top.allpassState[3]);
+    const Float2 a = Float2::Splat(allpassCoefficient);
+    const Float2 s0 = Float2::Of(poles.allpassState[0], top.allpassState[0]);
+    const Float2 s1 = Float2::Of(poles.allpassState[1], top.allpassState[1]);
+    const Float2 s2 = Float2::Of(poles.allpassState[2], top.allpassState[2]);
+    const Float2 s3 = Float2::Of(poles.allpassState[3], top.allpassState[3]);
     const Float2 w0 = y - a * s0; y = a * w0 + s0;
     const Float2 w1 = y - a * s1; y = a * w1 + s1;
     const Float2 w2 = y - a * s2; y = a * w2 + s2;
@@ -1957,7 +1907,8 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         const double u = static_cast<double>(pressPosition) / pressLength;
         fretMotion = static_cast<float>(
             pressDepth * 0.5 * pi * sampleRate / pressLength
-            * (pressLanding * std::sin(0.5 * pi * u) + (1.0 - pressLanding) * std::sin(pi * u)));
+            * (pressLanding * protocodus::dsp::math::Sin(0.5 * pi * u)
+               + (1.0 - pressLanding) * protocodus::dsp::math::Sin(pi * u)));
     }
     const float scaledNeck = arrestGain != 1.0f && arrestGain > 0.0f
         ? neckVelocity / arrestGain
@@ -1971,7 +1922,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
                        / static_cast<double>(pickArrestLength);
         constexpr double targetGain = 0.25; // -12 dB smooth pick-contact arrest
         arrestGain = static_cast<float>(
-            1.0 - (1.0 - targetGain) * (0.5 - 0.5 * std::cos(pi * u)));
+            1.0 - (1.0 - targetGain) * (0.5 - 0.5 * protocodus::dsp::math::Cos(pi * u)));
     }
     else if (stickRemaining > 0)
     {
@@ -2017,7 +1968,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         // electric library hold 71 to 79.
         ++releasePosition;
         const double u = clamp(releasePosition * releaseRate, 0.0, 1.0);
-        double shape = 1.0 - std::cos(0.5 * pi * u);
+        double shape = 1.0 - protocodus::dsp::math::Cos(0.5 * pi * u);
         double stretchGain = 1.0;
         if (stickRelease > 0.0 && activeWrapScrape > 0.0)
         {
@@ -2029,23 +1980,24 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
                 ? clamp((static_cast<double>(releaseLength) / sampleRate) / pickScrapeRefSeconds, 1.0, 3.5)
                 : 1.0;
             const double clickEnd = clamp((0.50 / palmStretch) * pickClickJitter, 0.15, 0.70);
-            stretchGain = std::sqrt(palmStretch);
+            stretchGain = protocodus::dsp::math::Sqrt(palmStretch);
             if (u < clickEnd)
             {
                 const double uc = u / clickEnd;
                 shape += activeWrapScrape * pickEdgeClickDepth * stretchGain
-                    * std::sin(2.0 * pi * uc) * std::sin(pi * uc);
+                    * protocodus::dsp::math::Sin(2.0 * pi * uc) * protocodus::dsp::math::Sin(pi * uc);
             }
             if (spec->wrapMetres > 0.0)
             {
                 const double wraps = (pickBevelMetres / spec->wrapMetres) * palmStretch * pickScrapeJitter;
                 shape += activeWrapScrape * pickWrapDepth * stretchGain
-                    * std::sin(pi * u) * std::sin(2.0 * pi * wraps * u * u);
+                    * protocodus::dsp::math::Sin(pi * u) * protocodus::dsp::math::Sin(2.0 * pi * wraps * u * u);
             }
             else
             {
                 shape += activeWrapScrape * pickPlainScrapeDepth
-                    * std::sin(pi * u) * std::sin(2.0 * pi * 3.0 * pickScrapeJitter * u);
+                    * protocodus::dsp::math::Sin(pi * u)
+                    * protocodus::dsp::math::Sin(2.0 * pi * 3.0 * pickScrapeJitter * u);
             }
         }
         if (stickRelease > 0.0 && activeWrapScrape > 0.0
@@ -2064,7 +2016,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             // Window white noise before the two-stage 7 kHz 1-pole HPF (unity
             // Nyquist gain) and taper to zero at u == 1 so the combined
             // release shape stays clamped inside [0, 1.08] and lands cleanly on forceEnd.
-            const double w = (u > 0.0 && u < 1.0) ? std::sin(pi * u) : 0.0;
+            const double w = (u > 0.0 && u < 1.0) ? protocodus::dsp::math::Sin(pi * u) : 0.0;
             const float x = static_cast<float>(w * static_cast<double>(white));
             const float g = 0.5f * (1.0f + pickHpPole);
             const float y1 = g * (x - pickHpX1) + pickHpPole * pickHpY1;
@@ -2074,7 +2026,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             pickHpY2 = y2;
             const double endTaper = releasePosition >= releaseLength
                 ? 0.0
-                : (u > 0.85 ? std::cos(0.5 * pi * (u - 0.85) / 0.15) : 1.0);
+                : (u > 0.85 ? protocodus::dsp::math::Cos(0.5 * pi * (u - 0.85) / 0.15) : 1.0);
             const double clickRipple = clamp(
                 0.42 * activeWrapScrape * pickTransientDepth * stretchGain
                     * static_cast<double>(pickNoiseGain) * endTaper * static_cast<double>(y2),

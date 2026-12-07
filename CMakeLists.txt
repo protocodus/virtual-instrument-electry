@@ -166,6 +166,7 @@ if(BUILD_TESTING)
 
     add_executable(ElectryDspCompatibilityTests Tests/DspCompatibilityTests.cpp)
     target_include_directories(ElectryDspCompatibilityTests PRIVATE Source)
+    target_link_libraries(ElectryDspCompatibilityTests PRIVATE Protocodus::DSP)
     target_compile_features(ElectryDspCompatibilityTests PRIVATE cxx_std_20)
     if(NOT MSVC)
         target_compile_options(ElectryDspCompatibilityTests PRIVATE -fno-builtin)

@@ -2,8 +2,9 @@
 
 #include "DspCompatibility.h"
 #include "ProtocodusDSP/Circuits/LinearCircuit.h"
-
-#include <cmath>
+#include "ProtocodusDSP/Circuits/StateSpaceCircuit.h"
+#include "ProtocodusDSP/Math/Builtins.h"
+#include "ProtocodusDSP/Math/Simd.h"
 
 namespace electry
 {
@@ -18,143 +19,6 @@ constexpr int augmentedSize
 using Matrix = std::array<double, augmentedSize * augmentedSize>;
 
 constexpr int n = augmentedSize;
-
-void multiply(const Matrix& a, const Matrix& b, Matrix& out) noexcept
-{
-    for (int row = 0; row < n; ++row)
-    {
-        double* const outRow = &out[row * n];
-        for (int column = 0; column < n; ++column)
-            outRow[column] = 0.0;
-        for (int k = 0; k < n; ++k)
-        {
-            const double aik = a[row * n + k];
-            if (aik == 0.0)
-                continue;
-            const double* const bRow = &b[k * n];
-            for (int column = 0; column < n; ++column)
-                outRow[column] += aik * bRow[column];
-        }
-    }
-}
-
-double oneNorm(const Matrix& a) noexcept
-{
-    double norm = 0.0;
-    for (int column = 0; column < n; ++column)
-    {
-        double sum = 0.0;
-        for (int row = 0; row < n; ++row)
-            sum += scalarAbs(a[row * n + column]);
-        norm = sum > norm ? sum : norm;
-    }
-    return norm;
-}
-
-// Solves lhs * out = rhs by Gaussian elimination with partial pivoting.
-// Both inputs are consumed.
-void solve(Matrix& lhs, Matrix& rhs, Matrix& out) noexcept
-{
-    for (int pivotColumn = 0; pivotColumn < n; ++pivotColumn)
-    {
-        int pivotRow = pivotColumn;
-        for (int row = pivotColumn + 1; row < n; ++row)
-            if (scalarAbs(lhs[row * n + pivotColumn])
-                > scalarAbs(lhs[pivotRow * n + pivotColumn]))
-                pivotRow = row;
-        if (pivotRow != pivotColumn)
-            for (int column = 0; column < n; ++column)
-            {
-                const double a = lhs[pivotRow * n + column];
-                lhs[pivotRow * n + column] = lhs[pivotColumn * n + column];
-                lhs[pivotColumn * n + column] = a;
-                const double b = rhs[pivotRow * n + column];
-                rhs[pivotRow * n + column] = rhs[pivotColumn * n + column];
-                rhs[pivotColumn * n + column] = b;
-            }
-        const double pivot = lhs[pivotColumn * n + pivotColumn];
-        for (int row = pivotColumn + 1; row < n; ++row)
-        {
-            const double factor = lhs[row * n + pivotColumn] / pivot;
-            if (factor == 0.0)
-                continue;
-            for (int column = pivotColumn; column < n; ++column)
-                lhs[row * n + column] -= factor * lhs[pivotColumn * n + column];
-            for (int column = 0; column < n; ++column)
-                rhs[row * n + column] -= factor * rhs[pivotColumn * n + column];
-        }
-    }
-    for (int row = n - 1; row >= 0; --row)
-        for (int column = 0; column < n; ++column)
-        {
-            double sum = rhs[row * n + column];
-            for (int k = row + 1; k < n; ++k)
-                sum -= lhs[row * n + k] * out[k * n + column];
-            out[row * n + column] = sum / lhs[row * n + row];
-        }
-}
-
-// Matrix exponential by scaling and squaring with the degree-13 Pade
-// approximant (Higham, "The scaling and squaring method for the matrix
-// exponential revisited", SIAM J. Matrix Anal. Appl. 26, 2005). The contact
-// resistances make the network stiff, so the norm is large and the squaring
-// count does the work; diagonal Pade alone would not damp the fast modes.
-void exponential(const Matrix& a, Matrix& out) noexcept
-{
-    constexpr double theta13 = 5.371920351148152;
-    constexpr double b[] = {64764752532480000.0, 32382376266240000.0,
-                            7771770303897600.0,  1187353796428800.0,
-                            129060195264000.0,   10559470521600.0,
-                            670442572800.0,      33522128640.0,
-                            1323241920.0,        40840800.0,
-                            960960.0,            16380.0,
-                            182.0,               1.0};
-
-    int squarings = 0;
-    const double norm = oneNorm(a);
-    if (norm > theta13)
-        squarings = static_cast<int>(std::ceil(std::log2(norm / theta13)));
-    const double scale = std::ldexp(1.0, -squarings);
-
-    Matrix x {}, x2 {}, x4 {}, x6 {};
-    for (int i = 0; i < n * n; ++i)
-        x[i] = a[i] * scale;
-    multiply(x, x, x2);
-    multiply(x2, x2, x4);
-    multiply(x4, x2, x6);
-
-    Matrix inner {}, u {}, v {};
-    for (int i = 0; i < n * n; ++i)
-        inner[i] = b[13] * x6[i] + b[11] * x4[i] + b[9] * x2[i];
-    multiply(x6, inner, u);
-    for (int i = 0; i < n * n; ++i)
-        inner[i] = u[i] + b[7] * x6[i] + b[5] * x4[i] + b[3] * x2[i];
-    for (int i = 0; i < n; ++i)
-        inner[i * n + i] += b[1];
-    multiply(x, inner, u);
-
-    for (int i = 0; i < n * n; ++i)
-        inner[i] = b[12] * x6[i] + b[10] * x4[i] + b[8] * x2[i];
-    multiply(x6, inner, v);
-    for (int i = 0; i < n * n; ++i)
-        v[i] += b[6] * x6[i] + b[4] * x4[i] + b[2] * x2[i];
-    for (int i = 0; i < n; ++i)
-        v[i * n + i] += b[0];
-
-    Matrix denominator {}, numerator {};
-    for (int i = 0; i < n * n; ++i)
-    {
-        denominator[i] = v[i] - u[i];
-        numerator[i] = v[i] + u[i];
-    }
-    solve(denominator, numerator, out);
-
-    for (int i = 0; i < squarings; ++i)
-    {
-        multiply(out, out, x);
-        out = x;
-    }
-}
 
 struct Wiring
 {
@@ -263,26 +127,6 @@ void StratCircuit::updateCoefficients() noexcept
     const Wiring wiring = wiringFor(current.guitar, current.position);
     const std::array<Coil, 3> coils = coilsFor(current.guitar);
     const double toneFarads = current.guitar == Guitar::tele ? teleToneFarads : StratCircuit::toneFarads;
-    activeCount = 0;
-    activeCoilCount = 0;
-    for (int k = 0; k < 3; ++k)
-    {
-        connectedCoil[static_cast<size_t>(k)] = wiring.coil[k];
-        if (wiring.coil[k])
-        {
-            activeCoils[static_cast<size_t>(activeCoilCount++)] = k;
-            activeRows[static_cast<size_t>(activeCount++)] = k;
-            activeRows[static_cast<size_t>(activeCount++)] = 3 + k;
-        }
-    }
-    for (int t = 0; t < 2; ++t)
-    {
-        connectedTone[static_cast<size_t>(t)] = wiring.tone[t];
-        if (wiring.tone[t])
-            activeRows[static_cast<size_t>(activeCount++)] = 6 + t;
-    }
-    activeRows[static_cast<size_t>(activeCount++)] = 8;
-
     const double volume = audioTaper(current.volume);
 
     double coilConductance[3];
@@ -323,7 +167,7 @@ void StratCircuit::updateCoefficients() noexcept
     for (int k = 0; k < 3; ++k)
     {
         const Coil& coil = coils[static_cast<size_t>(k)];
-        coilImpedance[k] = std::sqrt(coil.henries / coil.farads);
+        coilImpedance[k] = protocodus::dsp::math::Sqrt(coil.henries / coil.farads);
         a[k][k] = -coil.ohms / coil.henries;
         a[k][3 + k] = -coilImpedance[k] / coil.henries;
         a[3 + k][k] = 1.0 / (coilImpedance[k] * coil.farads);
@@ -347,7 +191,29 @@ void StratCircuit::updateCoefficients() noexcept
     }
 
     Matrix e {};
-    exponential(augmented, e);
+    protocodus::dsp::circuits::MatrixExpPade13<augmentedSize> expm;
+    if (!expm.Compute(augmented.data(), augmentedSize, e.data()))
+        return;
+
+    activeCount = 0;
+    activeCoilCount = 0;
+    for (int k = 0; k < 3; ++k)
+    {
+        connectedCoil[static_cast<size_t>(k)] = wiring.coil[k];
+        if (wiring.coil[k])
+        {
+            activeCoils[static_cast<size_t>(activeCoilCount++)] = k;
+            activeRows[static_cast<size_t>(activeCount++)] = k;
+            activeRows[static_cast<size_t>(activeCount++)] = 3 + k;
+        }
+    }
+    for (int t = 0; t < 2; ++t)
+    {
+        connectedTone[static_cast<size_t>(t)] = wiring.tone[t];
+        if (wiring.tone[t])
+            activeRows[static_cast<size_t>(activeCount++)] = 6 + t;
+    }
+    activeRows[static_cast<size_t>(activeCount++)] = 8;
     for (int row = 0; row < stateCount; ++row)
     {
         for (int column = 0; column < stateCount; ++column)
@@ -409,20 +275,20 @@ double StratCircuit::process(double neck, double middle,
     int i = 0;
     for (; i + 1 < activeCount; i += 2)
     {
-        Double2 sum = Double2::splat(0.0);
+        Double2 sum = Double2::Splat(0.0);
         for (int j = 0; j < activeCount; ++j)
         {
-            const Double2 col = Double2::load(activePhiCol[static_cast<size_t>(j)][static_cast<size_t>(i)],
-                                              activePhiCol[static_cast<size_t>(j)][static_cast<size_t>(i + 1)]);
-            sum += col * Double2::splat(activeState[j]);
+            const Double2 col = Double2::Of(activePhiCol[static_cast<size_t>(j)][static_cast<size_t>(i)],
+                                            activePhiCol[static_cast<size_t>(j)][static_cast<size_t>(i + 1)]);
+            sum += col * Double2::Splat(activeState[j]);
         }
         for (int c = 0; c < activeCoilCount; ++c)
         {
-            const Double2 prevW = Double2::load(activePrevCol[static_cast<size_t>(c)][static_cast<size_t>(i)],
-                                                activePrevCol[static_cast<size_t>(c)][static_cast<size_t>(i + 1)]);
-            const Double2 currW = Double2::load(activeCurrCol[static_cast<size_t>(c)][static_cast<size_t>(i)],
-                                                activeCurrCol[static_cast<size_t>(c)][static_cast<size_t>(i + 1)]);
-            sum += prevW * Double2::splat(prevIn[c]) + currW * Double2::splat(currIn[c]);
+            const Double2 prevW = Double2::Of(activePrevCol[static_cast<size_t>(c)][static_cast<size_t>(i)],
+                                              activePrevCol[static_cast<size_t>(c)][static_cast<size_t>(i + 1)]);
+            const Double2 currW = Double2::Of(activeCurrCol[static_cast<size_t>(c)][static_cast<size_t>(i)],
+                                              activeCurrCol[static_cast<size_t>(c)][static_cast<size_t>(i + 1)]);
+            sum += prevW * Double2::Splat(prevIn[c]) + currW * Double2::Splat(currIn[c]);
         }
         const int r0 = activeRows[static_cast<size_t>(i)];
         const int r1 = activeRows[static_cast<size_t>(i + 1)];

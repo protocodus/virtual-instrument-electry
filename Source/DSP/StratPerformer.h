@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ProtocodusDSP/Dynamics/OutputStage.h"
+#include "ProtocodusDSP/Math/Random.h"
 #include "StratAmp.h"
 #include "StratEngine.h"
 
@@ -369,7 +370,7 @@ private:
     double vibratoCycleHz = 0.0;   // this cycle's rate and depth
     double vibratoCycleDepth = 1.0;
     std::int64_t vibratoHold = 0;  // samples before the hand starts to rock
-    std::uint32_t wobble = wobbleSeed; // the rocking hand's scatter
+    protocodus::dsp::math::Random wobble { wobbleSeed }; // the rocking hand's scatter
     void startVibrato() noexcept;
     bool pedal = false;
     double hand = 2.0;
@@ -384,9 +385,9 @@ private:
     int lastStrokeCount = 0;
     bool nextStrokeUp = false;
     std::uint32_t tilt = tiltSeed; // the picking hand's tilt from stroke to stroke
-    std::uint32_t scatter = scatterSeed; // and its place and push
-    std::uint32_t press = pressSeed;     // and the palm's from stroke to stroke
-    std::uint32_t fretHand = fretHandSeed; // and the fretting hand's
+    protocodus::dsp::math::Random scatter { scatterSeed }; // and its place and push
+    protocodus::dsp::math::Random press { pressSeed };     // and the palm's from stroke to stroke
+    protocodus::dsp::math::Random fretHand { fretHandSeed }; // and the fretting hand's
     double strokePick = 0.0;    // this stroke's pick offset from the control
     bool steadyStroke = true;   // the first stroke after a reset
     std::int64_t lastStroke = -1000000;

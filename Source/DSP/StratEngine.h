@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "StratBridge.h"
 #include "StratCircuit.h"
 #include "StratString.h"
@@ -193,16 +194,9 @@ private:
     int phase = 0;
 
     // Under 64 kHz the guitar runs at twice the host's rate (StratEngine.cpp)
-    // and a halfband lowpass takes the jack back down to it: its centre tap
-    // is 1/2 and every other tap off the centre is zero, so halfband[j] is
-    // the pair 2j + 1 either side.
+    // and a 63-tap Kaiser halfband lowpass takes the jack back down to it.
     int oversampling = 1;
-    static constexpr int halfbandPairs = 16;
-    static constexpr int halfbandHistory = 64; // past 4 * halfbandPairs - 1
-    std::array<float, halfbandPairs> halfband {};
-    std::array<float, 2 * halfbandHistory> jackHistory {};
-    int jackWrite = 0;
-    int jackQuiet = halfbandHistory;
+    protocodus::dsp::oversampling::KaiserHalfband2xN<16, float, 1> decimator {};
 };
 
 } // namespace electry

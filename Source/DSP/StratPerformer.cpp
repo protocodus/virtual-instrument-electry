@@ -1,5 +1,7 @@
 #include "StratPerformer.h"
 #include "DspCompatibility.h"
+#include "ProtocodusDSP/Math/Builtins.h"
+#include "ProtocodusDSP/Math/FastMath.h"
 
 #include <cmath>
 
@@ -461,7 +463,8 @@ double clamp(double value, double low, double high) noexcept
     return sanitizeClamped(value, low, high, low);
 }
 
-// A uniform draw in (0, 1) from xorshift32 `state`.
+// A uniform draw in (0, 1) from xorshift32 `state` (used by non-Gaussian
+// playerHand stream).
 double uniformDraw(std::uint32_t& state) noexcept
 {
     state ^= state << 13;
@@ -470,11 +473,16 @@ double uniformDraw(std::uint32_t& state) noexcept
     return (static_cast<double>(state) + 0.5) / 4294967296.0;
 }
 
-// A standard normal draw from xorshift32 `state`, within 2.5 deviations.
-double normalDraw(std::uint32_t& state) noexcept
+// A uniform draw in (0, 1) from SplitMix64 `rng`.
+double uniformDraw(protocodus::dsp::math::Random& rng) noexcept
 {
-    const double a = uniformDraw(state), b = uniformDraw(state);
-    return clamp(std::sqrt(-2.0 * std::log(a)) * std::cos(2.0 * pi * b), -2.5, 2.5);
+    return rng.Uniform();
+}
+
+// A standard normal draw from SplitMix64 + ziggurat `rng`, within 2.5 deviations.
+double normalDraw(protocodus::dsp::math::Random& rng) noexcept
+{
+    return clamp(protocodus::dsp::math::GaussianOf(rng.Next()), -2.5, 2.5);
 }
 
 // From `low` to `high` evenly in log, at u in [0, 1].
@@ -621,7 +629,7 @@ void StratPerformer::reset() noexcept
     vibratoCycleHz = vibratoHz;
     vibratoCycleDepth = 1.0;
     vibratoHold = 0;
-    wobble = wobbleSeed;
+    wobble = protocodus::dsp::math::Random(wobbleSeed);
     pedal = false;
     damping = false;
     solo = 0;
@@ -632,9 +640,9 @@ void StratPerformer::reset() noexcept
     lastStrokeCount = 0;
     nextStrokeUp = false;
     tilt = tiltSeed;
-    scatter = scatterSeed;
-    press = pressSeed;
-    fretHand = fretHandSeed;
+    scatter = protocodus::dsp::math::Random(scatterSeed);
+    press = protocodus::dsp::math::Random(pressSeed);
+    fretHand = protocodus::dsp::math::Random(fretHandSeed);
     playerHand = 0xA511E9B3u;
     rigNoiseState = 0x5A17C3E1u;
     rigHumPhase = 0.0;
@@ -2662,7 +2670,7 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
             const bool emitFloor = current.playerNoise > 0.0;
             for (int i = 0; i < chunk; ++i)
             {
-                const bool signalPresent = std::abs(left[done + i]) > 2.0e-4f;
+                const bool signalPresent = protocodus::dsp::math::Abs(left[done + i]) > 2.0e-4f;
                 if (signalPresent)
                 {
                     rigHoldSamples = holdTarget;
@@ -2683,9 +2691,8 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
                     rigHumPhase += humStep;
                     if (rigHumPhase >= 1.0)
                         rigHumPhase -= 1.0;
-                    const double ph = 2.0 * pi * rigHumPhase;
-                    const double s = std::sin(ph);
-                    const double c = std::cos(ph);
+                    double s = 0.0, c = 0.0;
+                    protocodus::dsp::math::SinCosTurns(rigHumPhase, s, c);
                     const double s2 = 2.0 * s * c;
                     const double s3 = s * (3.0 - 4.0 * s * s);
                     const float hum = humScale * static_cast<float>(0.55 * s + 0.30 * s2 + 0.15 * s3);
@@ -2695,7 +2702,7 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
                     const float white = static_cast<float>(static_cast<std::int32_t>(rigNoiseState))
                         * (1.0f / 2147483648.0f);
                     rigPinkState += pinkPole * (white - rigPinkState);
-                    if (std::abs(rigPinkState) < 1e-12f)
+                    if (protocodus::dsp::math::Abs(rigPinkState) < 1e-12f)
                         rigPinkState = 0.0f;
                     const float hiss = hissScale * (0.45f * white + 0.55f * rigPinkState);
                     left[done + i] += rigFloorEnv * (hum + hiss);

@@ -1,8 +1,9 @@
 #pragma once
 
+#include "ProtocodusDSP/Math/Builtins.h"
+#include "ProtocodusDSP/Math/Simd.h"
+
 #include <cstdint>
-#include <cstring>
-#include <limits>
 #include <type_traits>
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -15,16 +16,18 @@ namespace electry
 {
 
 #if defined(__GNUC__) || defined(__clang__)
-// Packed 2-lane SIMD structs keep member alignment at scalar alignment (4 for
-// Float2, 8 for Double2) so x86_64 Jukebox Clang 15 never emits aligned SSE
-// movaps/movapd instructions against 8-aligned heap members.
+// Packed 2-lane SIMD struct keeps member alignment at scalar alignment (4 for
+// Float2) so x86_64 Jukebox Clang 15 never emits aligned SSE movaps instructions
+// against 8-aligned heap members, while avoiding Simd.h::Float2's per-op
+// KeepFloat2Width inline-asm barriers (~13% CPU regression in StratString's
+// 96 kHz loop: 0.62s vs 0.55s user CPU on RenderStrat).
 struct alignas(4) Float2
 {
     typedef float Lanes __attribute__((vector_size(8)));
     Lanes v;
 
-    ELECTRY_FORCE_INLINE static Float2 splat(float x) noexcept { return Float2 { Lanes { x, x } }; }
-    ELECTRY_FORCE_INLINE static Float2 load(float a, float b) noexcept { return Float2 { Lanes { a, b } }; }
+    ELECTRY_FORCE_INLINE static Float2 Splat(float x) noexcept { return Float2 { Lanes { x, x } }; }
+    ELECTRY_FORCE_INLINE static Float2 Of(float a, float b) noexcept { return Float2 { Lanes { a, b } }; }
     ELECTRY_FORCE_INLINE float operator[](int i) const noexcept { return v[i]; }
     ELECTRY_FORCE_INLINE Float2 operator+(Float2 o) const noexcept { return Float2 { v + o.v }; }
     ELECTRY_FORCE_INLINE Float2 operator-(Float2 o) const noexcept { return Float2 { v - o.v }; }
@@ -33,52 +36,11 @@ struct alignas(4) Float2
     ELECTRY_FORCE_INLINE Float2& operator-=(Float2 o) noexcept { v -= o.v; return *this; }
 } __attribute__((packed, aligned(4)));
 static_assert(sizeof(Float2) == 8 && alignof(Float2) == 4, "Float2 ABI");
-
-struct alignas(8) Double2
-{
-    typedef double Lanes __attribute__((vector_size(16)));
-    Lanes v;
-
-    ELECTRY_FORCE_INLINE static Double2 splat(double x) noexcept { return Double2 { Lanes { x, x } }; }
-    ELECTRY_FORCE_INLINE static Double2 load(double a, double b) noexcept { return Double2 { Lanes { a, b } }; }
-    ELECTRY_FORCE_INLINE double operator[](int i) const noexcept { return v[i]; }
-    ELECTRY_FORCE_INLINE Double2 operator+(Double2 o) const noexcept { return Double2 { v + o.v }; }
-    ELECTRY_FORCE_INLINE Double2 operator-(Double2 o) const noexcept { return Double2 { v - o.v }; }
-    ELECTRY_FORCE_INLINE Double2 operator*(Double2 o) const noexcept { return Double2 { v * o.v }; }
-    ELECTRY_FORCE_INLINE Double2& operator+=(Double2 o) noexcept { v += o.v; return *this; }
-    ELECTRY_FORCE_INLINE Double2& operator-=(Double2 o) noexcept { v -= o.v; return *this; }
-} __attribute__((packed, aligned(8)));
-static_assert(sizeof(Double2) == 16 && alignof(Double2) == 8, "Double2 ABI");
 #else
-struct Float2
-{
-    float v[2];
-    static Float2 splat(float x) noexcept { return { { x, x } }; }
-    static Float2 load(float a, float b) noexcept { return { { a, b } }; }
-    float operator[](int i) const noexcept { return v[i]; }
-    Float2 operator+(Float2 o) const noexcept { return { { v[0] + o.v[0], v[1] + o.v[1] } }; }
-    Float2 operator-(Float2 o) const noexcept { return { { v[0] - o.v[0], v[1] - o.v[1] } }; }
-    Float2 operator*(Float2 o) const noexcept { return { { v[0] * o.v[0], v[1] * o.v[1] } }; }
-    Float2& operator+=(Float2 o) noexcept { v[0] += o.v[0]; v[1] += o.v[1]; return *this; }
-    Float2& operator-=(Float2 o) noexcept { v[0] -= o.v[0]; v[1] -= o.v[1]; return *this; }
-};
-struct Double2
-{
-    double v[2];
-    static Double2 splat(double x) noexcept { return { { x, x } }; }
-    static Double2 load(double a, double b) noexcept { return { { a, b } }; }
-    double operator[](int i) const noexcept { return v[i]; }
-    Double2 operator+(Double2 o) const noexcept { return { { v[0] + o.v[0], v[1] + o.v[1] } }; }
-    Double2 operator-(Double2 o) const noexcept { return { { v[0] - o.v[0], v[1] - o.v[1] } }; }
-    Double2 operator*(Double2 o) const noexcept { return { { v[0] * o.v[0], v[1] * o.v[1] } }; }
-    Double2& operator+=(Double2 o) noexcept { v[0] += o.v[0]; v[1] += o.v[1]; return *this; }
-    Double2& operator-=(Double2 o) noexcept { v[0] -= o.v[0]; v[1] -= o.v[1]; return *this; }
-};
+using Float2 = protocodus::dsp::math::Float2;
 #endif
+using Double2 = protocodus::dsp::math::Double2;
 
-// The embedded host uses C++17 and compiles with -fno-builtin. Keep these
-// scalar operations explicit so they neither need C++20 library headers nor
-// turn into out-of-line libm calls in the sample loop.
 template <typename To, typename From>
 [[nodiscard]] ELECTRY_FORCE_INLINE To bitCast(const From& from) noexcept
 {
@@ -87,12 +49,7 @@ template <typename To, typename From>
                   && std::is_trivially_copyable<From>::value,
                   "bitCast requires trivially copyable types");
     To to;
-#if defined(__GNUC__) || defined(__clang__)
-    // Explicit builtin remains inline under the embedded SDK's -fno-builtin.
-    __builtin_memcpy(&to, &from, sizeof(to));
-#else
-    std::memcpy(&to, &from, sizeof(to));
-#endif
+    protocodus::dsp::math::MemCopy(&to, &from, sizeof(to));
     return to;
 }
 
@@ -102,18 +59,10 @@ template <typename T> struct FloatBits;
 template <> struct FloatBits<float>
 {
     using UInt = std::uint32_t;
-    static constexpr int fractionBits = 23;
-    static constexpr int exponentBias = 127;
-    static constexpr UInt sign = 0x80000000u;
-    static constexpr UInt exponent = 0x7f800000u;
 };
 template <> struct FloatBits<double>
 {
     using UInt = std::uint64_t;
-    static constexpr int fractionBits = 52;
-    static constexpr int exponentBias = 1023;
-    static constexpr UInt sign = 0x8000000000000000ull;
-    static constexpr UInt exponent = 0x7ff0000000000000ull;
 };
 } // namespace detail
 
@@ -123,69 +72,46 @@ template <typename T>
     if constexpr (std::is_integral<T>::value)
         return value < 0 ? -value : value;
     else
-    {
-        using Bits = detail::FloatBits<T>;
-        static_assert(std::numeric_limits<T>::is_iec559,
-                      "DSP scalar helpers require IEEE-754 floating point");
-        return bitCast<T>(bitCast<typename Bits::UInt>(value) & ~Bits::sign);
-    }
+        return protocodus::dsp::math::Abs(value);
 }
 
 template <typename T>
 [[nodiscard]] inline bool isFinite(T value) noexcept
 {
-    using Bits = detail::FloatBits<T>;
-    return (bitCast<typename Bits::UInt>(value) & Bits::exponent)
-        != Bits::exponent;
+    return protocodus::dsp::math::IsFinite(value);
 }
 
 [[nodiscard]] inline double sanitizeClamped(double value, double low, double high,
                                             double fallback) noexcept
 {
-    if (!isFinite(value))
+    if (!protocodus::dsp::math::IsFinite(value))
         return fallback;
-    return value < low ? low : (value > high ? high : value);
+    return protocodus::dsp::math::Clamp(value, low, high);
 }
 
 [[nodiscard]] inline double sanitizeSampleRate(double rate) noexcept
 {
-    if (!isFinite(rate) || rate <= 0.0)
+    if (!protocodus::dsp::math::IsFinite(rate) || rate <= 0.0)
         return 44100.0;
-    if (rate < 8000.0)
-        return 8000.0;
-    return rate > 384000.0 ? 384000.0 : rate;
+    return protocodus::dsp::math::Clamp(rate, 8000.0, 384000.0);
 }
 
 template <typename T>
 [[nodiscard]] inline T copySign(T value, T sign) noexcept
 {
-    using Bits = detail::FloatBits<T>;
-    return bitCast<T>((bitCast<typename Bits::UInt>(value) & ~Bits::sign)
-        | (bitCast<typename Bits::UInt>(sign) & Bits::sign));
+    return protocodus::dsp::math::Copysign(value, sign);
 }
 
 template <typename T>
 [[nodiscard]] ELECTRY_FORCE_INLINE T scalarFloor(T value) noexcept
 {
-    using Bits = detail::FloatBits<T>;
-    using UInt = typename Bits::UInt;
-    const UInt bits = bitCast<UInt>(value);
-    const int exponent = static_cast<int>((bits & Bits::exponent)
-        >> Bits::fractionBits) - Bits::exponentBias;
-    if (exponent < 0)
-        return value == T(0) ? value : ((bits & Bits::sign) ? T(-1) : T(0));
-    // Large finite values are already integers. Inf/NaN pass through too.
-    if (exponent >= Bits::fractionBits)
-        return value;
-    const UInt fraction = (UInt(1) << (Bits::fractionBits - exponent)) - 1;
-    if ((bits & fraction) == 0)
-        return value;
-    const T truncated = bitCast<T>(bits & ~fraction);
-    return (bits & Bits::sign) ? truncated - T(1) : truncated;
+    if constexpr (std::is_same<T, float>::value)
+        return static_cast<float>(protocodus::dsp::math::Floor(static_cast<double>(value)));
+    else
+        return protocodus::dsp::math::Floor(value);
 }
 
 // C++20 lerp's endpoint and monotonicity guarantees, including extrapolation.
-// Keep the older float-only electry::lerp arithmetic unchanged in DspMath.h.
 template <typename T>
 [[nodiscard]] constexpr T monotonicLerp(T a, T b, T t) noexcept
 {
