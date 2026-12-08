@@ -112,8 +112,8 @@ constexpr double heavyThickness = 1.0e-3;
 // +0.9 dB with pushes of 0.54 and 0.38; 1.5 and 2.5 times the speed give
 // first swings of 0.63 and 0.75, and the attack's third octaves (above)
 // 0.2 to 0.3 dB further off.
-constexpr double heldShare = 0.5;
-constexpr double pushRatio = 2.0;
+constexpr double heldShare = 0.50;
+constexpr double pushRatio = 1.75;
 
 // No two strokes are alike: the hand lands a little nearer the bridge or
 // further from it, and pushes a little harder or softer. On the Strat
@@ -626,7 +626,7 @@ void StratPerformer::reset() noexcept
     mainWheelPosition = 0.0;
     wheel = wheelTarget = palmOffset = 0.0;
     vibratoDepth = vibratoTarget = vibratoPhase = 0.0;
-    vibratoCycleHz = vibratoHz;
+    vibratoCycleHz = vibratoRateHz();
     vibratoCycleDepth = 1.0;
     vibratoHold = 0;
     wobble = protocodus::dsp::math::Random(wobbleSeed);
@@ -687,10 +687,56 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.releaseNoise = sanitizeClamped(controls.releaseNoise, 0.0, 1.0, 0.5);
     current.playerNoise = sanitizeClamped(controls.playerNoise, 0.0, 1.0, 0.5);
     current.outputDecibels = sanitizeClamped(controls.outputDecibels, -24.0, 12.0, 0.0);
+    current.articulationTiming = sanitizeClamped(controls.articulationTiming, 0.0, 1.0, 0.5);
     guitar->setControls(current.circuit);
     amp.setSettings(current.amp);
     outputGain = math::Pow(10.0, current.outputDecibels / 20.0);
     applyPalm();
+}
+
+void StratPerformer::setTempoBpm(double bpm) noexcept
+{
+    tempoBpm = sanitizeClamped(bpm, 40.0, 240.0, 120.0);
+}
+
+double StratPerformer::timingDurationScale() const noexcept
+{
+    if (!current.timingSync)
+        return math::Pow(2.0, 2.0 * current.articulationTiming - 1.0);
+
+    static constexpr double beats[5] = {0.125, 0.25, 1.0 / 3.0, 0.5, 1.0};
+    const int idx = clamp(math::FloorToInt(current.articulationTiming * 4.0 + 0.5), 0, 4);
+    // 1/8 note at 120 BPM = 0.25 s = 1.0x nominal duration scale.
+    return (240.0 * beats[idx]) / tempoBpm;
+}
+
+double StratPerformer::slideTimingScale() const noexcept
+{
+    return clamp(timingDurationScale(), 0.35, 2.2);
+}
+
+double StratPerformer::bendTimingScale() const noexcept
+{
+    constexpr double nominalTotal = bendDelaySeconds + bendRiseSeconds;
+    const double clampedTotal = clamp(nominalTotal * timingDurationScale(), 0.04, 0.60);
+    return clampedTotal / nominalTotal;
+}
+
+double StratPerformer::vibratoRateHz() const noexcept
+{
+    const double scale = timingDurationScale();
+    return clamp(scale > 1e-6 ? vibratoHz / scale : vibratoHz, 3.5, 8.5);
+}
+
+double StratPerformer::vibratoDelayScaledSeconds() const noexcept
+{
+    return vibratoDelaySeconds * clamp(timingDurationScale(), 0.4, 2.0);
+}
+
+double StratPerformer::effectiveStrumSeconds(double baseSeconds, double velocity) const noexcept
+{
+    const double scaled = strumTravelSeconds(baseSeconds, velocity) * clamp(timingDurationScale(), 0.40, 2.0);
+    return scaled > 0.045 ? 0.045 : scaled;
 }
 
 void StratPerformer::setMasterTune(double cents) noexcept
@@ -1427,7 +1473,8 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
         st.slideTo = fret;
         st.slideStart = now;
         st.slideLength = static_cast<std::int64_t>(
-            (slideBaseSeconds + slideSecondsPerFret * math::Abs(fret - from)) * sampleRate);
+            (slideBaseSeconds + slideSecondsPerFret * math::Abs(fret - from))
+            * slideTimingScale() * sampleRate);
     }
     cancelEvents(s, EventKind::strike);
     st.note = p.note;
@@ -1825,7 +1872,7 @@ void StratPerformer::startStroke() noexcept
     double velocity = 0.0;
     for (int i = 0; i < count; ++i)
         velocity += notes[i].velocity;
-    const double travel = strumTravelSeconds(current.strumSeconds, velocity / count);
+    const double travel = effectiveStrumSeconds(current.strumSeconds, velocity / count);
 
     std::array<int, 6> stringFor {};
     std::array<bool, 6> held {};
@@ -2118,7 +2165,7 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
         {
             const double frets = math::Abs(fret - from);
             const auto glide = static_cast<std::int64_t>(
-                (slideBaseSeconds + slideSecondsPerFret * frets) * sampleRate);
+                (slideBaseSeconds + slideSecondsPerFret * frets) * slideTimingScale() * sampleRate);
             const std::int64_t maxShift = latest - minPress - start;
             const std::int64_t desiredShift = glide < maxShift ? glide : maxShift;
             if (desiredShift >= minShift)
@@ -2356,8 +2403,9 @@ void StratPerformer::runEvent(const Event& e) noexcept
             wrapScrapeScale *= 1.0 + 0.28 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
         }
     }
+    const double stickSpeed = clamp(pushRatio * force / (2.0 * impedance(s)), -50.0, 50.0);
     guitar->pluck(s, force, pickAt, relSeconds,
-                  pushRatio * force / (2.0 * impedance(s)), nextTiltOpposed(), heldShare,
+                  stickSpeed, nextTiltOpposed(), heldShare,
                   contactStiffness, wrapScrapeScale, strokeSeed, pickTransient, pickJitter);
     if (e.slideFrets != 0.0 && !damping)
     {
@@ -2367,13 +2415,15 @@ void StratPerformer::runEvent(const Event& e) noexcept
         st.slideTo = e.fret + e.slideFrets;
         st.slideStart = now;
         st.slideLength = static_cast<std::int64_t>(
-            (slideBaseSeconds + slideSecondsPerFret * math::Abs(e.slideFrets)) * sampleRate);
+            (slideBaseSeconds + slideSecondsPerFret * math::Abs(e.slideFrets))
+            * slideTimingScale() * sampleRate);
     }
     if (e.bendSemitones > 0.0 && !damping)
     {
+        const double bendScale = bendTimingScale();
         st.bendSemitones = e.bendSemitones;
-        st.bendStart = now + static_cast<std::int64_t>(bendDelaySeconds * sampleRate);
-        st.bendLength = static_cast<std::int64_t>(bendRiseSeconds * sampleRate);
+        st.bendStart = now + static_cast<std::int64_t>(bendDelaySeconds * bendScale * sampleRate);
+        st.bendLength = static_cast<std::int64_t>(bendRiseSeconds * bendScale * sampleRate);
     }
     if (!st.keyDown && !st.sustained && !st.strumHeld && st.note >= 0)
         release(s);
@@ -2425,8 +2475,8 @@ void StratPerformer::startVibrato() noexcept
                 st.vibratoSettleStart = now;
             }
     vibratoPhase = 0.0;
-    vibratoHold = static_cast<std::int64_t>(vibratoDelaySeconds * sampleRate);
-    vibratoCycleHz = vibratoHz * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
+    vibratoHold = static_cast<std::int64_t>(vibratoDelayScaledSeconds() * sampleRate);
+    vibratoCycleHz = vibratoRateHz() * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
     vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
 }
 
@@ -2457,7 +2507,7 @@ void StratPerformer::controlUpdate() noexcept
         if (vibratoPhase > 2.0 * pi)
         {
             vibratoPhase -= 2.0 * pi;
-            vibratoCycleHz = vibratoHz * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
+            vibratoCycleHz = vibratoRateHz() * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
             vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
         }
     }

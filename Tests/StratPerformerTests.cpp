@@ -3572,6 +3572,43 @@ void testRenderNullAndEmptyGuards()
     check(untouched, "StratPerformer::render safely ignores null buffers and non-positive sample counts");
 }
 
+void testArticulationTiming()
+{
+    auto measureBendAtMs = [](bool sync, double timing, double bpm, double measureSeconds) {
+        electry::StratControls c;
+        c.timingSync = sync;
+        c.articulationTiming = timing;
+        StratPerformer p;
+        p.prepare(rate);
+        p.setTempoBpm(bpm);
+        p.setControls(c);
+        p.noteOn(0, StratPerformer::firstArticulationKey + 6, 100); // Bend
+        p.noteOn(0, 62, 100, 3); // D4 explicitly on G string
+        std::vector<float> buf(static_cast<size_t>(measureSeconds * rate));
+        p.render(buf.data(), static_cast<int>(buf.size()));
+        const double f = p.engine().fundamentalHz(3);
+        return f;
+    };
+
+    // Free timing: 0.0 (0.5x duration) completes bend before 150 ms; 1.0 (2.0x) is still at unbent pitch.
+    const double freeFastHz = measureBendAtMs(false, 0.0, 120.0, 0.15);
+    const double freeSlowHz = measureBendAtMs(false, 1.0, 120.0, 0.15);
+    check(freeFastHz > freeSlowHz * 1.08,
+          "Free articulationTiming 0.0 bends faster than 1.0");
+
+    // Tempo Sync: 160 BPM completes 1/16 bend faster than 80 BPM at 115 ms.
+    const double syncFastBpmHz = measureBendAtMs(true, 0.25, 160.0, 0.115);
+    const double syncSlowBpmHz = measureBendAtMs(true, 0.25, 80.0, 0.115);
+    check(syncFastBpmHz > syncSlowBpmHz * 1.06,
+          "Tempo Sync bend follows host BPM");
+
+    // Extreme BPM and division bounds stay finite.
+    const double extremeSlow = measureBendAtMs(true, 1.0, 40.0, 0.65);
+    const double extremeFast = measureBendAtMs(true, 0.0, 240.0, 0.06);
+    check(extremeSlow > 100.0 && extremeFast > 100.0,
+          "Extreme articulation timing bounds remain physical");
+}
+
 int main()
 {
     testFingerWheel();
@@ -3630,6 +3667,7 @@ int main()
     testRapidRepluckStaysControlled();
     testRealismUpgrades();
     testRenderNullAndEmptyGuards();
+    testArticulationTiming();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

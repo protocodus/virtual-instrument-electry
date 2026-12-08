@@ -11,21 +11,25 @@
 
 namespace
 {
-constexpr std::array<const char*, 14> factoryProgramNames {
-    "Init (Strat Neck)",
+constexpr std::array<const char*, 18> factoryProgramNames {
+    "Init (S-Style Neck)",
     "Bridge Twang",
     "Glassy Middle",
     "In Between",
     "Quack Rhythm",
     "Neck Blues",
-    "Tele Twang",
+    "T-Style Twang",
     "Clean Combo",
     "Crunch Room",
     "Lead Stack",
-    "Tele Clean Combo",
+    "T-Style Clean Combo",
     "Slow Strum",
     "Gentle Overdrive",
-    "Metal Stack"
+    "Metal Stack",
+    "British Crunch",
+    "California Lead",
+    "American Sparkle",
+    "Synced Funk Rhythm"
 };
 
 struct FactoryParameterValue
@@ -194,7 +198,7 @@ constexpr std::array<FactoryParameterValue, 37> quackRhythmValues {{
     { electry::parameters::room, 0.65f },
 }};
 
-constexpr std::array<FactoryParameterValue, 37> neckBluesValues {{
+constexpr std::array<FactoryParameterValue, 38> neckBluesValues {{
     { electry::parameters::guitar, 0.0f },
     { electry::parameters::pickupSelector, 4.0f },
     { electry::parameters::telePickup, 0.0f },
@@ -204,16 +208,17 @@ constexpr std::array<FactoryParameterValue, 37> neckBluesValues {{
     { electry::parameters::pickPosition, 138.0f },
     { electry::parameters::pick, 0.60f },
     { electry::parameters::strum, 8.0f },
-    { electry::parameters::output, 6.5f },
+    { electry::parameters::output, 3.0f },
     { electry::parameters::ampEnabled, 1.0f },
     { electry::parameters::cabinetEnabled, 1.0f },
+    { electry::parameters::ampModel, 1.0f },
     { electry::parameters::ampChannel, 1.0f },
-    { electry::parameters::ampGain, 0.34f },
+    { electry::parameters::ampGain, 0.48f },
     { electry::parameters::ampBass, 0.52f },
     { electry::parameters::ampMiddle, 0.60f },
     { electry::parameters::ampTreble, 0.54f },
     { electry::parameters::ampPresence, 0.50f },
-    { electry::parameters::ampMaster, 0.56f },
+    { electry::parameters::ampMaster, 0.82f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
     { electry::parameters::micLeftType, 6.0f },
@@ -314,7 +319,7 @@ constexpr std::array<FactoryParameterValue, 37> cleanComboValues {{
     { electry::parameters::room, 0.85f },
 }};
 
-constexpr std::array<FactoryParameterValue, 37> crunchRoomValues {{
+constexpr std::array<FactoryParameterValue, 38> crunchRoomValues {{
     { electry::parameters::guitar, 0.0f },
     { electry::parameters::pickupSelector, 3.0f },
     { electry::parameters::telePickup, 0.0f },
@@ -324,16 +329,17 @@ constexpr std::array<FactoryParameterValue, 37> crunchRoomValues {{
     { electry::parameters::pickPosition, 82.0f },
     { electry::parameters::pick, 0.68f },
     { electry::parameters::strum, 8.0f },
-    { electry::parameters::output, 9.9f },
+    { electry::parameters::output, 3.5f },
     { electry::parameters::ampEnabled, 1.0f },
     { electry::parameters::cabinetEnabled, 1.0f },
+    { electry::parameters::ampModel, 1.0f },
     { electry::parameters::ampChannel, 1.0f },
-    { electry::parameters::ampGain, 0.58f },
+    { electry::parameters::ampGain, 0.62f },
     { electry::parameters::ampBass, 0.52f },
     { electry::parameters::ampMiddle, 0.60f },
     { electry::parameters::ampTreble, 0.58f },
     { electry::parameters::ampPresence, 0.56f },
-    { electry::parameters::ampMaster, 0.55f },
+    { electry::parameters::ampMaster, 0.84f },
     { electry::parameters::cabinet, 1.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
     { electry::parameters::micLeftType, 5.0f },
@@ -354,7 +360,7 @@ constexpr std::array<FactoryParameterValue, 37> crunchRoomValues {{
     { electry::parameters::room, 0.85f },
 }};
 
-constexpr std::array<FactoryParameterValue, 37> leadStackValues {{
+constexpr std::array<FactoryParameterValue, 38> leadStackValues {{
     { electry::parameters::guitar, 0.0f },
     { electry::parameters::pickupSelector, 0.0f },
     { electry::parameters::telePickup, 0.0f },
@@ -367,6 +373,7 @@ constexpr std::array<FactoryParameterValue, 37> leadStackValues {{
     { electry::parameters::output, 6.5f },
     { electry::parameters::ampEnabled, 1.0f },
     { electry::parameters::cabinetEnabled, 1.0f },
+    { electry::parameters::ampModel, 2.0f },
     { electry::parameters::ampChannel, 2.0f },
     { electry::parameters::ampGain, 0.64f },
     { electry::parameters::ampBass, 0.50f },
@@ -434,7 +441,7 @@ constexpr std::array<FactoryParameterValue, 37> teleCleanComboValues {{
     { electry::parameters::room, 0.80f },
 }};
 
-constexpr std::array<FactoryParameterValue, 37> slowStrumValues {{
+constexpr std::array<FactoryParameterValue, 38> slowStrumValues {{
     { electry::parameters::guitar, 0.0f },
     { electry::parameters::pickupSelector, 3.0f },
     { electry::parameters::telePickup, 0.0f },
@@ -445,6 +452,7 @@ constexpr std::array<FactoryParameterValue, 37> slowStrumValues {{
     { electry::parameters::pick, 0.40f },
     { electry::parameters::strum, 28.0f },
     { electry::parameters::output, 8.8f },
+    { electry::parameters::articulationTiming, 0.72f },
     { electry::parameters::ampEnabled, 1.0f },
     { electry::parameters::cabinetEnabled, 1.0f },
     { electry::parameters::ampChannel, 0.0f },
@@ -474,7 +482,7 @@ constexpr std::array<FactoryParameterValue, 37> slowStrumValues {{
     { electry::parameters::room, 1.00f },
 }};
 
-constexpr std::array<FactoryParameterValue, 37> gentleOverdriveValues {{
+constexpr std::array<FactoryParameterValue, 38> gentleOverdriveValues {{
     { electry::parameters::guitar, 0.0f },
     { electry::parameters::pickupSelector, 3.0f },
     { electry::parameters::telePickup, 0.0f },
@@ -484,16 +492,17 @@ constexpr std::array<FactoryParameterValue, 37> gentleOverdriveValues {{
     { electry::parameters::pickPosition, 105.0f },
     { electry::parameters::pick, 0.58f },
     { electry::parameters::strum, 8.0f },
-    { electry::parameters::output, 7.3f },
+    { electry::parameters::output, 3.5f },
     { electry::parameters::ampEnabled, 1.0f },
     { electry::parameters::cabinetEnabled, 1.0f },
+    { electry::parameters::ampModel, 1.0f },
     { electry::parameters::ampChannel, 1.0f },
-    { electry::parameters::ampGain, 0.30f },
+    { electry::parameters::ampGain, 0.44f },
     { electry::parameters::ampBass, 0.48f },
     { electry::parameters::ampMiddle, 0.58f },
     { electry::parameters::ampTreble, 0.58f },
     { electry::parameters::ampPresence, 0.54f },
-    { electry::parameters::ampMaster, 0.55f },
+    { electry::parameters::ampMaster, 0.80f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
     { electry::parameters::micLeftType, 6.0f },
@@ -514,7 +523,7 @@ constexpr std::array<FactoryParameterValue, 37> gentleOverdriveValues {{
     { electry::parameters::room, 0.75f },
 }};
 
-constexpr std::array<FactoryParameterValue, 37> metalStackValues {{
+constexpr std::array<FactoryParameterValue, 38> metalStackValues {{
     { electry::parameters::guitar, 0.0f },
     { electry::parameters::pickupSelector, 0.0f },
     { electry::parameters::telePickup, 0.0f },
@@ -527,6 +536,7 @@ constexpr std::array<FactoryParameterValue, 37> metalStackValues {{
     { electry::parameters::output, 5.7f },
     { electry::parameters::ampEnabled, 1.0f },
     { electry::parameters::cabinetEnabled, 1.0f },
+    { electry::parameters::ampModel, 2.0f },
     { electry::parameters::ampChannel, 2.0f },
     { electry::parameters::ampGain, 0.82f },
     { electry::parameters::ampBass, 0.58f },
@@ -554,6 +564,174 @@ constexpr std::array<FactoryParameterValue, 37> metalStackValues {{
     { electry::parameters::room, 0.45f },
 }};
 
+constexpr std::array<FactoryParameterValue, 39> britishCrunchValues {{
+    { electry::parameters::guitar, 1.0f },
+    { electry::parameters::pickupSelector, 0.0f },
+    { electry::parameters::telePickup, 0.0f },
+    { electry::parameters::volume, 0.96f },
+    { electry::parameters::toneNeck, 0.95f },
+    { electry::parameters::toneMiddle, 1.00f },
+    { electry::parameters::pickPosition, 74.0f },
+    { electry::parameters::pick, 0.70f },
+    { electry::parameters::strum, 7.0f },
+    { electry::parameters::output, 2.5f },
+    { electry::parameters::ampEnabled, 1.0f },
+    { electry::parameters::cabinetEnabled, 1.0f },
+    { electry::parameters::ampModel, 1.0f },
+    { electry::parameters::ampChannel, 1.0f },
+    { electry::parameters::ampGain, 0.65f },
+    { electry::parameters::ampBass, 0.48f },
+    { electry::parameters::ampMiddle, 0.68f },
+    { electry::parameters::ampTreble, 0.62f },
+    { electry::parameters::ampPresence, 0.60f },
+    { electry::parameters::ampMaster, 0.85f },
+    { electry::parameters::cabinet, 1.0f },
+    { electry::parameters::micLeftEnabled, 1.0f },
+    { electry::parameters::micLeftType, 8.0f },
+    { electry::parameters::micLeftPosition, 3.5f },
+    { electry::parameters::micLeftDistance, 6.0f },
+    { electry::parameters::micLeftAngle, 12.0f },
+    { electry::parameters::micLeftVolume, -1.2f },
+    { electry::parameters::micLeftPan, -82.0f },
+    { electry::parameters::micLeftPhase, 0.0f },
+    { electry::parameters::micRightEnabled, 1.0f },
+    { electry::parameters::micRightType, 9.0f },
+    { electry::parameters::micRightPosition, 9.0f },
+    { electry::parameters::micRightDistance, 8.0f },
+    { electry::parameters::micRightAngle, 26.0f },
+    { electry::parameters::micRightVolume, 0.0f },
+    { electry::parameters::micRightPan, 82.0f },
+    { electry::parameters::micRightPhase, 0.0f },
+    { electry::parameters::room, 0.70f },
+    { electry::parameters::articulationTiming, 0.45f },
+}};
+
+constexpr std::array<FactoryParameterValue, 39> californiaLeadValues {{
+    { electry::parameters::guitar, 0.0f },
+    { electry::parameters::pickupSelector, 0.0f },
+    { electry::parameters::telePickup, 0.0f },
+    { electry::parameters::volume, 1.00f },
+    { electry::parameters::toneNeck, 0.90f },
+    { electry::parameters::toneMiddle, 0.95f },
+    { electry::parameters::pickPosition, 68.0f },
+    { electry::parameters::pick, 0.80f },
+    { electry::parameters::strum, 6.0f },
+    { electry::parameters::output, 5.5f },
+    { electry::parameters::ampEnabled, 1.0f },
+    { electry::parameters::cabinetEnabled, 1.0f },
+    { electry::parameters::ampModel, 2.0f },
+    { electry::parameters::ampChannel, 2.0f },
+    { electry::parameters::ampGain, 0.76f },
+    { electry::parameters::ampBass, 0.54f },
+    { electry::parameters::ampMiddle, 0.52f },
+    { electry::parameters::ampTreble, 0.64f },
+    { electry::parameters::ampPresence, 0.60f },
+    { electry::parameters::ampMaster, 0.56f },
+    { electry::parameters::cabinet, 2.0f },
+    { electry::parameters::micLeftEnabled, 1.0f },
+    { electry::parameters::micLeftType, 5.0f },
+    { electry::parameters::micLeftPosition, 3.0f },
+    { electry::parameters::micLeftDistance, 5.0f },
+    { electry::parameters::micLeftAngle, 10.0f },
+    { electry::parameters::micLeftVolume, -1.0f },
+    { electry::parameters::micLeftPan, -85.0f },
+    { electry::parameters::micLeftPhase, 0.0f },
+    { electry::parameters::micRightEnabled, 1.0f },
+    { electry::parameters::micRightType, 9.0f },
+    { electry::parameters::micRightPosition, 8.0f },
+    { electry::parameters::micRightDistance, 6.5f },
+    { electry::parameters::micRightAngle, 22.0f },
+    { electry::parameters::micRightVolume, 0.0f },
+    { electry::parameters::micRightPan, 85.0f },
+    { electry::parameters::micRightPhase, 0.0f },
+    { electry::parameters::room, 0.55f },
+    { electry::parameters::articulationTiming, 0.60f },
+}};
+
+constexpr std::array<FactoryParameterValue, 38> americanSparkleValues {{
+    { electry::parameters::guitar, 0.0f },
+    { electry::parameters::pickupSelector, 1.0f },
+    { electry::parameters::telePickup, 0.0f },
+    { electry::parameters::volume, 1.00f },
+    { electry::parameters::toneNeck, 0.92f },
+    { electry::parameters::toneMiddle, 0.92f },
+    { electry::parameters::pickPosition, 118.0f },
+    { electry::parameters::pick, 0.48f },
+    { electry::parameters::strum, 11.0f },
+    { electry::parameters::output, 7.0f },
+    { electry::parameters::ampEnabled, 1.0f },
+    { electry::parameters::cabinetEnabled, 1.0f },
+    { electry::parameters::ampModel, 0.0f },
+    { electry::parameters::ampChannel, 0.0f },
+    { electry::parameters::ampGain, 0.40f },
+    { electry::parameters::ampBass, 0.46f },
+    { electry::parameters::ampMiddle, 0.50f },
+    { electry::parameters::ampTreble, 0.64f },
+    { electry::parameters::ampPresence, 0.58f },
+    { electry::parameters::ampMaster, 0.54f },
+    { electry::parameters::cabinet, 0.0f },
+    { electry::parameters::micLeftEnabled, 1.0f },
+    { electry::parameters::micLeftType, 1.0f },
+    { electry::parameters::micLeftPosition, 5.0f },
+    { electry::parameters::micLeftDistance, 14.0f },
+    { electry::parameters::micLeftAngle, 14.0f },
+    { electry::parameters::micLeftVolume, -0.5f },
+    { electry::parameters::micLeftPan, -88.0f },
+    { electry::parameters::micLeftPhase, 0.0f },
+    { electry::parameters::micRightEnabled, 1.0f },
+    { electry::parameters::micRightType, 9.0f },
+    { electry::parameters::micRightPosition, 11.0f },
+    { electry::parameters::micRightDistance, 16.0f },
+    { electry::parameters::micRightAngle, 30.0f },
+    { electry::parameters::micRightVolume, 0.0f },
+    { electry::parameters::micRightPan, 88.0f },
+    { electry::parameters::micRightPhase, 0.0f },
+    { electry::parameters::room, 0.85f },
+}};
+
+constexpr std::array<FactoryParameterValue, 40> syncedFunkValues {{
+    { electry::parameters::guitar, 0.0f },
+    { electry::parameters::pickupSelector, 3.0f },
+    { electry::parameters::telePickup, 0.0f },
+    { electry::parameters::volume, 1.00f },
+    { electry::parameters::toneNeck, 0.94f },
+    { electry::parameters::toneMiddle, 0.94f },
+    { electry::parameters::pickPosition, 78.0f },
+    { electry::parameters::pick, 0.58f },
+    { electry::parameters::strum, 5.0f },
+    { electry::parameters::output, 6.5f },
+    { electry::parameters::timingSync, 1.0f },
+    { electry::parameters::articulationTiming, 0.25f },
+    { electry::parameters::ampEnabled, 1.0f },
+    { electry::parameters::cabinetEnabled, 1.0f },
+    { electry::parameters::ampModel, 0.0f },
+    { electry::parameters::ampChannel, 0.0f },
+    { electry::parameters::ampGain, 0.44f },
+    { electry::parameters::ampBass, 0.42f },
+    { electry::parameters::ampMiddle, 0.58f },
+    { electry::parameters::ampTreble, 0.62f },
+    { electry::parameters::ampPresence, 0.56f },
+    { electry::parameters::ampMaster, 0.56f },
+    { electry::parameters::cabinet, 0.0f },
+    { electry::parameters::micLeftEnabled, 1.0f },
+    { electry::parameters::micLeftType, 5.0f },
+    { electry::parameters::micLeftPosition, 3.5f },
+    { electry::parameters::micLeftDistance, 7.0f },
+    { electry::parameters::micLeftAngle, 12.0f },
+    { electry::parameters::micLeftVolume, -1.0f },
+    { electry::parameters::micLeftPan, -84.0f },
+    { electry::parameters::micLeftPhase, 0.0f },
+    { electry::parameters::micRightEnabled, 1.0f },
+    { electry::parameters::micRightType, 9.0f },
+    { electry::parameters::micRightPosition, 10.0f },
+    { electry::parameters::micRightDistance, 8.0f },
+    { electry::parameters::micRightAngle, 26.0f },
+    { electry::parameters::micRightVolume, 0.0f },
+    { electry::parameters::micRightPan, 84.0f },
+    { electry::parameters::micRightPhase, 0.0f },
+    { electry::parameters::room, 0.60f },
+}};
+
 std::span<const FactoryParameterValue> valuesForProgram (int index) noexcept
 {
     switch (index)
@@ -571,6 +749,10 @@ std::span<const FactoryParameterValue> valuesForProgram (int index) noexcept
         case 11: return slowStrumValues;
         case 12: return gentleOverdriveValues;
         case 13: return metalStackValues;
+        case 14: return britishCrunchValues;
+        case 15: return californiaLeadValues;
+        case 16: return americanSparkleValues;
+        case 17: return syncedFunkValues;
         default: return {};
     }
 }
@@ -728,7 +910,7 @@ StringDisplaySnapshot unpackString (std::uint32_t packed) noexcept
 
 ElectryAudioProcessor::ElectryAudioProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      parameters (*this, nullptr, "ELECTRY_STATE", createParameterLayout())
+      parameters (*this, nullptr, "ELECTRY_STATE", createParameterLayout (&timingSyncForFormatting))
 {
     using namespace electry::parameters;
 
@@ -743,12 +925,15 @@ ElectryAudioProcessor::ElectryAudioProcessor()
     parameterPointers.strum            = parameters.getRawParameterValue (strum);
     parameterPointers.releaseNoise     = parameters.getRawParameterValue (releaseNoise);
     parameterPointers.playerNoise      = parameters.getRawParameterValue (playerNoise);
+    parameterPointers.timingSync       = parameters.getRawParameterValue (timingSync);
+    parameterPointers.articulationTiming = parameters.getRawParameterValue (articulationTiming);
     parameterPointers.fingerBend       = parameters.getRawParameterValue (fingerBend);
     parameterPointers.lookahead        = parameters.getRawParameterValue (lookahead);
     parameterPointers.output           = parameters.getRawParameterValue (output);
 
     parameterPointers.ampEnabled       = parameters.getRawParameterValue (ampEnabled);
     parameterPointers.cabinetEnabled   = parameters.getRawParameterValue (cabinetEnabled);
+    parameterPointers.ampModel         = parameters.getRawParameterValue (ampModel);
     parameterPointers.ampChannel       = parameters.getRawParameterValue (ampChannel);
     parameterPointers.ampGain          = parameters.getRawParameterValue (ampGain);
     parameterPointers.ampBass          = parameters.getRawParameterValue (ampBass);
@@ -778,11 +963,14 @@ ElectryAudioProcessor::ElectryAudioProcessor()
 
     parameterPointers.room             = parameters.getRawParameterValue (room);
 
+    parameters.addParameterListener (timingSync, this);
     keyboardState.addListener (this);
 }
 
 ElectryAudioProcessor::~ElectryAudioProcessor()
 {
+    parameters.removeParameterListener (electry::parameters::timingSync, this);
+    cancelPendingUpdate();
     keyboardState.removeListener (this);
 }
 
@@ -835,12 +1023,12 @@ const juce::String ElectryAudioProcessor::getProgramName (int index)
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
-ElectryAudioProcessor::createParameterLayout()
+ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState)
 {
     using namespace electry::parameters;
     const electry::StratControls defaults {};
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> result;
-    result.reserve (40);
+    result.reserve (46);
 
     const auto addFloat = [&result] (const char* id, const char* name,
                                      juce::NormalisableRange<float> range,
@@ -865,22 +1053,23 @@ ElectryAudioProcessor::createParameterLayout()
     };
 
     const juce::StringArray micNames {
-        "DPA 4006A", "Schoeps MK4", "Schoeps MK2S", "Neumann M150",
-        "Telefunken ELA M 251E", "Shure SM57", "Royer R-121", "Neumann U87 Ai"
+        "Omni Condenser", "Cardioid Condenser", "Small Omni", "Tube Omni",
+        "Vintage Tube", "Dynamic", "Ribbon", "Condenser",
+        "Large Dynamic", "FET Condenser"
     };
 
     result.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { guitar, 1 }, "Guitar",
-        juce::StringArray { "Strat", "Tele" },
+        juce::StringArray { "S-Style", "T-Style" },
         defaults.circuit.guitar == electry::StratCircuit::Guitar::tele ? 1 : 0));
 
     result.push_back (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { pickupSelector, 1 }, "Strat pickup",
+        juce::ParameterID { pickupSelector, 1 }, "S pickup",
         juce::StringArray { "Bridge", "Bridge + Mid", "Middle", "Mid + Neck", "Neck" },
         static_cast<int> (defaults.circuit.position)));
 
     result.push_back (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { telePickup, 1 }, "Tele pickup",
+        juce::ParameterID { telePickup, 1 }, "T pickup",
         juce::StringArray { "Bridge", "Bridge + Neck", "Neck" }, 0));
 
     addKnob10 (volume, "Volume", static_cast<float> (defaults.circuit.volume));
@@ -914,6 +1103,39 @@ ElectryAudioProcessor::createParameterLayout()
     addPercent (playerNoise, "Player feel", static_cast<float> (defaults.playerNoise));
 
     result.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { timingSync, 1 }, "Timing sync", defaults.timingSync));
+
+    addFloat (articulationTiming, "Articulation timing", { 0.0f, 1.0f, 0.01f },
+              static_cast<float> (defaults.articulationTiming),
+              juce::AudioParameterFloatAttributes()
+                  .withStringFromValueFunction ([syncState] (float v, int)
+                  {
+                      if (syncState != nullptr && syncState->load (std::memory_order_relaxed))
+                      {
+                          static constexpr std::array<const char*, 5> names { "1/32", "1/16", "1/8T", "1/8", "1/4" };
+                          const int idx = juce::jlimit (0, 4, juce::roundToInt (v * 4.0f));
+                          return juce::String (names[static_cast<std::size_t> (idx)]);
+                      }
+                      const float factor = std::pow (2.0f, 2.0f * juce::jlimit (0.0f, 1.0f, v) - 1.0f);
+                      return juce::String (factor, 2) + "x";
+                  })
+                  .withValueFromStringFunction ([] (const juce::String& text)
+                  {
+                      const auto trimmed = text.trim().toLowerCase();
+                      if (trimmed == "1/32") return 0.0f;
+                      if (trimmed == "1/16") return 0.25f;
+                      if (trimmed == "1/8t") return 0.50f;
+                      if (trimmed == "1/8")  return 0.75f;
+                      if (trimmed == "1/4")  return 1.0f;
+                      if (trimmed.endsWithChar ('x'))
+                      {
+                          const float f = juce::jlimit (0.5f, 2.0f, trimmed.dropLastCharacters (1).getFloatValue());
+                          return juce::jlimit (0.0f, 1.0f, 0.5f * (std::log2 (f) + 1.0f));
+                      }
+                      return juce::jlimit (0.0f, 1.0f, trimmed.getFloatValue());
+                  }));
+
+    result.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { fingerBend, 1 }, "Finger bend wheel", defaults.fingerBendWheel));
 
     result.push_back (std::make_unique<juce::AudioParameterBool> (
@@ -933,6 +1155,11 @@ ElectryAudioProcessor::createParameterLayout()
         juce::ParameterID { cabinetEnabled, 1 }, "Cabinet enabled", defaults.amp.cabinetOn));
 
     result.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { ampModel, 1 }, "Amp model",
+        juce::StringArray { "American", "British", "California" },
+        static_cast<int> (defaults.amp.amp)));
+
+    result.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { ampChannel, 1 }, "Amp channel",
         juce::StringArray { "Clean", "Overdrive", "Distortion" },
         defaults.amp.controls.channel));
@@ -946,7 +1173,7 @@ ElectryAudioProcessor::createParameterLayout()
 
     result.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { cabinet, 1 }, "Cabinet",
-        juce::StringArray { "1x12 Open Combo", "4x12 Classic", "4x12 Modern" },
+        juce::StringArray { "1x12 Open", "4x12 T", "4x12 V" },
         static_cast<int> (defaults.amp.cabinet)));
 
     const auto addMic = [&] (const char* onId, const char* onName,
@@ -1048,6 +1275,11 @@ void ElectryAudioProcessor::prepareToPlay (double sampleRate, int)
     sampleRate = juce::jlimit (8000.0, 384000.0,
         std::isfinite (sampleRate) ? sampleRate : 44100.0);
     performer.prepare (sampleRate);
+    if (auto* head = getPlayHead())
+        if (const auto pos = head->getPosition())
+            if (const auto bpm = pos->getBpm(); bpm.hasValue() && std::isfinite (*bpm) && *bpm > 0.0)
+                performer.setTempoBpm (*bpm);
+
     updatePerformerControls();
     discardUiMidiEvents();
     performer.reset();
@@ -1094,6 +1326,11 @@ void ElectryAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         requestPanic();
         return;
     }
+
+    if (auto* head = getPlayHead())
+        if (const auto pos = head->getPosition())
+            if (const auto bpm = pos->getBpm(); bpm.hasValue() && std::isfinite (*bpm) && *bpm > 0.0)
+                performer.setTempoBpm (*bpm);
 
     updatePerformerControls();
 
@@ -1386,12 +1623,17 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.strumSeconds = 0.001 * valueOf (parameterPointers.strum, 0.0f, 40.0f, 8.0f);
     next.releaseNoise = valueOf (parameterPointers.releaseNoise, 0.0f, 1.0f, 0.5f);
     next.playerNoise = valueOf (parameterPointers.playerNoise, 0.0f, 1.0f, 0.0f);
+    next.timingSync = valueOf (parameterPointers.timingSync) >= 0.5f;
+    next.articulationTiming = valueOf (parameterPointers.articulationTiming, 0.0f, 1.0f, 0.5f);
+    timingSyncForFormatting.store (next.timingSync, std::memory_order_relaxed);
     next.fingerBendWheel = valueOf (parameterPointers.fingerBend) >= 0.5f;
     next.lookahead = valueOf (parameterPointers.lookahead) >= 0.5f;
     next.outputDecibels = valueOf (parameterPointers.output, -24.0f, 12.0f, 0.0f);
 
     next.amp.on = valueOf (parameterPointers.ampEnabled) >= 0.5f;
     next.amp.cabinetOn = valueOf (parameterPointers.cabinetEnabled) >= 0.5f;
+    next.amp.amp = static_cast<protocodus::dsp::rigs::Amp> (juce::jlimit (0, 2,
+        juce::roundToInt (valueOf (parameterPointers.ampModel, 0.0f, 2.0f))));
     next.amp.controls.channel = juce::jlimit (0, 2,
         juce::roundToInt (valueOf (parameterPointers.ampChannel, 0.0f, 2.0f)));
     next.amp.controls.gain = valueOf (parameterPointers.ampGain, 0.0f, 1.0f, 0.5f);
@@ -1405,8 +1647,8 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
 
     constexpr double degToRad = 3.14159265358979323846 / 180.0;
     next.amp.mics[0].on = valueOf (parameterPointers.micLeftEnabled, 0.0f, 1.0f, 1.0f) >= 0.5f;
-    next.amp.mics[0].type = juce::jlimit (0, 7,
-        juce::roundToInt (valueOf (parameterPointers.micLeftType, 0.0f, 7.0f, 5.0f)));
+    next.amp.mics[0].type = juce::jlimit (0, 9,
+        juce::roundToInt (valueOf (parameterPointers.micLeftType, 0.0f, 9.0f, 5.0f)));
     next.amp.mics[0].position = 0.01 * valueOf (parameterPointers.micLeftPosition, 0.0f, 15.0f, 0.0f);
     next.amp.mics[0].distance = 0.01 * valueOf (parameterPointers.micLeftDistance, 1.0f, 100.0f, 3.0f);
     next.amp.mics[0].angle = degToRad * valueOf (parameterPointers.micLeftAngle, 0.0f, 90.0f, 0.0f);
@@ -1417,8 +1659,8 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.mics[0].phaseInvert = valueOf (parameterPointers.micLeftPhase, 0.0f, 1.0f, 0.0f) >= 0.5f;
 
     next.amp.mics[1].on = valueOf (parameterPointers.micRightEnabled, 0.0f, 1.0f, 1.0f) >= 0.5f;
-    next.amp.mics[1].type = juce::jlimit (0, 7,
-        juce::roundToInt (valueOf (parameterPointers.micRightType, 0.0f, 7.0f, 5.0f)));
+    next.amp.mics[1].type = juce::jlimit (0, 9,
+        juce::roundToInt (valueOf (parameterPointers.micRightType, 0.0f, 9.0f, 5.0f)));
     next.amp.mics[1].position = 0.01 * valueOf (parameterPointers.micRightPosition, 0.0f, 15.0f, 0.0f);
     next.amp.mics[1].distance = 0.01 * valueOf (parameterPointers.micRightDistance, 1.0f, 100.0f, 3.0f);
     next.amp.mics[1].angle = degToRad * valueOf (parameterPointers.micRightAngle, 0.0f, 90.0f, 0.0f);
@@ -1435,8 +1677,25 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
         performer.setControls (next);
         const int latency = performer.latencySamples();
         if (latency != reportedLatencySamples.exchange (latency, std::memory_order_relaxed))
-            setLatencySamples (latency);
+        {
+            if (auto* mm = juce::MessageManager::getInstanceWithoutCreating();
+                mm != nullptr && mm->isThisTheMessageThread())
+                setLatencySamples (latency);
+            else
+                triggerAsyncUpdate();
+        }
     }
+}
+
+void ElectryAudioProcessor::parameterChanged (const juce::String& parameterID, float newValue)
+{
+    if (parameterID == electry::parameters::timingSync)
+        timingSyncForFormatting.store (newValue >= 0.5f, std::memory_order_relaxed);
+}
+
+void ElectryAudioProcessor::handleAsyncUpdate()
+{
+    setLatencySamples (reportedLatencySamples.load (std::memory_order_relaxed));
 }
 
 void ElectryAudioProcessor::publishDisplayState() noexcept

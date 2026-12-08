@@ -28,7 +28,8 @@ bool sameControls(const rigs::AmpControls& a, const rigs::AmpControls& b) noexce
 
 bool AmpSettings::operator==(const AmpSettings& o) const noexcept
 {
-    return on == o.on && cabinetOn == o.cabinetOn && sameControls(controls, o.controls) && cabinet == o.cabinet
+    return on == o.on && cabinetOn == o.cabinetOn && amp == o.amp
+        && sameControls(controls, o.controls) && cabinet == o.cabinet
         && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]) && room == o.room;
 }
 
@@ -62,7 +63,10 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     rigs::AmpStageSettings next;
     next.on = s.on;
     next.cabinetOn = s.cabinetOn;
-    next.amp = rigs::Amp::HotRod;
+    const int ampIdx = clampValue(static_cast<int>(s.amp),
+                                  static_cast<int>(rigs::Amp::HotRod),
+                                  static_cast<int>(rigs::Amp::CaliforniaLead));
+    next.amp = static_cast<rigs::Amp>(ampIdx);
     next.controls = s.controls;
     const int cabIdx = clampValue(static_cast<int>(s.cabinet),
                                   static_cast<int>(rigs::Cabinet::OpenCombo),
@@ -74,6 +78,7 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     const rigs::AmpStageSettings& sanitized = stage->Settings();
     current.on = sanitized.on;
     current.cabinetOn = sanitized.cabinetOn;
+    current.amp = sanitized.amp;
     current.controls = sanitized.controls;
     current.cabinet = sanitized.cabinet;
     current.mics = sanitized.mics;

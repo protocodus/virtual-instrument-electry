@@ -29,7 +29,7 @@ public:
             throw std::runtime_error(std::string("no parameter named ") + name);
         };
         guitar = find("Guitar");
-        stratPickup = find("Strat pickup");
+        stratPickup = find("S pickup");
         volume = find("Volume");
         ampEnabled = find("Amp enabled");
         cabinetEnabled = find("Cabinet enabled");
@@ -72,7 +72,7 @@ public:
             return false;
         };
 
-        if (name == "Tele pickup")
+        if (name == "T pickup")
             return { Reach::Held, "", { { guitar, 1.0f } } };
         if (name == "Tone middle")
             return { Reach::Held, "", { { stratPickup, 0.5f } } };
@@ -80,6 +80,8 @@ public:
             return { Reach::NewNotes, "shapes pick excitation and stroke contour at each new pluck" };
         if (name == "Player feel")
             return { Reach::NewNotes, "shapes pick excitation on each new pluck; live amp-on pause floor is covered in StratPerformerTests" };
+        if (is({ "Timing sync", "Articulation timing" }))
+            return { Reach::NewNotes, "scales bend, vibrato, slide, and multi-string strum timing; also checked in StratPerformerTests" };
         if (name == "Finger bend wheel")
             return { Reach::NewNotes, "routes positive pitch wheel to single-string finger bending on probe bends" };
         if (name == "Lookahead")
@@ -89,9 +91,9 @@ public:
         if (name == "Master")
             return { Reach::Held, "", { { ampEnabled, 1.0f }, { ampChannel, 0.5f } } };
         if (name == "Mic L enabled" || name == "Mic R enabled")
-            return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { micRightType, 6.0f / 7.0f } } };
+            return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { micRightType, 6.0f / 9.0f } } };
 
-        if (is({ "Amp channel", "Gain", "Bass", "Middle", "Treble", "Presence" }))
+        if (is({ "Amp model", "Amp channel", "Gain", "Bass", "Middle", "Treble", "Presence" }))
         {
             if (value >= 0.0f)
                 return { Reach::Held, "", { { ampEnabled, 1.0f } } };

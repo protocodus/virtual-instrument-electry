@@ -60,9 +60,9 @@ constexpr StratString::Construction strings[StratString::stringCount] = {
     {82.4068892, 6.82460e-3, 1.50e-4, 25.0, 11.5, 4000.0, 4.0, 71.0, true, 0.35e-3},  // E2 .046w
     {110.000000, 4.27948e-3, 7.1e-5, 24.5, 10.0, 4000.0, 3.0, 88.0, true, 0.23e-3},   // A2 .036w
     {146.832384, 2.26278e-3, 6.2e-5, 24.0, 8.5, 4000.0, 2.14, 50.0, true, 0.15e-3},   // D3 .026w
-    {195.997718, 1.14327e-3, 1.128e-4, 23.4, 7.0, 8000.0, 1.07, 0.0, false, 0.0},     // G3 .017
-    {246.941651, 6.68602e-4, 4.15e-5, 18.5, 5.5, 8000.0, 1.82, 0.0, false, 0.0},      // B3 .013
-    {329.627557, 3.95554e-4, 1.38e-5, 14.2, 4.0, 8000.0, 2.22, 0.0, false, 0.0},      // E4 .010
+    {195.997718, 1.14327e-3, 1.128e-4, 23.4, 7.0, 8000.0, 1.00, 0.0, false, 0.0},     // G3 .017
+    {246.941651, 6.68602e-4, 4.15e-5, 18.5, 5.5, 8000.0, 1.38, 0.0, false, 0.0},      // B3 .013
+    {329.627557, 3.95554e-4, 1.38e-5, 14.2, 4.0, 8000.0, 1.55, 0.0, false, 0.0},      // E4 .010
 };
 // Wrap wire: a round steel core wound with one round wrap, the gauge being
 // the core and two wraps, solved for the published unit weight above: the
@@ -93,9 +93,9 @@ constexpr double landingShare = 0.55;
 // slip window so single-coil strumming, dead notes and palm-muted attacks keep
 // crisp celluloid attack bite without altering DC or fundamental energy.
 constexpr double pickBevelMetres = 0.00055;
-constexpr double pickWrapDepth = 0.24;
-constexpr double pickPlainScrapeDepth = 0.20;
-constexpr double pickEdgeClickDepth = 0.22;
+constexpr double pickWrapDepth = 0.17;
+constexpr double pickPlainScrapeDepth = 0.13;
+constexpr double pickEdgeClickDepth = 0.16;
 constexpr double pickScrapeRefSeconds = 0.00075;
 
 double clamp(double value, double low, double high) noexcept
@@ -287,6 +287,55 @@ void StratString::loopTapPair(double first, double second, LoopTap& a, LoopTap& 
     b = loopTapAt(second);
 }
 
+StratString::LoopTap StratString::pickupTapAt(double position, double halfApertureSamples,
+                                              double maxPosition) noexcept
+{
+    // Symmetric three-point pole-piece aperture over base..base+7. With base = base0 - 3,
+    // any delta in [0, 1.99] keeps all three 4-tap Lagrange3 stencils within base..base+7,
+    // preserving exact odd-symmetry node cancellation while gently rolling off ultrasonic edge.
+    const double pos = clamp(position, 1.0, maxPosition);
+    const int base0 = protocodus::dsp::math::FloorToInt(pos);
+    LoopTap out;
+    out.base = base0 - 3;
+    for (int i = 0; i < 8; ++i)
+        out.weight[i] = 0.0f;
+
+    const double roomLow = pos - 1.0;
+    const double roomHigh = maxPosition - pos;
+    const double maxDelta = roomLow < roomHigh ? roomLow : roomHigh;
+    double delta = halfApertureSamples < 1.99 ? halfApertureSamples : 1.99;
+    if (delta > maxDelta)
+        delta = maxDelta;
+    if (delta < 0.0)
+        delta = 0.0;
+
+    if (delta < 1.0e-6)
+    {
+        const Tap c = tapAt(pos);
+        const int shift = c.base - out.base;
+        for (int i = 0; i < 4; ++i)
+            out.weight[shift + i] = c.weight[i];
+        return out;
+    }
+
+    const Tap center = tapAt(pos);
+    const Tap minus = tapAt(pos - delta);
+    const Tap plus = tapAt(pos + delta);
+    double acc[8] {};
+    const int cShift = center.base - out.base;
+    const int mShift = minus.base - out.base;
+    const int pShift = plus.base - out.base;
+    for (int i = 0; i < 4; ++i)
+    {
+        acc[cShift + i] += 0.50 * static_cast<double>(center.weight[i]);
+        acc[mShift + i] += 0.25 * static_cast<double>(minus.weight[i]);
+        acc[pShift + i] += 0.25 * static_cast<double>(plus.weight[i]);
+    }
+    for (int i = 0; i < 8; ++i)
+        out.weight[i] = static_cast<float>(acc[i]);
+    return out;
+}
+
 void StratString::prepare(double rate, int stringIndex, int updateSamples) noexcept
 {
     sampleRate = sanitizeSampleRate(rate);
@@ -307,7 +356,7 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     dcBleed = static_cast<float>(0.25 * 2.0 * pi * dcHz / sampleRate);
     roughPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * roughHz / roughClockRate));
     roughStep = roughClockRate / sampleRate;
-    pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 7000.0 / sampleRate));
+    pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 5200.0 / sampleRate));
     pickNoiseGain = static_cast<float>(math::Sqrt(sampleRate / 48000.0));
 
     tuned = false;
@@ -809,12 +858,14 @@ void StratString::setTaps(const std::array<double, tapCount>& metresFromBridge) 
     // correcting that spatial approximation needs distributed filter phase,
     // not an unchecked read or arbitrary rescaling of every physical port.
     // See Docs/validation/strat-model-audit-2026-11-09.md.
+    const double maxPos = lastUsablePosition();
+    const double halfApertureSamples = 0.0022 * samplesPerMetre;
     for (int k = 0; k < tapCount; ++k)
-        taps[static_cast<size_t>(k)] = tapAt(
-            clamp(positionSamples(tapMetres[static_cast<size_t>(k)]), 1.0,
-                  lastUsablePosition()));
-    pick = tapAt(clamp(positionSamples(pickMetres), 1.0, lastUsablePosition()));
-    fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, lastUsablePosition()));
+        taps[static_cast<size_t>(k)] = pickupTapAt(
+            positionSamples(tapMetres[static_cast<size_t>(k)]),
+            halfApertureSamples, maxPos);
+    pick = tapAt(clamp(positionSamples(pickMetres), 1.0, maxPos));
+    fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, maxPos));
     updatePickOverlaps();
 }
 
@@ -835,10 +886,10 @@ void StratString::updatePickOverlaps() noexcept
     // on readout so coil velocity and swing never integrate phantom DC offset.
     for (int k = 0; k < tapCount; ++k)
     {
-        const Tap& tap = taps[static_cast<size_t>(k)];
+        const LoopTap& tap = taps[static_cast<size_t>(k)];
         const int offset = tap.base - pick.base;
         double sum = 0.0;
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 8; ++i)
         {
             const int j = i + offset;
             if (j >= 0 && j < 4)
@@ -1503,7 +1554,7 @@ double StratString::neckPhaseDelay(double omega) const noexcept
     return -phase / omega;
 }
 
-ELECTRY_FORCE_INLINE void StratString::readPickupPair(const Tap& tap, float& towardPoles,
+ELECTRY_FORCE_INLINE void StratString::readPickupPair(const LoopTap& tap, float& towardPoles,
                                                         float& alongTop) const noexcept
 {
     // Both polarizations use the same spatial tap and rail cursor. Process both
@@ -1515,7 +1566,11 @@ ELECTRY_FORCE_INLINE void StratString::readPickupPair(const Tap& tap, float& tow
     const Float2 w1 = Float2::Splat(w[1]);
     const Float2 w2 = Float2::Splat(w[2]);
     const Float2 w3 = Float2::Splat(w[3]);
-    if (r >= 3 && l <= railMask - 3)
+    const Float2 w4 = Float2::Splat(w[4]);
+    const Float2 w5 = Float2::Splat(w[5]);
+    const Float2 w6 = Float2::Splat(w[6]);
+    const Float2 w7 = Float2::Splat(w[7]);
+    if (r >= 7 && l <= railMask - 7)
     {
         const float* const pr = poles.right.data() + r;
         const float* const pl = poles.left.data() + l;
@@ -1523,29 +1578,45 @@ ELECTRY_FORCE_INLINE void StratString::readPickupPair(const Tap& tap, float& tow
         const float* const tl = top.left.data() + l;
         const Float2 rightSum
             = w0 * Float2::Of(pr[0], tr[0]) + w1 * Float2::Of(pr[-1], tr[-1])
-            + w2 * Float2::Of(pr[-2], tr[-2]) + w3 * Float2::Of(pr[-3], tr[-3]);
+            + w2 * Float2::Of(pr[-2], tr[-2]) + w3 * Float2::Of(pr[-3], tr[-3])
+            + w4 * Float2::Of(pr[-4], tr[-4]) + w5 * Float2::Of(pr[-5], tr[-5])
+            + w6 * Float2::Of(pr[-6], tr[-6]) + w7 * Float2::Of(pr[-7], tr[-7]);
         const Float2 leftSum
             = w0 * Float2::Of(pl[0], tl[0]) + w1 * Float2::Of(pl[1], tl[1])
-            + w2 * Float2::Of(pl[2], tl[2]) + w3 * Float2::Of(pl[3], tl[3]);
+            + w2 * Float2::Of(pl[2], tl[2]) + w3 * Float2::Of(pl[3], tl[3])
+            + w4 * Float2::Of(pl[4], tl[4]) + w5 * Float2::Of(pl[5], tl[5])
+            + w6 * Float2::Of(pl[6], tl[6]) + w7 * Float2::Of(pl[7], tl[7]);
         const Float2 total = rightSum + leftSum;
         towardPoles = total[0];
         alongTop = total[1];
         return;
     }
     const size_t r0 = static_cast<size_t>(r), r1 = static_cast<size_t>((r - 1) & railMask),
-                 r2 = static_cast<size_t>((r - 2) & railMask), r3 = static_cast<size_t>((r - 3) & railMask);
+                 r2 = static_cast<size_t>((r - 2) & railMask), r3 = static_cast<size_t>((r - 3) & railMask),
+                 r4 = static_cast<size_t>((r - 4) & railMask), r5 = static_cast<size_t>((r - 5) & railMask),
+                 r6 = static_cast<size_t>((r - 6) & railMask), r7 = static_cast<size_t>((r - 7) & railMask);
     const size_t l0 = static_cast<size_t>(l), l1 = static_cast<size_t>((l + 1) & railMask),
-                 l2 = static_cast<size_t>((l + 2) & railMask), l3 = static_cast<size_t>((l + 3) & railMask);
+                 l2 = static_cast<size_t>((l + 2) & railMask), l3 = static_cast<size_t>((l + 3) & railMask),
+                 l4 = static_cast<size_t>((l + 4) & railMask), l5 = static_cast<size_t>((l + 5) & railMask),
+                 l6 = static_cast<size_t>((l + 6) & railMask), l7 = static_cast<size_t>((l + 7) & railMask);
     const Float2 rightSum
         = w0 * Float2::Of(poles.right[r0], top.right[r0])
         + w1 * Float2::Of(poles.right[r1], top.right[r1])
         + w2 * Float2::Of(poles.right[r2], top.right[r2])
-        + w3 * Float2::Of(poles.right[r3], top.right[r3]);
+        + w3 * Float2::Of(poles.right[r3], top.right[r3])
+        + w4 * Float2::Of(poles.right[r4], top.right[r4])
+        + w5 * Float2::Of(poles.right[r5], top.right[r5])
+        + w6 * Float2::Of(poles.right[r6], top.right[r6])
+        + w7 * Float2::Of(poles.right[r7], top.right[r7]);
     const Float2 leftSum
         = w0 * Float2::Of(poles.left[l0], top.left[l0])
         + w1 * Float2::Of(poles.left[l1], top.left[l1])
         + w2 * Float2::Of(poles.left[l2], top.left[l2])
-        + w3 * Float2::Of(poles.left[l3], top.left[l3]);
+        + w3 * Float2::Of(poles.left[l3], top.left[l3])
+        + w4 * Float2::Of(poles.left[l4], top.left[l4])
+        + w5 * Float2::Of(poles.left[l5], top.left[l5])
+        + w6 * Float2::Of(poles.left[l6], top.left[l6])
+        + w7 * Float2::Of(poles.left[l7], top.left[l7]);
     const Float2 total = rightSum + leftSum;
     towardPoles = total[0];
     alongTop = total[1];
@@ -2007,7 +2078,10 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         ++releasePosition;
         const double u = clamp(releasePosition * releaseRate, 0.0, 1.0);
         const bool finished = releasePosition >= releaseLength;
-        double shape = 1.0 - protocodus::dsp::math::Cos(0.5 * pi * u);
+        constexpr double fleshBlend = 0.18;
+        const double quarterCos = 1.0 - protocodus::dsp::math::Cos(0.5 * pi * u);
+        const double raisedCos = 0.5 * (1.0 - protocodus::dsp::math::Cos(pi * u));
+        double shape = (1.0 - fleshBlend) * quarterCos + fleshBlend * raisedCos;
         double stretchGain = 1.0;
         if (stickRelease > 0.0 && activeWrapScrape > 0.0)
         {
@@ -2067,12 +2141,12 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
                 ? 0.0
                 : (u > 0.85 ? protocodus::dsp::math::Cos(0.5 * pi * (u - 0.85) / 0.15) : 1.0);
             const double clickRipple = clamp(
-                0.42 * activeWrapScrape * pickTransientDepth * stretchGain
+                0.30 * activeWrapScrape * pickTransientDepth * stretchGain
                     * static_cast<double>(pickNoiseGain) * endTaper * static_cast<double>(y2),
                 -0.25, 0.25);
             shape += clickRipple;
         }
-        shape = finished ? 1.0 : clamp(shape, 0.0, 1.08);
+        shape = finished ? 1.0 : clamp(shape, 0.0, 1.04);
         force = forceStart + (forceEnd - forceStart) * shape;
     }
     // One-pole DC blocker on the force.
@@ -2127,7 +2201,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
 
     for (int k = 0; k < tapCount; ++k)
     {
-        const Tap& tap = taps[static_cast<size_t>(k)];
+        const LoopTap& tap = taps[static_cast<size_t>(k)];
         readPickupPair(tap, towardPoles[static_cast<size_t>(k)], alongTop[static_cast<size_t>(k)]);
         const float overlap = coilPickOverlap[static_cast<size_t>(k)];
         if (overlap != 0.0f)

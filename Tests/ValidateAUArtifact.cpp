@@ -284,9 +284,9 @@ int main(int argc, char** argv)
                                         &parameterBytes,
                                         &parameterListWritable),
                "get AU parameter-list size")
-        || parameterBytes != 41 * sizeof(AudioUnitParameterID))
+        || parameterBytes != 44 * sizeof(AudioUnitParameterID))
     {
-        std::cerr << "error: AU does not expose exactly 41 global parameters\n";
+        std::cerr << "error: AU does not expose exactly 44 global parameters\n";
         AudioUnitUninitialize(unit);
         AudioComponentInstanceDispose(unit);
         return 1;
@@ -318,11 +318,12 @@ int main(int argc, char** argv)
     std::vector<AudioUnitParameterValue> savedParameterValues(parameterIDs.size());
     CFArrayRef factoryPresets = nullptr;
     UInt32 presetBytes = sizeof(factoryPresets);
-    const std::array<const char*, 14> expectedPresetNames {
-        "Init (Strat Neck)", "Bridge Twang", "Glassy Middle", "In Between",
-        "Quack Rhythm", "Neck Blues", "Tele Twang", "Clean Combo",
-        "Crunch Room", "Lead Stack", "Tele Clean Combo",
-        "Slow Strum", "Gentle Overdrive", "Metal Stack"
+    const std::array<const char*, 18> expectedPresetNames {
+        "Init (S-Style Neck)", "Bridge Twang", "Glassy Middle", "In Between",
+        "Quack Rhythm", "Neck Blues", "T-Style Twang", "Clean Combo",
+        "Crunch Room", "Lead Stack", "T-Style Clean Combo",
+        "Slow Strum", "Gentle Overdrive", "Metal Stack",
+        "British Crunch", "California Lead", "American Sparkle", "Synced Funk Rhythm"
     };
     if (!check(AudioUnitGetProperty(unit,
                                     kAudioUnitProperty_FactoryPresets,
@@ -334,7 +335,7 @@ int main(int argc, char** argv)
         || factoryPresets == nullptr
         || CFArrayGetCount(factoryPresets) != static_cast<CFIndex>(expectedPresetNames.size()))
     {
-        std::cerr << "error: AU does not expose 14 factory presets (got "
+        std::cerr << "error: AU does not expose 18 factory presets (got "
                   << (factoryPresets != nullptr ? CFArrayGetCount(factoryPresets) : 0) << ")\n";
         if (factoryPresets != nullptr)
             CFRelease(factoryPresets);
@@ -360,7 +361,7 @@ int main(int argc, char** argv)
     }
     CFRelease(factoryPresets);
 
-    const AUPreset savedPreset { 0, CFSTR("Init (Strat Neck)") };
+    const AUPreset savedPreset { 0, CFSTR("Init (S-Style Neck)") };
     if (!check(AudioUnitSetProperty(unit,
                                     kAudioUnitProperty_PresentPreset,
                                     kAudioUnitScope_Global,
@@ -547,7 +548,7 @@ int main(int argc, char** argv)
                    "verify restored AU parameter")
             || std::abs(restoredValue - savedParameterValues[i]) > tolerance)
         {
-            std::cerr << "error: serialised AU state did not restore all 41 parameters\n";
+            std::cerr << "error: serialised AU state did not restore all 44 parameters\n";
             AudioUnitUninitialize(unit);
             AudioComponentInstanceDispose(unit);
             return 1;

@@ -138,7 +138,7 @@ double steelCoupling(int stringIndex) noexcept
 // also gives second-order flux; the share stands for that too. Which way a
 // stroke leans is not measured: a downstroke (positive force) leans toward
 // the poles here.
-constexpr double acrossShare = 0.58;
+constexpr double acrossShare = 0.55;
 
 // What the coil hears of the string's swing along the top, against its swing
 // toward the poles, the stroke driving both as hard (StratString): the pole
@@ -165,7 +165,7 @@ constexpr double acrossShare = 0.58;
 // masks: it then decays 1.5 dB apart at 44.1 and 192 kHz (Electry.StratEngine).
 // Whether a pair starts at its sum or its difference is the stroke's tilt
 // (StratPerformer).
-constexpr float inPlaneHeard = 0.15f;
+constexpr float inPlaneHeard = 0.13f;
 
 // The flux law is tabulated over the string's distance from the poles,
 // 0 to 12.8 mm, finely enough that interpolating it errs by under 1e-4.
@@ -271,7 +271,7 @@ std::pair<double, double> StratEngine::intonation(int stringIndex) noexcept
 // (StratPerformerTests' testTunedAtTheOrdinaryStroke, which measured these).
 double StratEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {1.86, 1.10, 1.14, 2.26, 1.37, 0.63};
+    constexpr double flatCents[stringCount] = {1.86, 1.10, 1.14, 2.44, 1.67, 0.76};
     return math::Pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 

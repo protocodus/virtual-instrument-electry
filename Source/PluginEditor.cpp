@@ -601,19 +601,25 @@ void ElectryKnob::resized()
     slider.setBounds (area);
 }
 
-void ElectryStatusDisplay::setStatus (bool tele, int pickupPos, bool ampOn, int channel,
+void ElectryStatusDisplay::setStatus (bool tele, int pickupPos, bool ampOn, int modelIndex, int channel,
+                                      bool cabOn, int cabIndex,
                                       int activeVoices, int sympatheticStrings,
                                       bool ready, double sampleRate, int midiMute,
                                       bool scheduleRepaint)
 {
-    if (isTele == tele && pickup == pickupPos && amp == ampOn && ampChan == channel
+    if (isTele == tele && pickup == pickupPos && amp == ampOn
+        && ampModelIdx == modelIndex && ampChan == channel
+        && cab == cabOn && cabIdx == cabIndex
         && voices == activeVoices && sympathetic == sympatheticStrings
         && isReady == ready && rate == sampleRate && mutePressure == midiMute)
         return;
     isTele = tele;
     pickup = pickupPos;
     amp = ampOn;
+    ampModelIdx = modelIndex;
     ampChan = channel;
+    cab = cabOn;
+    cabIdx = cabIndex;
     voices = activeVoices;
     sympathetic = sympatheticStrings;
     isReady = ready;
@@ -629,18 +635,29 @@ juce::String ElectryStatusDisplay::getStatusText() const
         return "INITIALISING";
     static constexpr std::array<const char*, 5> stratPos { "BRG", "B+M", "MID", "M+N", "NCK" };
     static constexpr std::array<const char*, 3> telePos { "BRG", "B+N", "NCK" };
+    static constexpr std::array<const char*, 3> ampModels { "AM", "BR", "CA" };
     static constexpr std::array<const char*, 3> ampCh { "CLEAN", "OD", "DIST" };
+    static constexpr std::array<const char*, 3> cabNames { "1x12", "4x12T", "4x12V" };
 
-    juce::String text = isTele ? "TELE " : "STRAT ";
+    juce::String text = isTele ? "T-STYLE " : "S-STYLE ";
     text += isTele ? telePos[static_cast<std::size_t> (juce::jlimit (0, 2, pickup))]
                    : stratPos[static_cast<std::size_t> (juce::jlimit (0, 4, pickup))];
-    text += amp ? juce::String ("  |  AMP ") + ampCh[static_cast<std::size_t> (juce::jlimit (0, 2, ampChan))]
-                : juce::String ("  |  DI");
-    text += "  |  " + juce::String (voices) + (voices == 1 ? " STR" : " STRS");
+    if (amp)
+    {
+        text += juce::String (" | ") + ampModels[static_cast<std::size_t> (juce::jlimit (0, 2, ampModelIdx))]
+              + " " + ampCh[static_cast<std::size_t> (juce::jlimit (0, 2, ampChan))];
+    }
+    else
+    {
+        text += " | DI";
+    }
+    if (cab)
+        text += juce::String (" ") + cabNames[static_cast<std::size_t> (juce::jlimit (0, 2, cabIdx))];
+    text += " | " + juce::String (voices) + (voices == 1 ? " STR" : " STRS");
     if (sympathetic > 0)
         text += " +" + juce::String (sympathetic) + " SYM";
     if (mutePressure > 0)
-        text += "  |  PALM " + juce::String (juce::roundToInt (mutePressure / 1.27f)) + "%";
+        text += " | PALM " + juce::String (juce::roundToInt (mutePressure / 1.27f)) + "%";
     return text;
 }
 
@@ -660,6 +677,145 @@ void ElectryStatusDisplay::paint (juce::Graphics& graphics)
     graphics.setFont (juce::FontOptions (10.5f, juce::Font::bold));
     graphics.drawFittedText (getStatusText(), getLocalBounds().reduced (8, 2),
                              juce::Justification::centred, 1, 0.8f);
+}
+
+void ElectryMicView::updateState (int cabIndex, bool cabEnabled,
+                                  const std::array<bool, 2>& micOn,
+                                  const std::array<float, 2>& posCm,
+                                  const std::array<float, 2>& distCm,
+                                  const std::array<float, 2>& angleDeg)
+{
+    if (cabinetIndex == cabIndex && cabOn == cabEnabled && enabled == micOn
+        && positionCm == posCm && distanceCm == distCm && angleDegrees == angleDeg)
+        return;
+    cabinetIndex = cabIndex;
+    cabOn = cabEnabled;
+    enabled = micOn;
+    positionCm = posCm;
+    distanceCm = distCm;
+    angleDegrees = angleDeg;
+    repaint();
+}
+
+void ElectryMicView::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+    if (bounds.getWidth() < 40.0f || bounds.getHeight() < 40.0f)
+        return;
+
+    g.setColour (colours::ebony);
+    g.fillRoundedRectangle (bounds, 5.0f);
+    g.setColour (colours::panelOutline.withAlpha (0.8f));
+    g.drawRoundedRectangle (bounds, 5.0f, 1.0f);
+
+    const float baffleX = bounds.getX() + 108.0f;
+    const float roomRight = bounds.getRight() - 28.0f;
+    const float axisY = bounds.getCentreY();
+    const float maxPosHalfPx = juce::jmin (48.0f, bounds.getHeight() * 0.34f);
+
+    const auto xForDist = [&] (float cm)
+    {
+        const float norm = static_cast<float> (std::log10 (juce::jlimit (1.0f, 100.0f, cm)) * 0.5);
+        return baffleX + 18.0f + norm * juce::jmax (20.0f, roomRight - baffleX - 18.0f);
+    };
+
+    // Distance guide lines
+    g.setFont (juce::FontOptions (9.0f));
+    for (const float cm : { 3.0f, 10.0f, 30.0f, 100.0f })
+    {
+        const float gx = xForDist (cm);
+        g.setColour (colours::panelOutline.withAlpha (0.30f));
+        g.drawVerticalLine (juce::roundToInt (gx), bounds.getY() + 8.0f, bounds.getBottom() - 18.0f);
+        g.setColour (colours::dimText.withAlpha (0.65f));
+        g.drawText (juce::String (juce::roundToInt (cm)) + "cm",
+                    juce::Rectangle<int> (juce::roundToInt (gx - 18.0f),
+                                          juce::roundToInt (bounds.getBottom() - 16.0f), 36, 13),
+                    juce::Justification::centred);
+    }
+
+    // Center axis
+    g.setColour (colours::panelOutline.withAlpha (0.38f));
+    g.drawHorizontalLine (juce::roundToInt (axisY), baffleX, roomRight);
+
+    // Cabinet enclosure & speaker cone on the left
+    const auto cabRect = juce::Rectangle<float> (bounds.getX() + 14.0f, bounds.getY() + 14.0f,
+                                                 baffleX - bounds.getX() - 14.0f, bounds.getHeight() - 28.0f);
+    g.setColour (cabOn ? colours::panelTop : colours::panel);
+    g.fillRoundedRectangle (cabRect, 4.0f);
+    g.setColour (cabOn ? colours::binding.withAlpha (0.65f) : colours::panelOutline.withAlpha (0.45f));
+    g.drawRoundedRectangle (cabRect, 4.0f, 1.2f);
+
+    const auto speakerCol = cabOn ? colours::nickel : colours::dimText.withAlpha (0.35f);
+    if (cabinetIndex == 0)
+    {
+        // 1x12 open cone profile
+        const float r = juce::jmin (30.0f, cabRect.getHeight() * 0.34f);
+        const float cx = cabRect.getRight() - 14.0f;
+        g.setColour (speakerCol.withAlpha (0.20f));
+        g.fillEllipse (cx - r * 0.5f, axisY - r, r, 2.0f * r);
+        g.setColour (speakerCol);
+        g.drawLine (baffleX - 2.0f, axisY - r, baffleX - 18.0f, axisY - r * 0.35f, 2.0f);
+        g.drawLine (baffleX - 2.0f, axisY + r, baffleX - 18.0f, axisY + r * 0.35f, 2.0f);
+    }
+    else
+    {
+        // 4x12 dual-column cone profile
+        const float r = juce::jmin (18.0f, cabRect.getHeight() * 0.19f);
+        for (const float offY : { -r * 1.15f, r * 1.15f })
+        {
+            const float cy = axisY + offY;
+            g.setColour (speakerCol.withAlpha (0.18f));
+            g.fillEllipse (cabRect.getRight() - 14.0f - r * 0.5f, cy - r, r, 2.0f * r);
+            g.setColour (speakerCol);
+            g.drawLine (baffleX - 2.0f, cy - r, baffleX - 16.0f, cy - r * 0.32f, 1.8f);
+            g.drawLine (baffleX - 2.0f, cy + r, baffleX - 16.0f, cy + r * 0.32f, 1.8f);
+        }
+    }
+
+    static constexpr std::array<const char*, 3> cabTitle { "1x12 OPEN", "4x12 T", "4x12 V" };
+    g.setColour (cabOn ? colours::binding : colours::dimText.withAlpha (0.55f));
+    g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+    g.drawText (cabTitle[static_cast<std::size_t> (juce::jlimit (0, 2, cabinetIndex))],
+                cabRect.reduced (4.0f, 4.0f), juce::Justification::topLeft);
+    if (! cabOn)
+        g.drawText ("CAB OFF", cabRect.reduced (4.0f, 4.0f), juce::Justification::bottomLeft);
+
+    // Draw Left (mint) and Right (gold) microphones
+    const std::array<juce::Colour, 2> baseColours {
+        juce::Colour (0xff5cd4ae), juce::Colour (0xfff6d155)
+    };
+    for (int i = 0; i < 2; ++i)
+    {
+        const bool active = cabOn && enabled[static_cast<std::size_t> (i)];
+        const auto col = active ? baseColours[static_cast<std::size_t> (i)]
+                                : baseColours[static_cast<std::size_t> (i)].interpolatedWith (colours::ebony, 0.65f);
+        const float side = i == 0 ? -1.0f : 1.0f;
+        const float mx = xForDist (distanceCm[static_cast<std::size_t> (i)]);
+        const float my = axisY + side * (juce::jlimit (0.0f, 15.0f, positionCm[static_cast<std::size_t> (i)]) / 15.0f) * maxPosHalfPx;
+        const float rad = juce::degreesToRadians (juce::jlimit (0.0f, 90.0f, angleDegrees[static_cast<std::size_t> (i)]));
+        const float dx = -std::cos (rad);
+        const float dy = -side * std::sin (rad);
+        const float tipX = mx + 22.0f * dx;
+        const float tipY = my + 22.0f * dy;
+
+        g.setColour (col.withAlpha (active ? 0.90f : 0.45f));
+        g.drawLine (mx, my, tipX, tipY, 2.0f);
+        juce::Path arrow;
+        arrow.addTriangle (tipX, tipY,
+                           tipX - 6.0f * dx - 3.0f * dy, tipY - 6.0f * dy + 3.0f * dx,
+                           tipX - 6.0f * dx + 3.0f * dy, tipY - 6.0f * dy - 3.0f * dx);
+        g.fillPath (arrow);
+
+        g.setColour (colours::ebony);
+        g.fillEllipse (mx - 9.0f, my - 9.0f, 18.0f, 18.0f);
+        g.setColour (col);
+        g.fillEllipse (mx - 7.5f, my - 7.5f, 15.0f, 15.0f);
+        g.setColour (colours::ebony);
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText (i == 0 ? "L" : "R",
+                    juce::Rectangle<int> (juce::roundToInt (mx - 7.5f), juce::roundToInt (my - 7.5f), 15, 15),
+                    juce::Justification::centred);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -730,7 +886,7 @@ void ElectryFretboardDisplay::updateAccessibilityTitle()
     for (const auto& row : rows)
         if (row.state.sounding)
             ++active;
-    setDescription (juce::String (active) + " strings active on " + (teleModel ? "Telecaster" : "Stratocaster"));
+    setDescription (juce::String (active) + " strings active on " + (teleModel ? "T-Style" : "S-Style"));
 }
 
 int ElectryFretboardDisplay::stringAtY (float y) const noexcept
@@ -1082,7 +1238,7 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     logoLabel.setColour (juce::Label::textColourId, colours::text);
     addAndMakeVisible (logoLabel);
 
-    editionLabel.setText ("STRAT & TELE", juce::dontSendNotification);
+    editionLabel.setText ("S & T", juce::dontSendNotification);
     editionLabel.setFont (juce::FontOptions (11.5f, juce::Font::bold));
     editionLabel.setColour (juce::Label::textColourId, colours::accentBright);
     addAndMakeVisible (editionLabel);
@@ -1090,7 +1246,7 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     for (int i = 0; i < processor.getNumPrograms(); ++i)
         factoryProgramSelector.addItem (processor.getProgramName (i), i + 1);
     factoryProgramSelector.setTitle ("Factory preset");
-    factoryProgramSelector.setTooltip ("Load a factory Stratocaster or Telecaster rig");
+    factoryProgramSelector.setTooltip ("Load a factory electric guitar rig");
     factoryProgramSelector.setWantsKeyboardFocus (true);
     factoryProgramSelector.onChange = [this]
     {
@@ -1101,6 +1257,18 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     addAndMakeVisible (factoryProgramSelector);
 
     addAndMakeVisible (statusDisplay);
+
+    playTabButton.setComponentID ("playTab");
+    playTabButton.setWantsKeyboardFocus (true);
+    playTabButton.setTooltip ("Show fretboard, guitar controls, and performance articulations");
+    playTabButton.onClick = [this] { setActiveTab (ActiveTab::play); };
+    addAndMakeVisible (playTabButton);
+
+    ampTabButton.setComponentID ("ampTab");
+    ampTabButton.setWantsKeyboardFocus (true);
+    ampTabButton.setTooltip ("Show amplifier models, speaker cabinets, and studio microphones");
+    ampTabButton.onClick = [this] { setActiveTab (ActiveTab::amp); };
+    addAndMakeVisible (ampTabButton);
 
     fingerBendButton.setClickingTogglesState (true);
     fingerBendButton.setWantsKeyboardFocus (true);
@@ -1131,8 +1299,8 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
         juce::AlertWindow::showMessageBoxAsync (
             juce::MessageBoxIconType::InfoIcon,
             "Electry " ELECTRY_BUILD_IDENTITY,
-            "Physically modeled Stratocaster & Telecaster with ProtocodusDSP "
-            "tube amplifier, cabinet, dual microphone and room simulator.\n\n"
+            "Physically modeled S-Style & T-Style electric guitar with "
+            "ProtocodusDSP tube amplifiers, speaker cabinets, dual microphones, and studio room.\n\n"
             "Protocodus (protocodus.com)",
             "OK", this);
     };
@@ -1146,6 +1314,7 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
         electryProcessor.triggerKeyswitch (note, false);
     };
     addAndMakeVisible (fretboardDisplay);
+    addAndMakeVisible (micView);
 
     // Articulation & stroke panel
     strokeStrip.setComponentID ("strokeStrip");
@@ -1195,9 +1364,18 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
         soloButtons[static_cast<std::size_t> (s)] = std::move (b);
     }
 
+    timingSyncButton.setComponentID (electry::parameters::timingSync);
+    timingSyncButton.setClickingTogglesState (true);
+    timingSyncButton.setWantsKeyboardFocus (true);
+    timingSyncButton.setTooltip ("Toggle Free multiplier (0.5x-2.0x) vs Tempo Sync (1/32-1/4) articulation timing");
+    addAndMakeVisible (timingSyncButton);
+    timingSyncAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::timingSync, timingSyncButton);
+    attachSlider (articulationTimingKnob, electry::parameters::articulationTiming, 0.78f);
+
     // Guitar & pickup strips
     guitarStrip.setComponentID (electry::parameters::guitar);
-    guitarStrip.setTooltipText ("Switch between Vintage Stratocaster and Telecaster models");
+    guitarStrip.setTooltipText ("Switch between S-Style and T-Style electric guitar models");
     addAndMakeVisible (guitarStrip);
     guitarAttachment = std::make_unique<juce::ParameterAttachment> (
         *processor.parameters.getParameter (electry::parameters::guitar),
@@ -1208,7 +1386,7 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     };
 
     stratPickupStrip.setComponentID (electry::parameters::pickupSelector);
-    stratPickupStrip.setTooltipText ("Stratocaster 5-way pickup selector switch");
+    stratPickupStrip.setTooltipText ("S-Style 5-way pickup selector switch");
     addAndMakeVisible (stratPickupStrip);
     stratPickupAttachment = std::make_unique<juce::ParameterAttachment> (
         *processor.parameters.getParameter (electry::parameters::pickupSelector),
@@ -1219,7 +1397,7 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     };
 
     telePickupStrip.setComponentID (electry::parameters::telePickup);
-    telePickupStrip.setTooltipText ("Telecaster 3-way pickup selector switch");
+    telePickupStrip.setTooltipText ("T-Style 3-way pickup selector switch");
     addAndMakeVisible (telePickupStrip);
     telePickupAttachment = std::make_unique<juce::ParameterAttachment> (
         *processor.parameters.getParameter (electry::parameters::telePickup),
@@ -1242,7 +1420,7 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     ampEnableButton.setComponentID (electry::parameters::ampEnabled);
     ampEnableButton.setClickingTogglesState (true);
     ampEnableButton.setWantsKeyboardFocus (true);
-    ampEnableButton.setTooltip ("Bypass or engage the Hot Rod tube amplifier");
+    ampEnableButton.setTooltip ("Bypass or engage the tube amplifier");
     addAndMakeVisible (ampEnableButton);
     ampEnableAttachment = std::make_unique<ButtonAttachment> (
         processor.parameters, electry::parameters::ampEnabled, ampEnableButton);
@@ -1254,6 +1432,17 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     addAndMakeVisible (cabinetEnableButton);
     cabinetEnableAttachment = std::make_unique<ButtonAttachment> (
         processor.parameters, electry::parameters::cabinetEnabled, cabinetEnableButton);
+
+    ampModelStrip.setComponentID (electry::parameters::ampModel);
+    ampModelStrip.setTooltipText ("Select American, British, or California tube amplifier circuit");
+    addAndMakeVisible (ampModelStrip);
+    ampModelAttachment = std::make_unique<juce::ParameterAttachment> (
+        *processor.parameters.getParameter (electry::parameters::ampModel),
+        [this] (float v) { ampModelStrip.setSelectedIndex (juce::roundToInt (v)); });
+    ampModelStrip.onChoice = [this] (int idx)
+    {
+        ampModelAttachment->setValueAsCompleteGesture (static_cast<float> (idx));
+    };
 
     ampChannelStrip.setComponentID (electry::parameters::ampChannel);
     ampChannelStrip.setTooltipText ("Select Clean, Overdrive, or Distortion preamp channel");
@@ -1267,7 +1456,7 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     };
 
     cabinetStrip.setComponentID (electry::parameters::cabinet);
-    cabinetStrip.setTooltipText ("Choose speaker cabinet: 1x12 Open Combo, 4x12 Classic, or 4x12 Modern");
+    cabinetStrip.setTooltipText ("Choose speaker cabinet: 1x12 Open, 4x12 T, or 4x12 V");
     addAndMakeVisible (cabinetStrip);
     cabinetAttachment = std::make_unique<juce::ParameterAttachment> (
         *processor.parameters.getParameter (electry::parameters::cabinet),
@@ -1355,13 +1544,59 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     guitarAttachment->sendInitialUpdate();
     stratPickupAttachment->sendInitialUpdate();
     telePickupAttachment->sendInitialUpdate();
+    ampModelAttachment->sendInitialUpdate();
     ampChannelAttachment->sendInitialUpdate();
     cabinetAttachment->sendInitialUpdate();
 
     setSize (editorWidth, editorHeight);
+    updateTabVisibility();
     resized();
     syncUiState();
     startTimerHz (timerHz);
+}
+
+void ElectryAudioProcessorEditor::setActiveTab (ActiveTab tab)
+{
+    if (activeTab == tab)
+        return;
+    activeTab = tab;
+    updateTabVisibility();
+    resized();
+    repaint();
+}
+
+void ElectryAudioProcessorEditor::updateTabVisibility()
+{
+    const bool playVisible = activeTab == ActiveTab::play;
+    playTabButton.setColour (juce::TextButton::buttonColourId,
+                             playVisible ? colours::accentDark : colours::panel);
+    ampTabButton.setColour (juce::TextButton::buttonColourId,
+                            playVisible ? colours::panel : colours::accentDark);
+    playTabButton.setColour (juce::TextButton::textColourOffId,
+                             playVisible ? colours::text : colours::dimText);
+    ampTabButton.setColour (juce::TextButton::textColourOffId,
+                            playVisible ? colours::dimText : colours::text);
+
+    for (auto* c : std::initializer_list<juce::Component*> {
+            &fretboardDisplay, &strokeStrip, &dampButton, &articulationStrip,
+            &timingSyncButton, &articulationTimingKnob,
+            &guitarStrip, &stratPickupStrip, &telePickupStrip,
+            &volumeKnob, &toneNeckKnob, &toneMiddleKnob, &pickPositionKnob,
+            &pickKnob, &strumKnob, &releaseNoiseKnob, &playerNoiseKnob })
+        c->setVisible (playVisible);
+    for (auto& b : soloButtons)
+        b->setVisible (playVisible);
+
+    for (auto* c : std::initializer_list<juce::Component*> {
+            &micView, &ampEnableButton, &cabinetEnableButton, &ampModelStrip, &ampChannelStrip, &cabinetStrip,
+            &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
+            &ampPresenceKnob, &ampMasterKnob, &outputKnob,
+            &micLeftButton, &micLeftPhaseButton, &micLeftTypeBox,
+            &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob, &micLeftPanKnob, &micLeftVolKnob,
+            &micRightButton, &micRightPhaseButton, &micRightTypeBox,
+            &micRightPosKnob, &micRightDistKnob, &micRightAngleKnob, &micRightPanKnob, &micRightVolKnob,
+            &roomKnob })
+        c->setVisible (! playVisible);
 }
 
 ElectryAudioProcessorEditor::~ElectryAudioProcessorEditor()
@@ -1404,25 +1639,58 @@ void ElectryAudioProcessorEditor::syncUiState()
         electry::parameters::ampEnabled)->load (std::memory_order_relaxed) >= 0.5f;
     const bool cabOn = electryProcessor.parameters.getRawParameterValue (
         electry::parameters::cabinetEnabled)->load (std::memory_order_relaxed) >= 0.5f;
+    const bool syncOn = electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::timingSync)->load (std::memory_order_relaxed) >= 0.5f;
+    timingSyncButton.setButtonText (syncOn ? "SYNC ON" : "FREE");
+    articulationTimingKnob.slider.updateText();
+
     ampEnableButton.setButtonText (ampOn ? "AMP ON" : "AMP OFF");
     cabinetEnableButton.setButtonText (cabOn ? "CAB ON" : "CAB OFF");
+    ampModelStrip.setEnabledState (ampOn);
     ampChannelStrip.setEnabledState (ampOn);
     cabinetStrip.setEnabledState (cabOn);
     for (auto* k : { &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
                      &ampPresenceKnob, &ampMasterKnob })
         k->setEnabled (ampOn);
-    for (auto* k : { &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob,
-                     &micLeftPanKnob, &micLeftVolKnob,
-                     &micRightPosKnob, &micRightDistKnob, &micRightAngleKnob,
-                     &micRightPanKnob, &micRightVolKnob,
-                     &roomKnob })
-        k->setEnabled (cabOn);
+
+    const bool leftOn = cabOn && (electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::micLeftEnabled)->load (std::memory_order_relaxed) >= 0.5f);
+    const bool rightOn = cabOn && (electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::micRightEnabled)->load (std::memory_order_relaxed) >= 0.5f);
+
     micLeftButton.setEnabled (cabOn);
-    micLeftPhaseButton.setEnabled (cabOn);
-    micLeftTypeBox.setEnabled (cabOn);
+    micLeftPhaseButton.setEnabled (leftOn);
+    micLeftTypeBox.setEnabled (leftOn);
+    for (auto* k : { &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob,
+                     &micLeftPanKnob, &micLeftVolKnob })
+        k->setEnabled (leftOn);
+
     micRightButton.setEnabled (cabOn);
-    micRightPhaseButton.setEnabled (cabOn);
-    micRightTypeBox.setEnabled (cabOn);
+    micRightPhaseButton.setEnabled (rightOn);
+    micRightTypeBox.setEnabled (rightOn);
+    for (auto* k : { &micRightPosKnob, &micRightDistKnob, &micRightAngleKnob,
+                     &micRightPanKnob, &micRightVolKnob })
+        k->setEnabled (rightOn);
+
+    roomKnob.setEnabled (cabOn);
+
+    const int cabIdx = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::cabinet)->load (std::memory_order_relaxed));
+    micView.updateState (
+        cabIdx, cabOn,
+        { leftOn, rightOn },
+        {
+            electryProcessor.parameters.getRawParameterValue (electry::parameters::micLeftPosition)->load (std::memory_order_relaxed),
+            electryProcessor.parameters.getRawParameterValue (electry::parameters::micRightPosition)->load (std::memory_order_relaxed)
+        },
+        {
+            electryProcessor.parameters.getRawParameterValue (electry::parameters::micLeftDistance)->load (std::memory_order_relaxed),
+            electryProcessor.parameters.getRawParameterValue (electry::parameters::micRightDistance)->load (std::memory_order_relaxed)
+        },
+        {
+            electryProcessor.parameters.getRawParameterValue (electry::parameters::micLeftAngle)->load (std::memory_order_relaxed),
+            electryProcessor.parameters.getRawParameterValue (electry::parameters::micRightAngle)->load (std::memory_order_relaxed)
+        });
 
     const int strokeIdx = electryProcessor.getCurrentStrokeIndex();
     const int artIdx = electryProcessor.getCurrentArticulationIndex();
@@ -1442,6 +1710,8 @@ void ElectryAudioProcessorEditor::syncUiState()
               electry::parameters::telePickup)->load (std::memory_order_relaxed)))
         : juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
               electry::parameters::pickupSelector)->load (std::memory_order_relaxed));
+    const int ampModelRaw = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::ampModel)->load (std::memory_order_relaxed));
     const int chanRaw = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
         electry::parameters::ampChannel)->load (std::memory_order_relaxed));
 
@@ -1450,7 +1720,7 @@ void ElectryAudioProcessorEditor::syncUiState()
         isTele ? (pickupRaw == 0 ? 0 : (pickupRaw == 1 ? 5 : 4)) : pickupRaw,
         true);
 
-    statusDisplay.setStatus (isTele, pickupRaw, ampOn, chanRaw,
+    statusDisplay.setStatus (isTele, pickupRaw, ampOn, ampModelRaw, chanRaw, cabOn, cabIdx,
                              electryProcessor.getActiveVoiceCount(),
                              electryProcessor.getSympatheticStringCount(),
                              electryProcessor.isEngineReady(),
@@ -1471,14 +1741,22 @@ void ElectryAudioProcessorEditor::paint (juce::Graphics& graphics)
 {
     graphics.fillAll (colours::background);
 
-    drawPanelBox (graphics, articulationBounds, "PERFORMANCE & SOLOS");
-    drawPanelBox (graphics, guitarBounds, "GUITAR & HANDS");
-    drawPanelBox (graphics, ampBounds, "AMPLIFIER & CABINET");
-    drawPanelBox (graphics, micLeftBounds, "LEFT MICROPHONE");
-    drawPanelBox (graphics, micRightBounds, "RIGHT MICROPHONE");
-    drawPanelBox (graphics, roomBounds, "ROOM");
+    if (activeTab == ActiveTab::play)
+    {
+        drawPanelBox (graphics, articulationBounds, "PERFORMANCE & SOLOS");
+        drawPanelBox (graphics, guitarBounds, "GUITAR & HANDS");
+    }
+    else
+    {
+        drawPanelBox (graphics, ampBounds, "AMPLIFIER & CABINET");
+        drawPanelBox (graphics, micViewBounds, "STAGE & MICROPHONES");
+        drawPanelBox (graphics, roomBounds, "ROOM");
+        drawPanelBox (graphics, micLeftBounds, "LEFT MICROPHONE");
+        drawPanelBox (graphics, micRightBounds, "RIGHT MICROPHONE");
+    }
 
-    auto legend = juce::Rectangle<int> (16, 738, editorWidth - 32, 20);
+    const int legendY = juce::jmax (56, keyboard.getY() - 22);
+    auto legend = juce::Rectangle<int> (16, legendY, editorWidth - 32, 20);
     const auto item = [&] (const char* label, const char* range, juce::Colour c)
     {
         graphics.setColour (c);
@@ -1505,100 +1783,124 @@ void ElectryAudioProcessorEditor::resized()
 
     // Header
     auto header = area.removeFromTop (38);
-    logoLabel.setBounds (header.removeFromLeft (108));
-    editionLabel.setBounds (header.removeFromLeft (106));
+    logoLabel.setBounds (header.removeFromLeft (98));
+    editionLabel.setBounds (header.removeFromLeft (56));
+    header.removeFromLeft (6);
+    factoryProgramSelector.setBounds (header.removeFromLeft (180).reduced (0, 5));
     header.removeFromLeft (8);
-    factoryProgramSelector.setBounds (header.removeFromLeft (190).reduced (0, 5));
-    header.removeFromLeft (10);
-    statusDisplay.setBounds (header.removeFromLeft (310).reduced (0, 5));
-    header.removeFromLeft (10);
-    aboutButton.setBounds (header.removeFromRight (66).reduced (0, 5));
+    aboutButton.setBounds (header.removeFromRight (58).reduced (0, 5));
+    header.removeFromRight (5);
+    panicButton.setBounds (header.removeFromRight (58).reduced (0, 5));
     header.removeFromRight (6);
-    panicButton.setBounds (header.removeFromRight (66).reduced (0, 5));
+    lookaheadButton.setBounds (header.removeFromRight (88).reduced (0, 5));
+    header.removeFromRight (5);
+    fingerBendButton.setBounds (header.removeFromRight (96).reduced (0, 5));
     header.removeFromRight (8);
-    lookaheadButton.setBounds (header.removeFromRight (96).reduced (0, 5));
-    header.removeFromRight (6);
-    fingerBendButton.setBounds (header.removeFromRight (106).reduced (0, 5));
+    ampTabButton.setBounds (header.removeFromRight (88).reduced (0, 5));
+    header.removeFromRight (4);
+    playTabButton.setBounds (header.removeFromRight (60).reduced (0, 5));
+    header.removeFromRight (8);
+    statusDisplay.setBounds (header.reduced (0, 5));
 
     area.removeFromTop (8);
+    keyboard.setBounds (area.removeFromBottom (130));
+    area.removeFromBottom (22); // Dynamic legend strip at keyboard.getY() - 22
+    area.removeFromBottom (6);
 
-    // Fretboard
-    fretboardDisplay.setBounds (area.removeFromTop (132));
-    area.removeFromTop (8);
+    auto playArea = area;
+    auto ampArea = area;
 
-    // Band 1: Performance + Guitar
-    auto band1 = area.removeFromTop (202);
-    articulationBounds = band1.removeFromLeft (448);
-    band1.removeFromLeft (10);
-    guitarBounds = band1;
+    // PLAY tab layout
+    fretboardDisplay.setBounds (playArea.removeFromTop (164));
+    playArea.removeFromTop (10);
 
+    articulationBounds = playArea.removeFromTop (242);
     {
         auto inner = articulationBounds.reduced (10, 6);
         inner.removeFromTop (22);
-        auto topRow = inner.removeFromTop (40);
-        dampButton.setBounds (topRow.removeFromRight (72).withTrimmedTop (15));
-        topRow.removeFromRight (6);
+        auto timingCol = inner.removeFromRight (168);
+        inner.removeFromRight (16);
+        timingSyncButton.setBounds (timingCol.removeFromTop (28));
+        timingCol.removeFromTop (8);
+        layoutKnobRow (timingCol, { &articulationTimingKnob }, 0, 88, 128);
+
+        auto topRow = inner.removeFromTop (44);
+        dampButton.setBounds (topRow.removeFromRight (84).withTrimmedTop (15));
+        topRow.removeFromRight (8);
         strokeStrip.setBounds (topRow);
-        inner.removeFromTop (6);
-        articulationStrip.setBounds (inner.removeFromTop (76));
-        inner.removeFromTop (6);
-        auto soloRow = inner.removeFromTop (28);
-        const int soloW = (soloRow.getWidth() - 5 * 4) / 6;
+        inner.removeFromTop (8);
+        articulationStrip.setBounds (inner.removeFromTop (96));
+        inner.removeFromTop (8);
+        auto soloRow = inner.removeFromTop (30);
+        const int soloW = (soloRow.getWidth() - 5 * 6) / 6;
         for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)
             soloButtons[static_cast<std::size_t> (s)]->setBounds (
-                soloRow.getX() + s * (soloW + 4), soloRow.getY(), soloW, soloRow.getHeight());
+                soloRow.getX() + s * (soloW + 6), soloRow.getY(), soloW, soloRow.getHeight());
     }
 
+    playArea.removeFromTop (10);
+    guitarBounds = playArea;
     {
         auto inner = guitarBounds.reduced (10, 6);
         inner.removeFromTop (22);
-        auto stripRow = inner.removeFromTop (42);
-        guitarStrip.setBounds (stripRow.removeFromLeft (126));
-        stripRow.removeFromLeft (10);
-        stratPickupStrip.setBounds (stripRow.removeFromLeft (310));
-        stripRow.removeFromLeft (10);
-        telePickupStrip.setBounds (stripRow);
-        inner.removeFromTop (8);
+        auto stripRow = inner.removeFromTop (44);
+        guitarStrip.setBounds (stripRow.removeFromLeft (144));
+        stripRow.removeFromLeft (12);
+        stratPickupStrip.setBounds (stripRow.removeFromLeft (340));
+        stripRow.removeFromLeft (12);
+        telePickupStrip.setBounds (stripRow.removeFromLeft (220));
+        inner.removeFromTop (12);
         layoutKnobRow (inner, {
             &volumeKnob, &toneNeckKnob, &toneMiddleKnob, &pickPositionKnob,
             &pickKnob, &strumKnob, &releaseNoiseKnob, &playerNoiseKnob
-        }, 4, 64, 84);
+        }, 12, 82, 114);
     }
 
-    area.removeFromTop (8);
-
-    // Band 2a: Amp & Cabinet
-    ampBounds = area.removeFromTop (152);
+    // AMP & MICS tab layout
+    ampBounds = ampArea.removeFromTop (228);
     {
         auto inner = ampBounds.reduced (10, 6);
         inner.removeFromTop (22);
-        auto leftCol = inner.removeFromLeft (338);
-        auto topLeft = leftCol.removeFromTop (44);
-        ampEnableButton.setBounds (topLeft.removeFromLeft (92).withTrimmedTop (15));
-        topLeft.removeFromLeft (8);
-        ampChannelStrip.setBounds (topLeft);
+        auto leftCol = inner.removeFromLeft (468);
+        auto modelRow = leftCol.removeFromTop (44);
+        ampEnableButton.setBounds (modelRow.removeFromLeft (92).withTrimmedTop (15));
+        modelRow.removeFromLeft (8);
+        ampModelStrip.setBounds (modelRow);
+        leftCol.removeFromTop (8);
+        ampChannelStrip.setBounds (leftCol.removeFromTop (44));
         leftCol.removeFromTop (8);
         auto cabRow = leftCol.removeFromTop (44);
         cabinetEnableButton.setBounds (cabRow.removeFromLeft (92).withTrimmedTop (15));
         cabRow.removeFromLeft (8);
         cabinetStrip.setBounds (cabRow);
 
-        inner.removeFromLeft (14);
+        inner.removeFromLeft (18);
         layoutKnobRow (inner, {
             &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
             &ampPresenceKnob, &ampMasterKnob, &outputKnob
-        }, 10, 74, 102);
+        }, 10, 74, 98);
     }
 
-    area.removeFromTop (8);
+    ampArea.removeFromTop (8);
+    auto midRow = ampArea.removeFromTop (216);
+    roomBounds = midRow.removeFromRight (196);
+    midRow.removeFromRight (10);
+    micViewBounds = midRow;
+    {
+        auto inner = micViewBounds.reduced (10, 6);
+        inner.removeFromTop (24);
+        micView.setBounds (inner);
+    }
+    {
+        auto inner = roomBounds.reduced (10, 6);
+        inner.removeFromTop (24);
+        layoutKnobRow (inner, { &roomKnob }, 0, 88, 128);
+    }
 
-    // Band 2b: Dual Mics & Room
-    auto band2b = area.removeFromTop (170);
-    micLeftBounds = band2b.removeFromLeft (484);
-    band2b.removeFromLeft (10);
-    micRightBounds = band2b.removeFromLeft (484);
-    band2b.removeFromLeft (10);
-    roomBounds = band2b;
+    ampArea.removeFromTop (8);
+    micLeftBounds = ampArea.removeFromLeft ((ampArea.getWidth() - 10) / 2);
+    ampArea.removeFromLeft (10);
+    micRightBounds = ampArea;
 
     const auto layoutMic = [] (juce::Rectangle<int> box, ElectryTextButton& onBtn,
                                ElectryTextButton& phaseBtn, juce::ComboBox& typeBox,
@@ -1607,26 +1909,17 @@ void ElectryAudioProcessorEditor::resized()
     {
         auto inner = box.reduced (10, 6);
         inner.removeFromTop (22);
-        auto top = inner.removeFromTop (24);
-        onBtn.setBounds (top.removeFromLeft (58));
+        auto top = inner.removeFromTop (26);
+        onBtn.setBounds (top.removeFromLeft (62));
         top.removeFromLeft (6);
-        phaseBtn.setBounds (top.removeFromLeft (40));
+        phaseBtn.setBounds (top.removeFromLeft (42));
         top.removeFromLeft (8);
         typeBox.setBounds (top);
-        inner.removeFromTop (4);
-        layoutKnobRow (inner, { &posK, &distK, &angleK, &panK, &volK }, 6, 70, 88);
+        inner.removeFromTop (8);
+        layoutKnobRow (inner, { &posK, &distK, &angleK, &panK, &volK }, 10, 76, 102);
     };
     layoutMic (micLeftBounds, micLeftButton, micLeftPhaseButton, micLeftTypeBox,
                micLeftPosKnob, micLeftDistKnob, micLeftAngleKnob, micLeftPanKnob, micLeftVolKnob);
     layoutMic (micRightBounds, micRightButton, micRightPhaseButton, micRightTypeBox,
                micRightPosKnob, micRightDistKnob, micRightAngleKnob, micRightPanKnob, micRightVolKnob);
-
-    {
-        auto inner = roomBounds.reduced (10, 6);
-        inner.removeFromTop (24);
-        layoutKnobRow (inner, { &roomKnob }, 0, 88, 120);
-    }
-
-    area.removeFromTop (24); // Legend strip
-    keyboard.setBounds (area);
 }

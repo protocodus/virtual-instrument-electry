@@ -8,11 +8,12 @@
 namespace electry
 {
 
-// The guitar's amp settings: Hot Rod controls, cabinet, dual microphones, and room.
+// The guitar's amp settings: amp circuit model, controls, cabinet, dual microphones, and room.
 struct AmpSettings
 {
     bool on = false;
     bool cabinetOn = false;
+    protocodus::dsp::rigs::Amp amp = protocodus::dsp::rigs::Amp::HotRod;
     protocodus::dsp::rigs::AmpControls controls {};
     protocodus::dsp::rigs::Cabinet cabinet = protocodus::dsp::rigs::Cabinet::OpenCombo;
     std::array<protocodus::dsp::rigs::MicPlacement, 2> mics {{
@@ -34,6 +35,7 @@ public:
     void setSettings(const AmpSettings& settings) noexcept;
     void process(const float* jack, float* left, float* right, int samples) noexcept;
     bool engaged() const noexcept { return stage && stage->Engaged(); }
+    int delaySamples() const noexcept { return stage ? stage->DelaySamples() : 0; }
 
     static constexpr double kJackVoltsPerPascal = 0.0216;
     static constexpr double kAmpVoltsPerJackVolt = 0.234;

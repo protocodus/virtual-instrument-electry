@@ -103,7 +103,7 @@ public:
     static constexpr double toneFarads = 0.1e-6;
     // Voiced within the reported range: 3 m of cable at about 100 pF/m.
     // Lemme gives 300 to 1000 pF for ordinary guitar cables.
-    static constexpr double cableFarads = 300e-12;
+    static constexpr double cableFarads = 470e-12;
 
     // The Telecaster's coils: Fender's Pure Vintage '52 Telecaster set
     // (product listing 0992119000), Alnico 3, enamel wire, flush poles. The

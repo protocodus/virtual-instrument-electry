@@ -34,7 +34,7 @@ struct ParameterExpectation
     float tolerance;
 };
 
-constexpr std::array<ParameterExpectation, 41> expectedParameters {{
+constexpr std::array<ParameterExpectation, 44> expectedParameters {{
     { electry::parameters::guitar,           0.0f,   1.0e-5f },
     { electry::parameters::pickupSelector,   4.0f,   1.0e-5f },
     { electry::parameters::telePickup,       0.0f,   1.0e-5f },
@@ -46,11 +46,14 @@ constexpr std::array<ParameterExpectation, 41> expectedParameters {{
     { electry::parameters::strum,            8.0f,   1.0e-4f },
     { electry::parameters::releaseNoise,     0.5f,   1.0e-5f },
     { electry::parameters::playerNoise,      0.0f,   1.0e-5f },
+    { electry::parameters::timingSync,       0.0f,   1.0e-5f },
+    { electry::parameters::articulationTiming, 0.5f, 1.0e-5f },
     { electry::parameters::fingerBend,       0.0f,   1.0e-5f },
     { electry::parameters::lookahead,        0.0f,   1.0e-5f },
     { electry::parameters::output,           0.0f,   1.0e-5f },
     { electry::parameters::ampEnabled,       0.0f,   1.0e-5f },
     { electry::parameters::cabinetEnabled,   0.0f,   1.0e-5f },
+    { electry::parameters::ampModel,         0.0f,   1.0e-5f },
     { electry::parameters::ampChannel,       0.0f,   1.0e-5f },
     { electry::parameters::ampGain,          0.5f,   1.0e-5f },
     { electry::parameters::ampBass,          0.5f,   1.0e-5f },
@@ -162,7 +165,7 @@ void testParameterLayoutAndDefaults()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
     expect (p->getParameters().size() == static_cast<int> (expectedParameters.size()),
-            "processor does not expose exact 41 APVTS parameters");
+            "processor does not expose exact 44 APVTS parameters");
 
     std::set<std::string> uniqueIds;
     for (std::size_t i = 0; i < expectedParameters.size(); ++i)
@@ -190,35 +193,43 @@ void testParameterLayoutAndDefaults()
 void testFactoryProgramsAndFormatting()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
-    expect (p->getNumPrograms() == 14, "expected 14 factory programs");
+    expect (p->getNumPrograms() == 18, "expected 18 factory programs");
 
-    p->setCurrentProgram (6); // Tele Twang
+    p->setCurrentProgram (6); // T-Style Twang
     expect (parameterValue (*p, electry::parameters::guitar) > 0.5f
                 && parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
                 && parameterValue (*p, electry::parameters::cabinetEnabled) > 0.5f,
-            "Tele Twang did not switch to amped Telecaster");
+            "T-Style Twang did not switch to amped T-Style guitar");
 
     p->setCurrentProgram (9); // Lead Stack
     expect (parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
+                && std::abs (parameterValue (*p, electry::parameters::ampModel) - 2.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::ampChannel) - 2.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::cabinet) - 2.0f) < 1e-4f,
-            "Lead Stack did not configure Distortion + 4x12 Modern");
+            "Lead Stack did not configure California + Distortion + 4x12 V");
 
     p->setCurrentProgram (12); // Gentle Overdrive
     expect (parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
+                && std::abs (parameterValue (*p, electry::parameters::ampModel) - 1.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::ampChannel) - 1.0f) < 1e-4f,
-            "Gentle Overdrive did not configure Overdrive channel");
+            "Gentle Overdrive did not configure British Overdrive channel");
 
     p->setCurrentProgram (13); // Metal Stack
     expect (parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
+                && std::abs (parameterValue (*p, electry::parameters::ampModel) - 2.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::ampChannel) - 2.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::cabinet) - 2.0f) < 1e-4f,
-            "Metal Stack did not configure Distortion + 4x12 Modern");
+            "Metal Stack did not configure California + Distortion + 4x12 V");
+
+    p->setCurrentProgram (17); // Synced Funk Rhythm
+    expect (parameterValue (*p, electry::parameters::timingSync) > 0.5f
+                && std::abs (parameterValue (*p, electry::parameters::articulationTiming) - 0.25f) < 1e-4f,
+            "Synced Funk Rhythm did not enable Tempo Sync 1/16");
 
     p->setCurrentProgram (0); // Init
     expect (parameterValue (*p, electry::parameters::ampEnabled) < 0.5f
                 && parameterValue (*p, electry::parameters::guitar) < 0.5f,
-            "Init did not reset to DI Stratocaster");
+            "Init did not reset to DI S-Style");
 
     const auto checkText = [&] (const char* id, float val, const char* expected) {
         auto* param = p->parameters.getParameter (id);
@@ -228,8 +239,22 @@ void testFactoryProgramsAndFormatting()
         expect (std::abs (roundTripped - val) < 0.25f,
                 std::string ("text parse mismatch for ") + id);
     };
-    checkText (electry::parameters::guitar, 0.0f, "Strat");
-    checkText (electry::parameters::guitar, 1.0f, "Tele");
+    checkText (electry::parameters::guitar, 0.0f, "S-Style");
+    checkText (electry::parameters::guitar, 1.0f, "T-Style");
+    checkText (electry::parameters::ampModel, 0.0f, "American");
+    checkText (electry::parameters::ampModel, 1.0f, "British");
+    checkText (electry::parameters::ampModel, 2.0f, "California");
+    checkText (electry::parameters::cabinet, 0.0f, "1x12 Open");
+    checkText (electry::parameters::cabinet, 1.0f, "4x12 T");
+    checkText (electry::parameters::cabinet, 2.0f, "4x12 V");
+    checkText (electry::parameters::micLeftType, 8.0f, "Large Dynamic");
+    checkText (electry::parameters::micLeftType, 9.0f, "FET Condenser");
+    setParameterValue (*p, electry::parameters::timingSync, 0.0f);
+    checkText (electry::parameters::articulationTiming, 0.5f, "1.00x");
+    setParameterValue (*p, electry::parameters::timingSync, 1.0f);
+    checkText (electry::parameters::articulationTiming, 0.25f, "1/16");
+    checkText (electry::parameters::articulationTiming, 0.75f, "1/8");
+    setParameterValue (*p, electry::parameters::timingSync, 0.0f);
     checkText (electry::parameters::volume, 1.0f, "10.0");
     checkText (electry::parameters::pickPosition, 109.0f, "109 mm");
     checkText (electry::parameters::strum, 8.0f, "8.0 ms");
@@ -377,22 +402,57 @@ void testEditorRenderingAndSnapshot()
             expect (editor->getLocalBounds().contains (child->getBounds()),
                     "child escaped editor bounds: " + child->getName().toStdString());
     }
-    expect (knobs.size() == 26u, "expected 26 knob controls, got " + std::to_string (knobs.size()));
+    expect (knobs.size() == 27u, "expected 27 knob controls, got " + std::to_string (knobs.size()));
 
-    for (std::size_t i = 0; i < knobs.size(); ++i)
+    const auto checkTabKnobs = [&] (const char* tabName)
     {
-        auto* k = knobs[i];
-        expect (k->getWidth() >= 60 && k->getHeight() >= 96,
-                "knob below minimum readable bounds: " + k->getName().toStdString());
-        auto* param = p->parameters.getParameter (k->getComponentID());
-        auto acc = k->slider.createAccessibilityHandler();
-        expect (param != nullptr && acc != nullptr && k->slider.getWantsKeyboardFocus()
-                    && k->slider.getTooltip().contains ("Double-click to reset to its default"),
-                "knob accessibility contract incomplete: " + k->getName().toStdString());
-        for (std::size_t j = i + 1; j < knobs.size(); ++j)
-            expect (! k->getBounds().intersects (knobs[j]->getBounds()),
-                    "overlapping knobs: " + k->getName().toStdString()
-                        + " and " + knobs[j]->getName().toStdString());
+        for (std::size_t i = 0; i < knobs.size(); ++i)
+        {
+            auto* k = knobs[i];
+            if (! k->isVisible())
+                continue;
+            expect (editor->getLocalBounds().contains (k->getBounds()),
+                    std::string (tabName) + " knob outside editor bounds: " + k->getName().toStdString());
+            expect (k->getWidth() >= 60 && k->getHeight() >= 96,
+                    std::string (tabName) + " knob below minimum readable bounds: " + k->getName().toStdString());
+            auto* param = p->parameters.getParameter (k->getComponentID());
+            auto acc = k->slider.createAccessibilityHandler();
+            expect (param != nullptr && acc != nullptr && k->slider.getWantsKeyboardFocus()
+                        && k->slider.getTooltip().contains ("Double-click to reset to its default"),
+                    "knob accessibility contract incomplete: " + k->getName().toStdString());
+            for (std::size_t j = i + 1; j < knobs.size(); ++j)
+                if (knobs[j]->isVisible())
+                    expect (! k->getBounds().intersects (knobs[j]->getBounds()),
+                            std::string (tabName) + " overlapping knobs: " + k->getName().toStdString()
+                                + " and " + knobs[j]->getName().toStdString());
+        }
+    };
+
+    checkTabKnobs ("PLAY");
+
+    // Verify AMP & MICS tab switches cleanly without overlap or blank frames.
+    juce::Button* playTab = nullptr;
+    juce::Button* ampTab = nullptr;
+    for (auto* child : editor->getChildren())
+        if (auto* btn = dynamic_cast<juce::Button*> (child))
+        {
+            if (btn->getComponentID() == "playTab") playTab = btn;
+            else if (btn->getComponentID() == "ampTab") ampTab = btn;
+        }
+    expect (playTab != nullptr && ampTab != nullptr, "missing PLAY / AMP & MICS tab buttons");
+    if (ampTab != nullptr)
+    {
+        ampTab->triggerClick();
+        checkTabKnobs ("AMP & MICS");
+        const auto ampSnap = renderEditorSnapshot (*editor);
+        int ampLit = 0;
+        for (int y = 0; y < ampSnap.getHeight(); y += 8)
+            for (int x = 0; x < ampSnap.getWidth(); x += 8)
+                if (ampSnap.getPixelAt (x, y).getPerceivedBrightness() > 0.05f)
+                    ++ampLit;
+        expect (ampLit > 100, "AMP & MICS editor snapshot appears blank");
+        if (playTab != nullptr)
+            playTab->triggerClick();
     }
 
     // Export screenshot of the coherent Crunch Room state when requested by
@@ -437,6 +497,6 @@ int main()
         std::cerr << failureCount << " Electry processor contract test(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "All Electry 3.0.0 processor contract tests passed\n";
+    std::cout << "All Electry 3.2.0 processor contract tests passed\n";
     return EXIT_SUCCESS;
 }

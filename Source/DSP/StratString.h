@@ -286,6 +286,7 @@ private:
     };
     static LoopTap loopTapAt(double position) noexcept;
     static void loopTapPair(double first, double second, LoopTap& a, LoopTap& b) noexcept;
+    static LoopTap pickupTapAt(double position, double halfApertureSamples, double maxPosition) noexcept;
 
     // One plane of the swing: its rails and its fret end's filter states.
     struct Plane
@@ -314,7 +315,7 @@ private:
     float readRight(const Plane& plane, const Tap& tap) const noexcept;
     float readRight(const Plane& plane, const LoopTap& tap) const noexcept;
     float readLeft(const Plane& plane, const Tap& tap) const noexcept;
-    void readPickupPair(const Tap& tap, float& towardPoles, float& alongTop) const noexcept;
+    void readPickupPair(const LoopTap& tap, float& towardPoles, float& alongTop) const noexcept;
     void clearLeft(int fromPosition, int toPosition) noexcept;
     void clearRight(int fromPosition, int toPosition) noexcept;
     void inject(Plane& plane, const Tap& at, float velocity) noexcept;
@@ -408,7 +409,7 @@ private:
     float allpassCoefficient = 0.0f;
 
     std::array<double, tapCount> tapMetres {};
-    std::array<Tap, tapCount> taps {};
+    std::array<LoopTap, tapCount> taps {};
 
     struct Damper
     {

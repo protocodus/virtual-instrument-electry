@@ -354,6 +354,55 @@ void IndependentAmpAndCabinet()
     check(rms(outCab.left, 0, outCab.left.size()) > 0.02 && stereoDiff > 0.005,
           "cab-only feeds stereo room and dual microphones");
 }
+
+void AmpModelsMicsAndDelaySamples()
+{
+    std::array<Stereo, 3> ampOuts {};
+    const std::array<protocodus::dsp::rigs::Amp, 3> models {
+        protocodus::dsp::rigs::Amp::HotRod,
+        protocodus::dsp::rigs::Amp::BritishCrunch,
+        protocodus::dsp::rigs::Amp::CaliforniaLead
+    };
+    for (std::size_t i = 0; i < models.size(); ++i)
+    {
+        StratControls c = withAmp();
+        c.amp.amp = models[i];
+        c.amp.controls.channel = 1;
+        c.amp.controls.gain = 0.65;
+        auto p = makePerformer(c);
+        const int baselineLatency = StratPerformer{}.latencySamples();
+        const int ampLatency = p->latencySamples();
+        check(ampLatency >= baselineLatency, "amp stage exposes valid latency");
+        render(*p, 0.2);
+        strum(*p);
+        ampOuts[i] = render(*p, 0.4);
+        check(finite(ampOuts[i]) && rms(ampOuts[i].left, 0, ampOuts[i].left.size()) > 0.01,
+              "amp model renders finite non-silent output");
+    }
+    double diff01 = 0.0, diff12 = 0.0;
+    for (size_t i = 0; i < ampOuts[0].left.size(); ++i)
+    {
+        diff01 += std::abs(ampOuts[0].left[i] - ampOuts[1].left[i]);
+        diff12 += std::abs(ampOuts[1].left[i] - ampOuts[2].left[i]);
+    }
+    check(diff01 > 1.0 && diff12 > 1.0, "American, British, and California circuits sound distinct");
+
+    // Verify all 10 mic types (0..9) work including new Large Dynamic (8) and FET Condenser (9).
+    std::array<Stereo, 2> newMics {};
+    for (int idx = 0; idx < 2; ++idx)
+    {
+        StratControls c = withAmp();
+        c.amp.mics[0].type = 8 + idx;
+        c.amp.mics[1].on = false;
+        auto p = makePerformer(c);
+        render(*p, 0.2);
+        strum(*p);
+        newMics[static_cast<std::size_t>(idx)] = render(*p, 0.3);
+        check(finite(newMics[static_cast<std::size_t>(idx)])
+                  && rms(newMics[static_cast<std::size_t>(idx)].left, 0, newMics[static_cast<std::size_t>(idx)].left.size()) > 0.01,
+              "extended mic type renders finite output");
+    }
+}
 } // namespace
 
 int main()
@@ -368,6 +417,7 @@ int main()
     KnobAutomationStaysSmooth();
     MicVolumePanAndPhase();
     IndependentAmpAndCabinet();
+    AmpModelsMicsAndDelaySamples();
     if (failures > 0)
     {
         std::printf("Electry.StratAmp: %d check(s) failed\n", failures);

@@ -71,7 +71,7 @@ std::vector<juce::AudioProcessorParameter*> findProductParameters (
     }
 
     expect (result.size() == Size,
-            "VST3 does not expose the exact unique 41-parameter Electry surface");
+            "VST3 does not expose the exact unique 44-parameter Electry surface");
     return result;
 }
 } // namespace
@@ -125,12 +125,12 @@ int main (int argc, char** argv)
                 && plugin->getTotalNumOutputChannels() == 2,
             "instantiated VST3 is not a zero-input, stereo instrument");
 
-    const std::array<juce::String, 41> expectedParameterNames {
-        "Guitar", "Strat pickup", "Tele pickup", "Volume",
+    const std::array<juce::String, 44> expectedParameterNames {
+        "Guitar", "S pickup", "T pickup", "Volume",
         "Tone neck", "Tone middle", "Pick position", "Pick",
-        "Strum", "Release noise", "Player feel", "Finger bend wheel",
-        "Lookahead", "Output level",
-        "Amp enabled", "Cabinet enabled", "Amp channel", "Gain", "Bass",
+        "Strum", "Release noise", "Player feel", "Timing sync", "Articulation timing",
+        "Finger bend wheel", "Lookahead", "Output level",
+        "Amp enabled", "Cabinet enabled", "Amp model", "Amp channel", "Gain", "Bass",
         "Middle", "Treble", "Presence", "Master",
         "Cabinet",
         "Mic L enabled", "Mic L type", "Mic L position", "Mic L distance", "Mic L angle",
@@ -143,7 +143,7 @@ int main (int argc, char** argv)
                                                           expectedParameterNames);
     if (productParameters.size() != expectedParameterNames.size())
         return 1;
-    constexpr std::size_t ampEnabledIndex = 14;
+    constexpr std::size_t ampEnabledIndex = 16;
     auto* const ampEnabled = productParameters[ampEnabledIndex];
     expect (ampEnabled->isDiscrete() && ampEnabled->getNumSteps() == 2
                 && ampEnabled->isAutomatable(),
@@ -155,13 +155,14 @@ int main (int argc, char** argv)
                 && ampEnabled->getText (1.0f, 128) == "On",
             "VST3 Amp enabled must name both toggle states");
 
-    expect (plugin->getNumPrograms() == 14,
-            "VST3 does not expose 14 factory programs");
-    const std::array<juce::String, 14> expectedPrograms {
-        "Init (Strat Neck)", "Bridge Twang", "Glassy Middle", "In Between",
-        "Quack Rhythm", "Neck Blues", "Tele Twang", "Clean Combo",
-        "Crunch Room", "Lead Stack", "Tele Clean Combo",
-        "Slow Strum", "Gentle Overdrive", "Metal Stack"
+    expect (plugin->getNumPrograms() == 18,
+            "VST3 does not expose 18 factory programs");
+    const std::array<juce::String, 18> expectedPrograms {
+        "Init (S-Style Neck)", "Bridge Twang", "Glassy Middle", "In Between",
+        "Quack Rhythm", "Neck Blues", "T-Style Twang", "Clean Combo",
+        "Crunch Room", "Lead Stack", "T-Style Clean Combo",
+        "Slow Strum", "Gentle Overdrive", "Metal Stack",
+        "British Crunch", "California Lead", "American Sparkle", "Synced Funk Rhythm"
     };
     for (int index = 0; index < static_cast<int> (expectedPrograms.size()); ++index)
         expect (plugin->getProgramName (index) == expectedPrograms[static_cast<std::size_t> (index)],
@@ -295,6 +296,6 @@ int main (int argc, char** argv)
 
     if (failures == 0)
         std::cout << "Electry built VST3 artifact smoke test passed "
-                     "(41 product parameters; JUCE wrapper parameters excluded)\n";
+                     "(44 product parameters; JUCE wrapper parameters excluded)\n";
     return failures == 0 ? 0 : 1;
 }

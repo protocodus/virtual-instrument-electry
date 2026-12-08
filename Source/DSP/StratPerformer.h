@@ -28,6 +28,8 @@ struct StratControls
     bool lookahead = false;
     bool fingerBendWheel = false; // positive wheel pulls the most recently played string
     double playerNoise = 0.0;     // extra pick and fretting-hand movement, 0 to 1
+    bool timingSync = false;      // false: Free (0.5x..2.0x), true: Tempo Sync (1/32..1/4)
+    double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8 Sync)
 
     bool operator==(const StratControls& o) const noexcept
     {
@@ -35,7 +37,8 @@ struct StratControls
             && strumSeconds == o.strumSeconds && releaseNoise == o.releaseNoise
             && playerNoise == o.playerNoise
             && amp == o.amp && outputDecibels == o.outputDecibels
-            && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead;
+            && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead
+            && timingSync == o.timingSync && articulationTiming == o.articulationTiming;
     }
 };
 
@@ -149,15 +152,19 @@ public:
     // -100 to +100 cents on every string; not played, so never held back by
     // the lookahead.
     void setMasterTune(double cents) noexcept;
+    void setTempoBpm(double bpm) noexcept;
     void allNotesOff() noexcept;
 
     // Each side: the amp's microphones, or with the amp off the jack on both.
     void render(float* left, float* right, int samples) noexcept;
     // Both sides' mean; with the amp off, the jack.
     void render(float* out, int samples) noexcept;
-    // What the output is delayed by: the lookahead's, when on, and the
-    // output limiter's 2 ms.
-    int latencySamples() const noexcept { return latency + limiter.DelaySamples(); }
+    // What the output is delayed by: the lookahead's, when on, the output
+    // limiter's 2 ms, and the amp's oversampling latency when engaged.
+    int latencySamples() const noexcept
+    {
+        return latency + limiter.DelaySamples() + amp.delaySamples();
+    }
     // The highest sample the output limiter lets through, of the host's
     // full scale: -0.5 dBFS.
     static constexpr double outputCeiling = 0.9440608762859234;
@@ -332,11 +339,18 @@ private:
     std::uint32_t playerHand = 0xA511E9B3u;
     // The palm as the Palm mute key, the mod wheel and this stroke's
     // pressure off the Palm control (palmOffset) put it.
+    double timingDurationScale() const noexcept;
+    double slideTimingScale() const noexcept;
+    double bendTimingScale() const noexcept;
+    double vibratoRateHz() const noexcept;
+    double vibratoDelayScaledSeconds() const noexcept;
+    double effectiveStrumSeconds(double baseSeconds, double velocity) const noexcept;
     void applyPalm() noexcept;
     void controlUpdate() noexcept;
 
     std::unique_ptr<StratEngine> guitar;
     StratControls current;
+    double tempoBpm = 120.0;
     // The main wheel bends the last struck string rather than moving an arm.
     bool fingerWheel() const noexcept
     {

@@ -21,12 +21,15 @@ inline constexpr auto pick             = "pick";
 inline constexpr auto strum            = "strum";
 inline constexpr auto releaseNoise     = "releaseNoise";
 inline constexpr auto playerNoise      = "playerNoise";
+inline constexpr auto timingSync       = "timingSync";
+inline constexpr auto articulationTiming = "articulationTiming";
 inline constexpr auto fingerBend       = "fingerBend";
 inline constexpr auto lookahead        = "lookahead";
 inline constexpr auto output           = "output";
 
 inline constexpr auto ampEnabled       = "ampEnabled";
 inline constexpr auto cabinetEnabled   = "cabinetEnabled";
+inline constexpr auto ampModel         = "ampModel";
 inline constexpr auto ampChannel       = "ampChannel";
 inline constexpr auto ampGain          = "ampGain";
 inline constexpr auto ampBass          = "ampBass";
@@ -66,7 +69,9 @@ struct StringDisplaySnapshot
 };
 
 class ElectryAudioProcessor final : public juce::AudioProcessor,
-                                    private juce::MidiKeyboardState::Listener
+                                    private juce::MidiKeyboardState::Listener,
+                                    private juce::AudioProcessorValueTreeState::Listener,
+                                    private juce::AsyncUpdater
 {
 public:
     static constexpr int stringCount = electry::StratEngine::stringCount;
@@ -150,10 +155,15 @@ public:
 
     static float decodePitchBend14 (juce::uint8 data1, juce::uint8 data2) noexcept;
 
+private:
+    std::atomic<bool> timingSyncForFormatting { false };
+
+public:
     juce::AudioProcessorValueTreeState parameters;
     juce::MidiKeyboardState keyboardState;
 
-    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout (
+        const std::atomic<bool>* syncState = nullptr);
 
 private:
     struct ParameterPointers
@@ -169,12 +179,15 @@ private:
         std::atomic<float>* strum = nullptr;
         std::atomic<float>* releaseNoise = nullptr;
         std::atomic<float>* playerNoise = nullptr;
+        std::atomic<float>* timingSync = nullptr;
+        std::atomic<float>* articulationTiming = nullptr;
         std::atomic<float>* fingerBend = nullptr;
         std::atomic<float>* lookahead = nullptr;
         std::atomic<float>* output = nullptr;
 
         std::atomic<float>* ampEnabled = nullptr;
         std::atomic<float>* cabinetEnabled = nullptr;
+        std::atomic<float>* ampModel = nullptr;
         std::atomic<float>* ampChannel = nullptr;
         std::atomic<float>* ampGain = nullptr;
         std::atomic<float>* ampBass = nullptr;
@@ -221,6 +234,8 @@ private:
                        int midiNoteNumber, float velocity) override;
     void handleNoteOff (juce::MidiKeyboardState*, int midiChannel,
                         int midiNoteNumber, float velocity) override;
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+    void handleAsyncUpdate() override;
     void enqueueUiMidiEvent (int note, float velocity, bool isNoteOn) noexcept;
     void discardUiMidiEvents() noexcept;
     void drainUiMidiEvents() noexcept;

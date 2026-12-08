@@ -110,7 +110,8 @@ private:
 class ElectryStatusDisplay final : public juce::Component
 {
 public:
-    void setStatus (bool tele, int pickupPos, bool ampOn, int channel,
+    void setStatus (bool tele, int pickupPos, bool ampOn, int modelIndex, int channel,
+                    bool cabOn, int cabIndex,
                     int activeVoices, int sympatheticStrings,
                     bool ready, double sampleRate, int midiMute,
                     bool scheduleRepaint = true);
@@ -122,12 +123,34 @@ private:
     bool isTele = false;
     int pickup = 4;
     bool amp = false;
+    int ampModelIdx = 0;
     int ampChan = 0;
+    bool cab = false;
+    int cabIdx = 0;
     int voices = 0;
     int sympathetic = 0;
     bool isReady = false;
     double rate = 0.0;
     int mutePressure = 0;
+};
+
+class ElectryMicView final : public juce::Component
+{
+public:
+    void updateState (int cabIndex, bool cabEnabled,
+                      const std::array<bool, 2>& micOn,
+                      const std::array<float, 2>& posCm,
+                      const std::array<float, 2>& distCm,
+                      const std::array<float, 2>& angleDeg);
+    void paint (juce::Graphics&) override;
+
+private:
+    int cabinetIndex = 0;
+    bool cabOn = false;
+    std::array<bool, 2> enabled {{ true, true }};
+    std::array<float, 2> positionCm {{ 0.0f, 0.0f }};
+    std::array<float, 2> distanceCm {{ 3.0f, 3.0f }};
+    std::array<float, 2> angleDegrees {{ 0.0f, 0.0f }};
 };
 
 class ElectryFretboardDisplay final : public juce::Component,
@@ -183,24 +206,32 @@ private:
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
     using ComboBoxAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
 
+    enum class ActiveTab { play, amp };
+
     void timerCallback() override;
     void attachSlider (ElectryKnob&, const char* parameterId, float weight);
+    void setActiveTab (ActiveTab tab);
+    void updateTabVisibility();
     void syncUiState();
 
     ElectryAudioProcessor& electryProcessor;
     ElectryLookAndFeel lookAndFeel;
     juce::TooltipWindow tooltipWindow { this, 600 };
+    ActiveTab activeTab = ActiveTab::play;
 
     juce::Label logoLabel;
     juce::Label editionLabel;
     juce::ComboBox factoryProgramSelector;
     ElectryStatusDisplay statusDisplay;
+    ElectryTextButton playTabButton { "PLAY" };
+    ElectryTextButton ampTabButton { "AMP & MICS" };
     ElectryTextButton fingerBendButton { "FINGER BEND" };
     ElectryTextButton lookaheadButton { "LOOKAHEAD" };
     ElectryTextButton panicButton { "PANIC" };
     ElectryTextButton aboutButton { "ABOUT" };
 
     ElectryFretboardDisplay fretboardDisplay;
+    ElectryMicView micView;
 
     // Performance & articulation
     ElectryChoiceStrip strokeStrip {
@@ -213,14 +244,16 @@ private:
         5, "PLAY STYLE"
     };
     std::array<std::unique_ptr<ElectryTextButton>, ElectryAudioProcessor::stringCount> soloButtons;
+    ElectryTextButton timingSyncButton { "SYNC" };
+    ElectryKnob articulationTimingKnob { "TIMING" };
 
     // Guitar & picking controls
-    ElectryChoiceStrip guitarStrip { "GUITAR", { "STRAT", "TELE" }, 2, "GUITAR" };
+    ElectryChoiceStrip guitarStrip { "GUITAR", { "S-STYLE", "T-STYLE" }, 2, "GUITAR" };
     ElectryChoiceStrip stratPickupStrip {
-        "STRAT 5-WAY", { "BRG", "B+M", "MID", "M+N", "NCK" }, 5, "STRAT PICKUP"
+        "S 5-WAY", { "BRG", "B+M", "MID", "M+N", "NCK" }, 5, "S PICKUP"
     };
     ElectryChoiceStrip telePickupStrip {
-        "TELE 3-WAY", { "BRG", "B+N", "NCK" }, 3, "TELE PICKUP"
+        "T 3-WAY", { "BRG", "B+N", "NCK" }, 3, "T PICKUP"
     };
     ElectryKnob volumeKnob { "VOLUME" };
     ElectryKnob toneNeckKnob { "TONE NECK" };
@@ -234,11 +267,14 @@ private:
     // Amplifier & cabinet
     ElectryTextButton ampEnableButton { "AMP OFF" };
     ElectryTextButton cabinetEnableButton { "CAB OFF" };
+    ElectryChoiceStrip ampModelStrip {
+        "AMP MODEL", { "AMERICAN", "BRITISH", "CALIFORNIA" }, 3, "AMP MODEL"
+    };
     ElectryChoiceStrip ampChannelStrip {
         "CHANNEL", { "CLEAN", "OD", "DIST" }, 3, "AMP CHANNEL"
     };
     ElectryChoiceStrip cabinetStrip {
-        "CABINET", { "1x12 OPEN", "4x12 CLS", "4x12 MOD" }, 3, "CABINET"
+        "CABINET", { "1x12 OPEN", "4x12 T", "4x12 V" }, 3, "CABINET"
     };
     ElectryKnob ampGainKnob { "GAIN" };
     ElectryKnob ampBassKnob { "BASS" };
@@ -274,8 +310,10 @@ private:
     std::unique_ptr<juce::ParameterAttachment> guitarAttachment;
     std::unique_ptr<juce::ParameterAttachment> stratPickupAttachment;
     std::unique_ptr<juce::ParameterAttachment> telePickupAttachment;
+    std::unique_ptr<juce::ParameterAttachment> ampModelAttachment;
     std::unique_ptr<juce::ParameterAttachment> ampChannelAttachment;
     std::unique_ptr<juce::ParameterAttachment> cabinetAttachment;
+    std::unique_ptr<ButtonAttachment> timingSyncAttachment;
     std::unique_ptr<ButtonAttachment> fingerBendAttachment;
     std::unique_ptr<ButtonAttachment> lookaheadAttachment;
     std::unique_ptr<ButtonAttachment> ampEnableAttachment;
@@ -288,7 +326,7 @@ private:
     std::unique_ptr<ComboBoxAttachment> micRightTypeAttachment;
     std::vector<std::unique_ptr<SliderAttachment>> sliderAttachments;
 
-    juce::Rectangle<int> articulationBounds, guitarBounds, ampBounds, micLeftBounds, micRightBounds, roomBounds;
+    juce::Rectangle<int> articulationBounds, guitarBounds, ampBounds, micViewBounds, micLeftBounds, micRightBounds, roomBounds;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ElectryAudioProcessorEditor)
 };

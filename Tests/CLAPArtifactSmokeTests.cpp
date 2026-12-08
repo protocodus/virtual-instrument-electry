@@ -228,7 +228,7 @@ void testArtifact (const std::filesystem::path& path)
              "CLAP does not advertise MIDI input");
 
     const auto* params = extension<clap_plugin_params_t> (plugin.get(), CLAP_EXT_PARAMS);
-    require (params->count (plugin.get()) == 41, "CLAP must expose 41 product parameters");
+    require (params->count (plugin.get()) == 44, "CLAP must expose 44 product parameters");
     std::vector<clap_param_info_t> parameterInfo;
     std::unordered_set<clap_id> parameterIDs;
     clap_param_info_t outputLevel {};
@@ -256,8 +256,8 @@ void testArtifact (const std::filesystem::path& path)
         }
         if (std::strcmp (info.name, "Amp enabled") == 0)
         {
-            require (! foundAmpEnabled && index == 14,
-                     "CLAP Amp enabled must be unique at parameter index 14");
+            require (! foundAmpEnabled && index == 16,
+                     "CLAP Amp enabled must be unique at parameter index 16");
             foundAmpEnabled = true;
             ampEnabled = info;
             require (info.min_value == 0.0 && info.max_value == 1.0
@@ -295,12 +295,12 @@ void testArtifact (const std::filesystem::path& path)
     std::array<char, 64> textBuf {};
     require (params->value_to_text (plugin.get(), cabinet.id, 0.0,
                                     textBuf.data(), textBuf.size())
-                 && std::strcmp (textBuf.data(), "1x12 Open Combo") == 0,
-             "CLAP did not name the default cabinet 1x12 Open Combo");
+                 && std::strcmp (textBuf.data(), "1x12 Open") == 0,
+             "CLAP did not name the default cabinet 1x12 Open");
     require (params->value_to_text (plugin.get(), cabinet.id, 1.0,
                                     textBuf.data(), textBuf.size())
-                 && std::strcmp (textBuf.data(), "4x12 Modern") == 0,
-             "CLAP did not name the last cabinet 4x12 Modern");
+                 && std::strcmp (textBuf.data(), "4x12 V") == 0,
+             "CLAP did not name the last cabinet 4x12 V");
     require (params->value_to_text (plugin.get(), ampEnabled.id, 0.0,
                                     textBuf.data(), textBuf.size())
                  && std::strcmp (textBuf.data(), "Off") == 0,
@@ -397,7 +397,7 @@ int main (int argc, char** argv)
     {
         require (argc == 2, "usage: ElectryCLAPArtifactSmokeTests <CLAP binary>");
         testArtifact (std::filesystem::absolute (argv[1]));
-        std::cout << "Electry built CLAP artifact smoke test passed (41 parameters, state restore, MIDI audio)\n";
+        std::cout << "Electry built CLAP artifact smoke test passed (44 parameters, state restore, MIDI audio)\n";
         return 0;
     }
     catch (const std::exception& error)
