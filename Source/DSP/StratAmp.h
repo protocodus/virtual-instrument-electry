@@ -33,6 +33,7 @@ public:
     void prepare(double hostRate);
     void reset() noexcept;
     void setSettings(const AmpSettings& settings) noexcept;
+    const AmpSettings& settings() const noexcept { return current; }
     void process(const float* jack, float* left, float* right, int samples) noexcept;
     bool engaged() const noexcept { return stage && stage->Engaged(); }
     int delaySamples() const noexcept { return stage ? stage->DelaySamples() : 0; }

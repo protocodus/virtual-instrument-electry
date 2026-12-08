@@ -402,6 +402,30 @@ void AmpModelsMicsAndDelaySamples()
                   && rms(newMics[static_cast<std::size_t>(idx)].left, 0, newMics[static_cast<std::size_t>(idx)].left.size()) > 0.01,
               "extended mic type renders finite output");
     }
+
+    // Bass amp enums passed via API are sanitized back to HotRod and render bit-identically.
+    {
+        StratControls bad;
+        bad.amp.on = true;
+        bad.amp.cabinetOn = true;
+        bad.amp.amp = protocodus::dsp::rigs::Amp::BassTubeStudio;
+        auto sanitized = makePerformer(bad);
+        check(sanitized->controls().amp.amp == protocodus::dsp::rigs::Amp::HotRod,
+              "StratAmp rejects non-guitar bass amp enum and falls back to HotRod");
+        StratControls hot = bad;
+        hot.amp.amp = protocodus::dsp::rigs::Amp::HotRod;
+        auto hotP = makePerformer(hot);
+        render(*sanitized, 0.15);
+        render(*hotP, 0.15);
+        strum(*sanitized);
+        strum(*hotP);
+        const Stereo a = render(*sanitized, 0.25);
+        const Stereo b = render(*hotP, 0.25);
+        bool bitExact = true;
+        for (size_t i = 0; i < a.left.size(); ++i)
+            bitExact = bitExact && a.left[i] == b.left[i] && a.right[i] == b.right[i];
+        check(bitExact, "sanitized bass amp renders identically to HotRod");
+    }
 }
 } // namespace
 

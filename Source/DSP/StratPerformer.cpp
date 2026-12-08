@@ -690,6 +690,7 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.articulationTiming = sanitizeClamped(controls.articulationTiming, 0.0, 1.0, 0.5);
     guitar->setControls(current.circuit);
     amp.setSettings(current.amp);
+    current.amp = amp.settings();
     outputGain = math::Pow(10.0, current.outputDecibels / 20.0);
     applyPalm();
 }

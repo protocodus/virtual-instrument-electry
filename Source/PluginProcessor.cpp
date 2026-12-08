@@ -1632,8 +1632,14 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
 
     next.amp.on = valueOf (parameterPointers.ampEnabled) >= 0.5f;
     next.amp.cabinetOn = valueOf (parameterPointers.cabinetEnabled) >= 0.5f;
-    next.amp.amp = static_cast<protocodus::dsp::rigs::Amp> (juce::jlimit (0, 2,
-        juce::roundToInt (valueOf (parameterPointers.ampModel, 0.0f, 2.0f))));
+    static constexpr std::array<protocodus::dsp::rigs::Amp, 3> kGuitarAmps {
+        protocodus::dsp::rigs::Amp::HotRod,
+        protocodus::dsp::rigs::Amp::BritishCrunch,
+        protocodus::dsp::rigs::Amp::CaliforniaLead
+    };
+    const int ampModelIdx = juce::jlimit (0, 2,
+        juce::roundToInt (valueOf (parameterPointers.ampModel, 0.0f, 2.0f)));
+    next.amp.amp = kGuitarAmps[static_cast<std::size_t> (ampModelIdx)];
     next.amp.controls.channel = juce::jlimit (0, 2,
         juce::roundToInt (valueOf (parameterPointers.ampChannel, 0.0f, 2.0f)));
     next.amp.controls.gain = valueOf (parameterPointers.ampGain, 0.0f, 1.0f, 0.5f);

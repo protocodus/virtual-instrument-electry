@@ -345,6 +345,40 @@ void testAudioKeyswitchesAndStratTeleAmp()
     expect (allFinite (chL) && allFinite (chR) && rmsLevel (chL) > 0.01 && rmsDifference (chL, chR) > 1e-3,
             "dual mics on Amp cabinet did not produce distinct finite stereo channels");
 
+    // Verify all 3 ampModel choices (American, British, California) produce distinct guitar outputs.
+    setParameterValue (*p, electry::parameters::ampChannel, 1.0f);
+    setParameterValue (*p, electry::parameters::ampGain, 0.65f);
+    std::array<std::vector<float>, 3> modelWaves {};
+    for (int m = 0; m < 3; ++m)
+    {
+        p->requestPanic();
+        setParameterValue (*p, electry::parameters::ampModel, static_cast<float> (m));
+        renderSeconds (*p, 0.15);
+        juce::MidiBuffer mMidi;
+        mMidi.addEvent (juce::MidiMessage::noteOn (1, 45, (juce::uint8) 110), 0);
+        renderBlock (*p, buf, mMidi, blockSize);
+        modelWaves[static_cast<std::size_t> (m)] = renderSeconds (*p, 0.12, 0);
+        expect (allFinite (modelWaves[static_cast<std::size_t> (m)]) && rmsLevel (modelWaves[static_cast<std::size_t> (m)]) > 0.005,
+                "ampModel choice produced silent or non-finite output");
+    }
+    expect (rmsDifference (modelWaves[0], modelWaves[1]) > 1e-3
+                && rmsDifference (modelWaves[1], modelWaves[2]) > 1e-3,
+            "ampModel 0/1/2 (American/British/California) did not route to distinct guitar circuits");
+
+    // Verify all 18 factory programs render finite audio cleanly.
+    for (int prog = 0; prog < p->getNumPrograms(); ++prog)
+    {
+        p->requestPanic();
+        p->setCurrentProgram (prog);
+        renderSeconds (*p, 0.12);
+        juce::MidiBuffer pMidi;
+        pMidi.addEvent (juce::MidiMessage::noteOn (1, 52, (juce::uint8) 105), 0);
+        renderBlock (*p, buf, pMidi, blockSize);
+        const auto seg = renderSeconds (*p, 0.10, 0);
+        expect (allFinite (seg) && rmsLevel (seg) > 0.001,
+                std::string ("factory program ") + std::to_string (prog) + " failed audio check");
+    }
+
     // Mod wheel CC1, Panic / releaseResources lifecycle.
     midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, 127), 0);
     renderBlock (*p, buf, midi, blockSize);

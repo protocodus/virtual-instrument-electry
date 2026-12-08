@@ -63,10 +63,9 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     rigs::AmpStageSettings next;
     next.on = s.on;
     next.cabinetOn = s.cabinetOn;
-    const int ampIdx = clampValue(static_cast<int>(s.amp),
-                                  static_cast<int>(rigs::Amp::HotRod),
-                                  static_cast<int>(rigs::Amp::CaliforniaLead));
-    next.amp = static_cast<rigs::Amp>(ampIdx);
+    next.amp = (s.amp == rigs::Amp::BritishCrunch || s.amp == rigs::Amp::CaliforniaLead)
+                   ? s.amp
+                   : rigs::Amp::HotRod;
     next.controls = s.controls;
     const int cabIdx = clampValue(static_cast<int>(s.cabinet),
                                   static_cast<int>(rigs::Cabinet::OpenCombo),
