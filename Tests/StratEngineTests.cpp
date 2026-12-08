@@ -10,6 +10,7 @@
 #include <complex>
 #include <cstdio>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -1058,6 +1059,47 @@ void testOpenPluckDuringOpenJoin()
     check(aAfter - tAfter > -1.5, "open pluck after release does not dip then swell");
 }
 
+void testNanAndGuardResistance()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    electry::TeleCoils coils;
+    coils.prepare(48000.0);
+    double neck = nan;
+    double bridge = inf;
+    coils.process(neck, bridge);
+    check(std::isfinite(neck), "TeleCoils::process returns finite neck sample on NaN input");
+    for (int i = 0; i < 64; ++i)
+    {
+        neck = 0.0;
+        bridge = 0.0;
+        coils.process(neck, bridge);
+    }
+    check(neck == 0.0, "TeleCoils::process recovers cleanly to zero after NaN input");
+
+    auto eng = makeEngine(Position::bridge);
+    eng->prepare(nan);
+    eng->prepare(48000.0);
+    eng->setMasterTune(nan);
+    eng->setArm(nan);
+    eng->setBend(0, nan);
+    eng->setFret(0, nan);
+    eng->setExtraFretPress(0, nan);
+    eng->liftFromFret(0, nan);
+    eng->setFret(0, 0.0);
+    // Extreme force drives waveguide rails and swing observers toward Inf/NaN,
+    // exercising the NaN-safe !(d >= 0.0f) fluxTable index guard.
+    eng->pluck(0, 1e38, 0.13, 0.0002, 1e10, true, 0.5, 6000.0, 1.0);
+    std::vector<float> out(256, 1.25f);
+    eng->process(nullptr, 16);
+    eng->process(out.data(), 0);
+    eng->process(out.data(), -4);
+    check(out[0] == 1.25f, "StratEngine::process ignores non-positive sample counts");
+    eng->process(out.data(), static_cast<int>(out.size()));
+    check(out.size() == 256, "StratEngine::process completes safely on extreme swing without OOB");
+}
+
 } // namespace
 
 int main()
@@ -1087,6 +1129,7 @@ int main()
     testGuitarSwitch();
     testCoilPickOverlapFreeAttack();
     testOpenPluckDuringOpenJoin();
+    testNanAndGuardResistance();
     if (failures == 0)
         std::printf("StratEngine: all checks passed\n");
     return failures == 0 ? 0 : 1;

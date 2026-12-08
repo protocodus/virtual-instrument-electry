@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "StratBridge.h"
 #include "StratCircuit.h"
@@ -51,10 +52,7 @@ public:
 
 private:
     double neckGain = 1.0, bridgeGain = 1.0;
-    // The lag, exact for an input linear between samples as the circuit is:
-    // volts[n+1] = pole volts[n] + previous in[n] + current in[n+1].
-    double pole = 0.0, previous = 0.0, current = 1.0;
-    double coverVolts = 0.0, coverInput = 0.0;
+    protocodus::dsp::filters::OnePoleFoh coverFilter;
 };
 
 // The guitar from the strings to the jack: six strings on the stabilized

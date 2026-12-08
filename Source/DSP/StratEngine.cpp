@@ -279,28 +279,21 @@ void TeleCoils::prepare(double sampleRate) noexcept
 {
     neckGain = math::Pow(10.0, neckDb / 20.0);
     bridgeGain = math::Pow(10.0, bridgeDb / 20.0);
-    const double step = 2.0 * pi * coverHz / sampleRate;
-    pole = math::Exp(-step);
-    current = 1.0 - (1.0 - pole) / step;
-    previous = (1.0 - pole) / step - pole;
+    coverFilter.SetCutoff(coverHz, sampleRate);
     reset();
 }
 
 void TeleCoils::reset() noexcept
 {
-    coverVolts = 0.0;
-    coverInput = 0.0;
+    coverFilter.Reset();
 }
 
 void TeleCoils::process(double& neck, double& bridge) noexcept
 {
     const double input = neckGain * neck;
-    const double volts = pole * coverVolts + previous * coverInput + current * input;
-    coverInput = input;
     // As the circuit flushes its states: a rung-down coil reaches exactly
     // zero, so the circuit after it can rest.
-    coverVolts = scalarAbs(volts) < 1e-30 ? 0.0 : volts;
-    neck = coverVolts;
+    neck = coverFilter.Process(input, 1e-30);
     bridge *= bridgeGain;
 }
 
@@ -792,7 +785,7 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
             // and one far off as at the table's end.
             float d = gapSteps[k][static_cast<size_t>(c)] - dy - inPlaneHeard * dx
                 + bendOffset[k][static_cast<size_t>(c)];
-            d = d < 0.0f ? 0.0f : (d > fluxTableSize - 1.001f ? fluxTableSize - 1.001f : d);
+            d = !(d >= 0.0f) ? 0.0f : (d > fluxTableSize - 1.001f ? fluxTableSize - 1.001f : d);
             const int i = static_cast<int>(d);
             const float t = d - static_cast<float>(i);
             const float slope = fluxTable[static_cast<size_t>(i)]
@@ -816,6 +809,8 @@ double StratEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
 
 void StratEngine::process(float* jackVolts, int samples) noexcept
 {
+    if (!jackVolts || samples <= 0)
+        return;
     for (int i = 0; i < samples; ++i)
     {
         if (phase == 0)

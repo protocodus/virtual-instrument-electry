@@ -1,5 +1,6 @@
 #include "StratPerformer.h"
 #include "DspCompatibility.h"
+#include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
 
@@ -479,7 +480,7 @@ double uniformDraw(protocodus::dsp::math::Random& rng) noexcept
 // A standard normal draw from SplitMix64 + ziggurat `rng`, within 2.5 deviations.
 double normalDraw(protocodus::dsp::math::Random& rng) noexcept
 {
-    return clamp(protocodus::dsp::math::GaussianOf(rng.Next()), -2.5, 2.5);
+    return rng.BoundedGaussian(2.5);
 }
 
 // From `low` to `high` evenly in log, at u in [0, 1].
@@ -490,8 +491,8 @@ double logBetween(double low, double high, double u) noexcept
 
 // Minimum jerk: where a hand moving from 0 to 1 over u in [0, 1] is, and its
 // speed over the mean.
-double reach(double u) noexcept { return u * u * u * (10.0 - 15.0 * u + 6.0 * u * u); }
-double reachSpeed(double u) noexcept { return 30.0 * u * u * (1.0 - u) * (1.0 - u); }
+double reach(double u) noexcept { return protocodus::dsp::control::QuinticStep(u); }
+double reachSpeed(double u) noexcept { return protocodus::dsp::control::QuinticDerivative(u); }
 
 // Where the thumb lands for a pinch harmonic on `length` of string picked near
 // `pick`, selecting a partial (3..pinchHighestPartial) whose harmonic wave
@@ -2433,17 +2434,11 @@ void StratPerformer::controlUpdate() noexcept
 {
     if (wheel != wheelTarget)
     {
-        wheel += 0.35 * (wheelTarget - wheel);
-        if (math::Abs(wheelTarget - wheel) < 1e-4)
-            wheel = wheelTarget;
+        wheel = protocodus::dsp::control::SettlingGlide(wheel, wheelTarget, 0.35, 1e-4);
         applyPalm();
     }
     if (vibratoDepth != vibratoTarget)
-    {
-        vibratoDepth += 0.35 * (vibratoTarget - vibratoDepth);
-        if (math::Abs(vibratoTarget - vibratoDepth) < 1e-4)
-            vibratoDepth = vibratoTarget;
-    }
+        vibratoDepth = protocodus::dsp::control::SettlingGlide(vibratoDepth, vibratoTarget, 0.35, 1e-4);
     if (armLength > 0)
     {
         const double u = static_cast<double>(now - armStart) / static_cast<double>(armLength);
@@ -2614,6 +2609,8 @@ void StratPerformer::controlUpdate() noexcept
 
 void StratPerformer::render(float* left, float* right, int samples) noexcept
 {
+    if (!left || !right || samples <= 0)
+        return;
     if (pendingCount > 0)
         startStroke();
     int done = 0;
@@ -2733,6 +2730,8 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
 
 void StratPerformer::render(float* out, int samples) noexcept
 {
+    if (!out || samples <= 0)
+        return;
     // Both sides' mean, a piece at a time: with the amp off they are the
     // jack's, the same to the bit.
     std::array<float, 64> right {};

@@ -492,8 +492,10 @@ private:
     double rubPhase = 0.0;
     static constexpr std::uint32_t rubNoiseSeed = 0x2545F491u;
     std::uint32_t rubNoise = rubNoiseSeed; // xorshift32
-    float rubRough = 0.0f;
+    float rubRough = 0.0f, rubRoughNext = 0.0f;
+    double roughClock = 0.0, roughStep = 1.0;
     float rubbing() noexcept;
+    float nextRough(float last) noexcept;
     double pressDepth = 0.0;
     double pressLanding = 0.0;
     int pressPosition = 0, pressLength = 0;

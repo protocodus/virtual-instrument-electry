@@ -1,9 +1,11 @@
 #include "StratString.h"
 #include "DspCompatibility.h"
+#include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
 #include "ProtocodusDSP/Math/Simd.h"
+#include "ProtocodusDSP/Oscillators/Blep.h"
 
 namespace electry
 {
@@ -76,6 +78,9 @@ constexpr double ridgeDepth = 0.04;
 constexpr double ridgeSpeed = 0.1;
 constexpr float roughness = 0.02f;
 constexpr double roughHz = 2000.0;
+// Fixed clock for rubRough so skin roughness keeps the same spectrum across
+// host sample rates (44.1 / 48 kHz oversampled to 88.2 / 96 kHz, 192 kHz, etc.).
+constexpr double roughClockRate = 96000.0;
 // A pressing finger meets its fret at this share of the speed a rigid
 // quarter-cosine stroke would: fitted in StratPerformer so the ticks sit at
 // the recordings' level.
@@ -300,7 +305,8 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     constexpr double dcHz = 3.5;
     dcPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * dcHz / sampleRate));
     dcBleed = static_cast<float>(0.25 * 2.0 * pi * dcHz / sampleRate);
-    roughPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * roughHz / sampleRate));
+    roughPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * roughHz / roughClockRate));
+    roughStep = roughClockRate / sampleRate;
     pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 7000.0 / sampleRate));
     pickNoiseGain = static_cast<float>(math::Sqrt(sampleRate / 48000.0));
 
@@ -382,6 +388,8 @@ void StratString::reset() noexcept
     rubPhase = 0.0;
     rubNoise = rubNoiseSeed;
     rubRough = 0.0f;
+    rubRoughNext = nextRough(0.0f);
+    roughClock = 0.0;
     pressPosition = pressLength = 0;
 }
 
@@ -445,8 +453,15 @@ void StratString::designLoss(double share) noexcept
         if (trip > 0.0)
         {
             const double s = math::Sin(pi * math::Min(wrapHz, 0.45 * sampleRate) / sampleRate);
-            const double k = (math::Pow(10.0, trip / 10.0) - 1.0) / (4.0 * s * s);
-            p = ((2.0 * k + 1.0) - math::Sqrt(4.0 * k + 1.0)) / (2.0 * k);
+            const double k = math::Expm1(trip * (math::Log(10.0) / 10.0)) / (4.0 * s * s);
+            if (k > 0.0 && math::IsFinite(k))
+            {
+                // Rationalized root avoids 0/0 near trip -> 0 and clamps tiny
+                // underflow/subnormal poles cleanly to 0.
+                p = (2.0 * k) / ((2.0 * k + 1.0) + math::Sqrt(4.0 * k + 1.0));
+                if (!(p >= 1e-9))
+                    p = 0.0;
+            }
         }
         wrapPole = static_cast<float>(p);
     }
@@ -497,20 +512,26 @@ void StratString::designLoss(double share) noexcept
             }
     }
     const double p = m[0][3] / m[0][0], q = m[1][3] / m[1][1], s = m[2][3] / m[2][2];
-    const auto root = [](double ratio) {
+    constexpr double edge = 1.0 - 1e-9;
+    constexpr double floatEdge = 1.0 - 1.0 / 16777216.0;
+    const auto root = [&](double ratio) {
         // x from ratio = 2x / (1 + x^2), |x| < 1. Every string reaches at
         // most 0.9994 over shares 0.2 to 4 (the low E at 192 kHz); a tuning
-        // past that is held just inside the circle.
-        ratio = clamp(ratio, -0.9999, 0.9999);
-        return ratio == 0.0 ? 0.0 : (1.0 - math::Sqrt(1.0 - ratio * ratio)) / ratio;
+        // past that is held inside float's largest value under 1.
+        if (!math::IsFinite(ratio) || ratio == 0.0)
+            return 0.0;
+        if (math::Abs(ratio) >= 1.0)
+            return ratio > 0.0 ? edge : -edge;
+        const double x = (1.0 - math::Sqrt(math::Max(0.0, 1.0 - ratio * ratio))) / ratio;
+        return clamp(x, -edge, edge);
     };
     const double pole = root(q / p);
     const double scale = (1.0 + pole * pole) / p;
     const double zero = root(s);
     const double gain = math::Sqrt(scale / (1.0 + zero * zero));
     lossGain = static_cast<float>(gain);
-    lossZero = static_cast<float>(zero);
-    lossPole = static_cast<float>(pole);
+    lossZero = static_cast<float>(clamp(zero, -floatEdge, floatEdge));
+    lossPole = static_cast<float>(clamp(pole, -floatEdge, floatEdge));
 }
 
 void StratString::designDispersion(double stiffnessNow, double f0) noexcept
@@ -1376,18 +1397,7 @@ float StratString::rubbing() noexcept
         // polyBLEP at the crest.
         const double dt = increment < 0.5 ? increment : 0.5;
         if (dt > 0.0)
-        {
-            if (rubPhase < dt)
-            {
-                const double t = rubPhase / dt;
-                saw -= t + t - t * t - 1.0;
-            }
-            else if (rubPhase > 1.0 - dt)
-            {
-                const double t = (rubPhase - 1.0) / dt;
-                saw -= t * t + t + t + 1.0;
-            }
-        }
+            saw -= protocodus::dsp::oscillators::PolyBlep<double>(rubPhase, dt);
         const double sawTerm = ridgeDepth * speed / (speed + ridgeSpeed) * saw;
         if (increment > 0.35)
         {
@@ -1397,13 +1407,27 @@ float StratString::rubbing() noexcept
         else
             f += static_cast<float>(sawTerm);
     }
+    // The roughness on its own clock (roughClockRate): rubRough is its draw
+    // at or before now, rubRoughNext the one after.
+    roughClock += roughStep;
+    while (roughClock >= 1.0)
+    {
+        roughClock -= 1.0;
+        rubRough = rubRoughNext;
+        rubRoughNext = nextRough(rubRoughNext);
+    }
+    const float rough = rubRough + static_cast<float>(roughClock) * (rubRoughNext - rubRough);
+    f += roughness * speed / (speed + ridgeSpeed) * rough;
+    return rubNewtons * f;
+}
+
+float StratString::nextRough(float last) noexcept
+{
     rubNoise ^= rubNoise << 13;
     rubNoise ^= rubNoise >> 17;
     rubNoise ^= rubNoise << 5;
     const float white = static_cast<float>(static_cast<std::int32_t>(rubNoise)) * (1.0f / 2147483648.0f);
-    rubRough += roughPole * (white - rubRough);
-    f += roughness * speed / (speed + ridgeSpeed) * rubRough;
-    return rubNewtons * f;
+    return last + roughPole * (white - last);
 }
 
 float StratString::readRight(const Plane& plane, const Tap& tap) const noexcept
@@ -1653,13 +1677,11 @@ void StratNeck::prepare(double sampleRate) noexcept
     for (size_t k = 0; k < modes.size(); ++k)
     {
         const StratString::NeckMode& mode = StratString::neckModes[k];
-        const double w = 2.0 * pi * mode.hz;
-        const double c = w / math::Tan(w / (2.0 * sampleRate));
-        const double bandwidth = w / mode.q;
-        const double a0 = c * c + bandwidth * c + w * w;
-        modes[k].numerator = static_cast<float>(mode.conductance * bandwidth * c / a0);
-        modes[k].a1 = static_cast<float>((2.0 * w * w - 2.0 * c * c) / a0);
-        modes[k].a2 = static_cast<float>((c * c - bandwidth * c + w * w) / a0);
+        const protocodus::dsp::filters::Biquad res = protocodus::dsp::filters::DesignResonator(
+            mode.hz, mode.q, mode.conductance, sampleRate);
+        modes[k].numerator = static_cast<float>(res.b0);
+        modes[k].a1 = static_cast<float>(res.a1);
+        modes[k].a2 = static_cast<float>(res.a2);
         numeratorSum += modes[k].numerator;
     }
     reset();
@@ -1946,21 +1968,24 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             - 2.0 * (pickOverlap[0] * injected[0] + pickOverlap[1] * injected[1]
                      + pickOverlap[2] * injected[2]);
         // The hand reaches the string through a spring, its grip and the
-        // pick's bend: f' = k (v - arriving - f / 2Z), stepped implicitly.
+        // pick's bend: f' = k (v - arriving - f / 2Z), stepped by exact
+        // exponential integration.
         // The string takes f less what the DC blocker below holds back, so
         // the spring is told how far the string really moved.
         const double g = activeContactStiffness / sampleRate;
         const double twoZ = 2.0 * characteristicImpedance;
         const double heldBack = forceHeld - blockCoefficient * blockedForce - stickBase;
-        contact = (contact + g * (stickSpeed - arriving + heldBack / twoZ)) / (1.0 + g / twoZ);
+        const double settled = twoZ * (stickSpeed - arriving) + heldBack;
+        contact = settled + (contact - settled) * math::Exp(-g / twoZ);
         const double minContact = -stickBase;
         if ((contact - minContact) * stickLimit < 0.0)
             contact = minContact; // the string is moving ahead of the pick
         force = stickBase + contact;
-        if (scalarAbs(contact) >= scalarAbs(stickLimit) || --stickRemaining == 0)
+        const bool slips = scalarAbs(contact) >= scalarAbs(stickLimit);
+        if (slips || --stickRemaining == 0)
         {
             stickRemaining = 0;
-            force = stickBase + (scalarAbs(contact) >= scalarAbs(stickLimit) ? stickLimit : contact);
+            force = stickBase + (slips ? stickLimit : contact);
             startRelease(force, stickBase, stickRelease);
         }
     }
@@ -1981,6 +2006,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         // electric library hold 71 to 79.
         ++releasePosition;
         const double u = clamp(releasePosition * releaseRate, 0.0, 1.0);
+        const bool finished = releasePosition >= releaseLength;
         double shape = 1.0 - protocodus::dsp::math::Cos(0.5 * pi * u);
         double stretchGain = 1.0;
         if (stickRelease > 0.0 && activeWrapScrape > 0.0)
@@ -2037,7 +2063,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             pickHpX1 = x;
             pickHpY1 = y1;
             pickHpY2 = y2;
-            const double endTaper = releasePosition >= releaseLength
+            const double endTaper = finished
                 ? 0.0
                 : (u > 0.85 ? protocodus::dsp::math::Cos(0.5 * pi * (u - 0.85) / 0.15) : 1.0);
             const double clickRipple = clamp(
@@ -2046,7 +2072,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
                 -0.25, 0.25);
             shape += clickRipple;
         }
-        shape = releasePosition >= releaseLength ? 1.0 : clamp(shape, 0.0, 1.08);
+        shape = finished ? 1.0 : clamp(shape, 0.0, 1.08);
         force = forceStart + (forceEnd - forceStart) * shape;
     }
     // One-pole DC blocker on the force.

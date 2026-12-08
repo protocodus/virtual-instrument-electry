@@ -61,6 +61,19 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.0.1 — 2026-12-08 — NaN-safe flux lookup, exact exponential stick-slip & rate-invariant rub roughness
+
+- **NaN & render-buffer safety**: guarded `StratEngine::stepStrings` against `NaN`
+  flux-table indices (`!(d >= 0.0f)`) and null/non-positive render buffers in
+  `StratEngine::process` and `StratPerformer::render`.
+- **High-rate & transient waveguide accuracy**: upgraded `StratString` pick-contact
+  stick-slip ODE integration to exact `Exp(-g/twoZ)`, moved `rubRough` skin-roughness
+  noise onto a fixed 96 kHz clock (`roughClockRate`), and hardened `designLoss` wrap
+  and `1 - 2^-24` float pole-zero clamping.
+- **Shared DSP primitives**: adopted `ProtocodusDSP` v0.26.0 (`OnePoleFoh` in
+  `TeleCoils`, `QuinticStep`/`QuinticDerivative`, `SettlingGlide`, `Random`,
+  `PolyBlep`, and `DesignResonator`).
+
 ### 3.0.0 — 2026-12-06 — Pick transient realism, damped chucks, activity-gated rig floor & 14 stereo presets
 
 - **Pick attack & clean releases**: added broadband 7 kHz HPF plectrum contact

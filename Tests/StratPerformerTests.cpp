@@ -3554,6 +3554,24 @@ void testRealismUpgrades()
     }
 }
 
+void testRenderNullAndEmptyGuards()
+{
+    auto p = makePerformer();
+    p->noteOn(0, 40, 100);
+    std::vector<float> left(64, 0.25f);
+    std::vector<float> right(64, -0.5f);
+    p->render(nullptr, right.data(), 64);
+    p->render(left.data(), nullptr, 64);
+    p->render(left.data(), right.data(), 0);
+    p->render(left.data(), right.data(), -16);
+    p->render(nullptr, 64);
+    p->render(left.data(), 0);
+    p->render(left.data(), -16);
+    const bool untouched = std::all_of(left.begin(), left.end(), [](float v) { return v == 0.25f; })
+        && std::all_of(right.begin(), right.end(), [](float v) { return v == -0.5f; });
+    check(untouched, "StratPerformer::render safely ignores null buffers and non-positive sample counts");
+}
+
 int main()
 {
     testFingerWheel();
@@ -3611,6 +3629,7 @@ int main()
     testLookaheadPreservesReleaseMute();
     testRapidRepluckStaysControlled();
     testRealismUpgrades();
+    testRenderNullAndEmptyGuards();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;
