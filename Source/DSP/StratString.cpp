@@ -512,18 +512,18 @@ void StratString::designLoss(double share) noexcept
             }
     }
     const double p = m[0][3] / m[0][0], q = m[1][3] / m[1][1], s = m[2][3] / m[2][2];
-    constexpr double edge = 1.0 - 1e-9;
     constexpr double floatEdge = 1.0 - 1.0 / 16777216.0;
     const auto root = [&](double ratio) {
         // x from ratio = 2x / (1 + x^2), |x| < 1. Every string reaches at
-        // most 0.9994 over shares 0.2 to 4 (the low E at 192 kHz); a tuning
-        // past that is held inside float's largest value under 1.
+        // most 0.9994 over shares 0.2 to 4 (the low E at 192 kHz); an
+        // out-of-range ratio (|ratio| >= 1) clamps ratio to +-0.9999 so the
+        // filter stays passive (pole ~ +-0.9859) rather than pinning near 1.
         if (!math::IsFinite(ratio) || ratio == 0.0)
             return 0.0;
         if (math::Abs(ratio) >= 1.0)
-            return ratio > 0.0 ? edge : -edge;
+            ratio = ratio > 0.0 ? 0.9999 : -0.9999;
         const double x = (1.0 - math::Sqrt(math::Max(0.0, 1.0 - ratio * ratio))) / ratio;
-        return clamp(x, -edge, edge);
+        return clamp(x, -floatEdge, floatEdge);
     };
     const double pole = root(q / p);
     const double scale = (1.0 + pole * pole) / p;

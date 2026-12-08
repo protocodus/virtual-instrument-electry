@@ -294,7 +294,8 @@ void TeleCoils::process(double& neck, double& bridge) noexcept
     // As the circuit flushes its states: a rung-down coil reaches exactly
     // zero, so the circuit after it can rest.
     neck = coverFilter.Process(input, 1e-30);
-    bridge *= bridgeGain;
+    const double b = bridge * bridgeGain;
+    bridge = math::IsFinite(b) ? b : 0.0;
 }
 
 void StratEngine::prepare(double sampleRate) noexcept
@@ -821,7 +822,8 @@ void StratEngine::process(float* jackVolts, int samples) noexcept
         {
             float emf[coilCount] {0.0f, 0.0f, 0.0f};
             stepStrings(emf);
-            jackVolts[i] = static_cast<float>(stepCircuit(emf));
+            const float out = static_cast<float>(stepCircuit(emf));
+            jackVolts[i] = math::IsFinite(out) ? out : 0.0f;
             continue;
         }
         float sub[2] {};
