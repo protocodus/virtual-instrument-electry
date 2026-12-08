@@ -259,6 +259,9 @@ public:
                                     double coefficient) noexcept;
     // The loss filter k (1 + zero z^-1) / (1 + pole z^-1).
     static double lossPhaseDelay(double omega, double zero, double pole) noexcept;
+    float lossFilterGain() const noexcept { return lossGain; }
+    float lossFilterZero() const noexcept { return lossZero; }
+    float lossFilterPole() const noexcept { return lossPole; }
 
 private:
     static constexpr int railSize = 8192;

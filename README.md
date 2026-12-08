@@ -64,12 +64,14 @@ build from `main`. Per-change notes are in the
 ### 3.0.1 — 2026-12-08 — NaN-safe flux lookup, exact exponential stick-slip & rate-invariant rub roughness
 
 - **NaN & render-buffer safety**: guarded `StratEngine::stepStrings` against `NaN`
-  flux-table indices (`!(d >= 0.0f)`) and null/non-positive render buffers in
-  `StratEngine::process` and `StratPerformer::render`.
+  flux-table indices (`!(d >= 0.0f)`), `TeleCoils` bridge gain against `NaN`/`Inf`,
+  non-oversampled `StratEngine::process` against non-finite outputs, and
+  `StratEngine::process` / `StratPerformer::render` against null or non-positive
+  buffer lengths.
 - **High-rate & transient waveguide accuracy**: upgraded `StratString` pick-contact
   stick-slip ODE integration to exact `Exp(-g/twoZ)`, moved `rubRough` skin-roughness
   noise onto a fixed 96 kHz clock (`roughClockRate`), and hardened `designLoss` wrap
-  and `1 - 2^-24` float pole-zero clamping.
+  roots plus monotonic `>= 0.9999` passive pole-zero fallback (`pole ≈ ±0.9859`).
 - **Shared DSP primitives**: adopted `ProtocodusDSP` v0.26.0 (`OnePoleFoh` in
   `TeleCoils`, `QuinticStep`/`QuinticDerivative`, `SettlingGlide`, `Random`,
   `PolyBlep`, and `DesignResonator`).

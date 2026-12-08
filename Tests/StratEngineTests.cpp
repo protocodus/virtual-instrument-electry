@@ -1185,9 +1185,11 @@ void testStickSlipRoughnessClockAndLossPassivity()
         {8000.0, 0, 0.05, -12.0, 0.1},
         {48000.0, 0, 0.05, -12.0, 0.1},
         {384000.0, 0, 0.05, -12.0, 0.1},
+        {384000.0, 0, 4.0, 36.0, 16.0},
         {48000.0, 5, 4.0, 36.0, 16.0},
         {384000.0, 5, 4.0, 36.0, 16.0},
     };
+    bool hitPassiveClamp = false;
     for (const ExtremeCase& c : extremes)
     {
         StratString s;
@@ -1199,6 +1201,15 @@ void testStickSlipRoughnessClockAndLossPassivity()
                    StratEngine::coilMetres(StratCircuit::Guitar::strat, 1, c.stringIdx),
                    StratEngine::coilMetres(StratCircuit::Guitar::strat, 2, c.stringIdx)});
         s.setTuning(c.fret, c.tensionRatio, false);
+        const float lp = s.lossFilterPole();
+        const float lz = s.lossFilterZero();
+        const float lg = s.lossFilterGain();
+        const double dcMag = static_cast<double>(lg) * std::abs(1.0 + lz) / std::abs(1.0 + lp);
+        const double nyqMag = static_cast<double>(lg) * std::abs(1.0 - lz) / std::abs(1.0 - lp);
+        check(std::isfinite(lp) && std::abs(lp) < 0.99f && dcMag <= 1.0001 && nyqMag <= 1.0001,
+              "designLoss keeps pole < 0.99 and loop magnitude <= 1 under extreme tuning");
+        if (std::abs(std::abs(lp) - 0.985957f) < 1e-4f)
+            hitPassiveClamp = true;
         s.pluck(2.0, 0.10, 0.0002);
         std::array<float, StratString::tapCount> poles {}, top {};
         const int nWin = std::max(1, static_cast<int>(0.05 * c.rate));
@@ -1218,6 +1229,7 @@ void testStickSlipRoughnessClockAndLossPassivity()
         check(ok && lateSq <= earlySq + 1e-12,
               "extreme out-of-range designLoss stays passive without blowup");
     }
+    check(hitPassiveClamp, "extreme cases exercise monotonic >= 0.9999 passive pole clamp");
 }
 
 } // namespace
