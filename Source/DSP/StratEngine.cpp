@@ -196,6 +196,14 @@ constexpr double oversampleBelowHz = 64000.0;
 // 19 kHz. It delays the jack by 15.5 of the host's samples, 0.35 ms there.
 constexpr double halfbandBeta = 6.76;
 
+// Precomputed exact action geometry constants (matching math::Pow / math::Hypot
+// in actionMetres and actionStretchMetres to 0 ULP, with zero static-init guards).
+constexpr double actionFromNut1 = 0x1.29ccf1a2fa135p-5;
+constexpr double actionFromNut17 = 0x1.9ecf0754c6bc3p-2;
+constexpr double actionNutMetres = 0x1.72d69dfd5b5c3p-12;
+constexpr double actionSaddleMetres = 0x1.841bfaf833b36p-9;
+constexpr double actionBaseHypotMetres = 0x1.4ba005b42a9a8p-1;
+
 } // namespace
 
 double StratEngine::coilMetres(StratCircuit::Guitar guitar, int coil, int stringIndex) noexcept
@@ -312,6 +320,7 @@ void StratEngine::prepare(double sampleRate) noexcept
         string.setRestPitch(restPitch(s) * masterTune);
         string.prepare(stringRate, s, controlPeriod * oversampling);
         string.setTaps({coilMetres(guitar, 0, s), coilMetres(guitar, 1, s), coilMetres(guitar, 2, s)});
+        gapSetSpeaking[static_cast<size_t>(s)] = string.fretMetres(gapSetFret);
         steel[static_cast<size_t>(s)] = static_cast<float>(steelCoupling(s) * poleBalance(s));
         // Two loops of the open string slackened to a quarter of its
         // tension, the longest the string can be.
@@ -388,6 +397,11 @@ void StratEngine::setControls(const StratCircuit::Controls& controls) noexcept
     {
         strings[static_cast<size_t>(s)].setTaps(
             {coilMetres(guitar, 0, s), coilMetres(guitar, 1, s), coilMetres(guitar, 2, s)});
+        if (guitar == StratCircuit::Guitar::tele)
+        {
+            swing[static_cast<size_t>(s)][1] = 0.0f;
+            swingTop[static_cast<size_t>(s)][1] = 0.0f;
+        }
         updateCoilGeometry(s);
     }
     teleCoils.reset();
@@ -422,12 +436,14 @@ const double StratEngine::fretPressMetres = 25.3e-6;
 // the height grows along the string.
 double StratEngine::actionMetres(double fret) noexcept
 {
+    if (fret == 0.0)
+        return actionNutMetres;
+    if (fret >= 1.0e8)
+        return actionSaddleMetres;
     constexpr double atFirst = 0.0005, atSeventeenth = 5.0 / 64.0 * 0.0254;
-    const auto fromNut = [](double f) {
-        return StratString::scaleMetres * (1.0 - math::Pow(2.0, -f / 12.0));
-    };
-    return atFirst + (atSeventeenth - atFirst) * (fromNut(fret) - fromNut(1.0))
-        / (fromNut(17.0) - fromNut(1.0));
+    const double fromNut = StratString::scaleMetres * (1.0 - math::Pow(2.0, -fret / 12.0));
+    return atFirst + (atSeventeenth - atFirst) * (fromNut - actionFromNut1)
+        / (actionFromNut17 - actionFromNut1);
 }
 
 double StratEngine::actionStretchMetres(double fret) noexcept
@@ -435,10 +451,10 @@ double StratEngine::actionStretchMetres(double fret) noexcept
     if (fret <= 0.0)
         return 0.0;
     const double length = StratString::scaleMetres;
-    const double nut = actionMetres(0.0), saddle = actionMetres(1e9);
     const double toFret = length * (1.0 - math::Pow(2.0, -fret / 12.0));
-    return math::Hypot(toFret, nut) + math::Hypot(length - toFret, saddle)
-        - math::Hypot(length, saddle - nut);
+    return math::Hypot(toFret, actionNutMetres)
+        + math::Hypot(length - toFret, actionSaddleMetres)
+        - actionBaseHypotMetres;
 }
 
 void StratEngine::setFret(int stringIndex, double fret, bool glide) noexcept
@@ -572,11 +588,14 @@ void StratEngine::updateCoilGeometry(int stringIndex) noexcept
     // rose 3.2 dB more over frets 0-21 than the set gap gave, and -0.6 dB
     // here; middle against bridge 2.1 and 0.3, neck against middle 1.1 and
     // -0.8.
-    const double saddle = actionMetres(1e9);
-    const double end = fret > 0.0 ? 0.0 : actionMetres(0.0);
-    const double setSpeaking = fretMetres(stringIndex, gapSetFret);
+    const double saddle = actionSaddleMetres;
+    const double end = fret > 0.0 ? 0.0 : actionNutMetres;
+    const double setSpeaking = gapSetSpeaking[static_cast<size_t>(stringIndex)];
+    const bool includeMiddle = guitar != StratCircuit::Guitar::tele;
     for (int c = 0; c < coilCount; ++c)
     {
+        if (!includeMiddle && c == 1)
+            continue;
         const double x = coilMetres(guitar, c, stringIndex);
         const double share = speaking > 0.0 ? math::Min(x / speaking, 1.0) : 0.0;
         constexpr float invPoleSteps = 1.0f / 80.0f;
@@ -627,8 +646,11 @@ void StratEngine::pluck(int stringIndex, double forceNewtons, double metresFromB
     // here: the string under them already stands that far aside.
     const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
     const double topSign = opposedPlanes ? -1.0 : 1.0;
+    const bool includeMiddle = guitar != StratCircuit::Guitar::tele;
     for (int c = 0; c < coilCount; ++c)
     {
+        if (!includeMiddle && c == 1)
+            continue;
         const double rest = string.restingDeflection(held, coilMetres(guitar, c, stringIndex)) * stringRate;
         swing[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)] += static_cast<float>(rest);
         swingTop[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
@@ -742,6 +764,7 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
     }
     const float neckVelocity = neck.move(push, load);
 
+    const bool includeMiddle = guitar != StratCircuit::Guitar::tele;
     std::array<float, StratString::tapCount> taps {};
     std::array<float, StratString::tapCount> alongTop {};
     for (int s = 0; s < stringCount; ++s)
@@ -750,7 +773,7 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         if (!running[k])
             continue;
         const bool wasJoiningOpen = strings[k].isJoiningOpen();
-        strings[k].leave(neckVelocity, taps, alongTop);
+        strings[k].leave(neckVelocity, taps, alongTop, includeMiddle);
         if (wasJoiningOpen && !strings[k].isJoiningOpen())
         {
             tremolo.setPress(s, 0.0);
@@ -760,6 +783,8 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         bool quiet = true;
         for (int c = 0; c < coilCount; ++c)
         {
+            if (!includeMiddle && c == 1)
+                continue;
             const float v = taps[static_cast<size_t>(c)];
             const float u = alongTop[static_cast<size_t>(c)];
             quiet = quiet && scalarAbs(v) < quietVelocity && scalarAbs(u) < quietVelocity;

@@ -232,7 +232,7 @@ public:
     // neck's velocity and finishes the sample.
     float arrive() noexcept;
     void leave(float neckVelocity, std::array<float, tapCount>& towardPoles,
-               std::array<float, tapCount>& alongTop) noexcept;
+               std::array<float, tapCount>& alongTop, bool readMiddle = true) noexcept;
     // The latest stroke set the swing along the top against its own.
     bool planesOpposed() const noexcept { return topDrive < 0.0f; }
     // A release or its high-passed tail is still driving the string.
@@ -259,6 +259,8 @@ public:
                                     double coefficient) noexcept;
     // The loss filter k (1 + zero z^-1) / (1 + pole z^-1).
     static double lossPhaseDelay(double omega, double zero, double pole) noexcept;
+    static double lossPhaseDelay(double omega, double sine, double cosine,
+                                 double zero, double pole) noexcept;
     float lossFilterGain() const noexcept { return lossGain; }
     float lossFilterZero() const noexcept { return lossZero; }
     float lossFilterPole() const noexcept { return lossPole; }
@@ -314,6 +316,8 @@ private:
     double positionSamples(double metres) const noexcept;
     float readRight(const Plane& plane, const Tap& tap) const noexcept;
     float readRight(const Plane& plane, const LoopTap& tap) const noexcept;
+    void readRightPair(const LoopTap& polesTap, const LoopTap& topTap,
+                       float& polesOut, float& topOut) const noexcept;
     float readLeft(const Plane& plane, const Tap& tap) const noexcept;
     void readPickupPair(const LoopTap& tap, float& towardPoles, float& alongTop) const noexcept;
     void clearLeft(int fromPosition, int toPosition) noexcept;
@@ -359,6 +363,7 @@ private:
     // stretchSamplesPerJoule times that energy, measured every control period
     // and ramped between.
     double stretchSamplesPerJoule = 0.0;
+    double stretchStiffness = 0.0;
     double stretch = 0.0;
     double stretchStep = 0.0;
     int stretchCountdown = 0;

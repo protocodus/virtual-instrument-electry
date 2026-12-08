@@ -601,6 +601,12 @@ void StratPerformer::prepare(double rate)
     protocodus::LimiterSettings limiterSettings = protocodus::kTruePeakLimiter;
     limiterSettings.ceiling = static_cast<float>(StratPerformer::outputCeiling / jackToHost);
     limiter.Prepare(rate, {}, limiterSettings);
+    rigHissRateScale = clamp(math::Sqrt(sampleRate / 48000.0), 0.5, 2.5);
+    rigPinkPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * 1000.0 / sampleRate));
+    rigHumStep = 60.0 / sampleRate;
+    rigAttackAlpha = static_cast<float>(1.0 - math::Exp(-1.0 / (0.015 * sampleRate)));
+    rigReleaseStep = static_cast<float>(1.0 / (0.65 * sampleRate));
+    rigHoldTarget = static_cast<int>(math::Lround(0.85 * sampleRate));
     reset();
     setControls(current);
 }
@@ -692,6 +698,18 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     amp.setSettings(current.amp);
     current.amp = amp.settings();
     outputGain = math::Pow(10.0, current.outputDecibels / 20.0);
+    {
+        const auto pos = current.circuit.position;
+        const bool humCanceled = (current.circuit.guitar == StratCircuit::Guitar::strat
+            && (pos == StratCircuit::Position::bridgeMiddle || pos == StratCircuit::Position::middleNeck))
+            || (current.circuit.guitar == StratCircuit::Guitar::tele
+                && (pos == StratCircuit::Position::middle || pos == StratCircuit::Position::bridgeNeck));
+        const double circuitVol = sanitizeClamped(current.circuit.volume, 0.0, 1.0, 1.0);
+        rigHumScale = static_cast<float>(2.0e-4 * current.playerNoise * circuitVol
+            * (humCanceled ? 0.08 : 1.0));
+        rigHissScale = static_cast<float>(7.0e-5 * current.playerNoise * rigHissRateScale);
+        rigEmitFloor = current.playerNoise > 0.0;
+    }
     applyPalm();
 }
 
@@ -2512,7 +2530,8 @@ void StratPerformer::controlUpdate() noexcept
             vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
         }
     }
-    const double rock = vibratoCycleDepth * (0.5 - 0.5 * math::Cos(vibratoPhase));
+    double rock = 0.0;
+    bool haveRock = false;
     const auto settleLength = static_cast<std::int64_t>(pressSeconds * sampleRate);
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
@@ -2625,7 +2644,7 @@ void StratPerformer::controlUpdate() noexcept
         const double depth = latched == Articulation::vibrato && vibratoDepth < latchedVibratoSemitones
             ? latchedVibratoSemitones
             : vibratoDepth;
-        double stringRock = rock;
+        double stringRock = 0.0;
         if (st.vibratoFrom > 0.0)
         {
             if (settleLength > 0 && now - st.vibratoSettleStart < settleLength)
@@ -2634,6 +2653,17 @@ void StratPerformer::controlUpdate() noexcept
                                    / static_cast<double>(settleLength)));
             else
                 st.vibratoFrom = 0.0;
+        }
+        if (depth != 0.0 && st.vibratoFrom == 0.0)
+        {
+            if (!haveRock)
+            {
+                rock = vibratoPhase != 0.0
+                    ? vibratoCycleDepth * (0.5 - 0.5 * math::Cos(vibratoPhase))
+                    : 0.0;
+                haveRock = true;
+            }
+            stringRock = rock;
         }
         double playerPull = st.channel != 0 ? channelBend[static_cast<size_t>(st.channel)] : 0.0;
         if (fingerWheel() || st.wheelPull > 0.0 || st.wheelMotion > 0.0)
@@ -2649,7 +2679,7 @@ void StratPerformer::controlUpdate() noexcept
             playerPull = st.wheelPull;
         }
         const double semitones = playerPull + pushed + depth * stringRock;
-        const double ratio = math::Pow(2.0, semitones / 12.0);
+        const double ratio = semitones == 0.0 ? 1.0 : math::Pow(2.0, semitones / 12.0);
         if (ratio != st.bend)
         {
             guitar->setBend(s, ratio);
@@ -2697,85 +2727,77 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
         if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
             chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
         guitar->process(left + done, static_cast<int>(chunk));
-        if (current.amp.on)
-        {
-            const auto pos = current.circuit.position;
-            const bool humCanceled = (current.circuit.guitar == StratCircuit::Guitar::strat
-                && (pos == StratCircuit::Position::bridgeMiddle || pos == StratCircuit::Position::middleNeck))
-                || (current.circuit.guitar == StratCircuit::Guitar::tele
-                    && (pos == StratCircuit::Position::middle || pos == StratCircuit::Position::bridgeNeck));
-            const double circuitVol = sanitizeClamped(current.circuit.volume, 0.0, 1.0, 1.0);
-            const float humScale = static_cast<float>(2.0e-4 * current.playerNoise * circuitVol
-                * (humCanceled ? 0.08 : 1.0));
-            const float hissScale = static_cast<float>(7.0e-5 * current.playerNoise
-                * clamp(math::Sqrt(sampleRate / 48000.0), 0.5, 2.5));
-            const float pinkPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * 1000.0 / sampleRate));
-            const double humStep = 60.0 / sampleRate;
-            const float attackAlpha = static_cast<float>(1.0 - math::Exp(-1.0 / (0.015 * sampleRate)));
-            const float releaseStep = static_cast<float>(1.0 / (0.65 * sampleRate));
-            const int holdTarget = static_cast<int>(math::Lround(0.85 * sampleRate));
-            const bool emitFloor = current.playerNoise > 0.0;
-            for (int i = 0; i < chunk; ++i)
-            {
-                const bool signalPresent = protocodus::dsp::math::Abs(left[done + i]) > 2.0e-4f;
-                if (signalPresent)
-                {
-                    rigHoldSamples = holdTarget;
-                    rigFloorEnv += attackAlpha * (1.0f - rigFloorEnv);
-                }
-                else if (rigHoldSamples > 0)
-                {
-                    --rigHoldSamples;
-                }
-                else if (rigFloorEnv > 0.0f)
-                {
-                    rigFloorEnv = rigFloorEnv > releaseStep ? rigFloorEnv - releaseStep : 0.0f;
-                    if (rigFloorEnv < 1e-5f)
-                        rigFloorEnv = 0.0f;
-                }
-                if (emitFloor && rigFloorEnv > 0.0f)
-                {
-                    rigHumPhase += humStep;
-                    if (rigHumPhase >= 1.0)
-                        rigHumPhase -= 1.0;
-                    double s = 0.0, c = 0.0;
-                    protocodus::dsp::math::SinCosTurns(rigHumPhase, s, c);
-                    const double s2 = 2.0 * s * c;
-                    const double s3 = s * (3.0 - 4.0 * s * s);
-                    const float hum = humScale * static_cast<float>(0.55 * s + 0.30 * s2 + 0.15 * s3);
-                    rigNoiseState ^= rigNoiseState << 13;
-                    rigNoiseState ^= rigNoiseState >> 17;
-                    rigNoiseState ^= rigNoiseState << 5;
-                    const float white = static_cast<float>(static_cast<std::int32_t>(rigNoiseState))
-                        * (1.0f / 2147483648.0f);
-                    rigPinkState += pinkPole * (white - rigPinkState);
-                    if (protocodus::dsp::math::Abs(rigPinkState) < 1e-12f)
-                        rigPinkState = 0.0f;
-                    const float hiss = hissScale * (0.45f * white + 0.55f * rigPinkState);
-                    left[done + i] += rigFloorEnv * (hum + hiss);
-                }
-            }
-        }
-        else
-        {
-            rigFloorEnv = 0.0f;
-            rigHoldSamples = 0;
-            rigPinkState = 0.0f;
-        }
-        amp.process(left + done, left + done, right + done, static_cast<int>(chunk));
-        const double outGain = outputGain;
-        for (int i = 0; i < chunk; ++i)
-        {
-            // The limiter runs on every sample, silence included, so its
-            // delay line stays one look-ahead long.
-            std::array<float, 2> frame {static_cast<float>(left[done + i] * outGain),
-                                        static_cast<float>(right[done + i] * outGain)};
-            limiter.Process(frame);
-            left[done + i] = frame[0];
-            right[done + i] = frame[1];
-        }
         done += static_cast<int>(chunk);
         now += chunk;
+    }
+    if (current.amp.on)
+    {
+        const float humScale = rigHumScale;
+        const float hissScale = rigHissScale;
+        const float pinkPole = rigPinkPole;
+        const double humStep = rigHumStep;
+        const float attackAlpha = rigAttackAlpha;
+        const float releaseStep = rigReleaseStep;
+        const int holdTarget = rigHoldTarget;
+        const bool emitFloor = rigEmitFloor;
+        for (int i = 0; i < samples; ++i)
+        {
+            const bool signalPresent = protocodus::dsp::math::Abs(left[i]) > 2.0e-4f;
+            if (signalPresent)
+            {
+                rigHoldSamples = holdTarget;
+                rigFloorEnv += attackAlpha * (1.0f - rigFloorEnv);
+            }
+            else if (rigHoldSamples > 0)
+            {
+                --rigHoldSamples;
+            }
+            else if (rigFloorEnv > 0.0f)
+            {
+                rigFloorEnv = rigFloorEnv > releaseStep ? rigFloorEnv - releaseStep : 0.0f;
+                if (rigFloorEnv < 1e-5f)
+                    rigFloorEnv = 0.0f;
+            }
+            if (emitFloor && rigFloorEnv > 0.0f)
+            {
+                rigHumPhase += humStep;
+                if (rigHumPhase >= 1.0)
+                    rigHumPhase -= 1.0;
+                double s = 0.0, c = 0.0;
+                protocodus::dsp::math::SinCosTurns(rigHumPhase, s, c);
+                const double s2 = 2.0 * s * c;
+                const double s3 = s * (3.0 - 4.0 * s * s);
+                const float hum = humScale * static_cast<float>(0.55 * s + 0.30 * s2 + 0.15 * s3);
+                rigNoiseState ^= rigNoiseState << 13;
+                rigNoiseState ^= rigNoiseState >> 17;
+                rigNoiseState ^= rigNoiseState << 5;
+                const float white = static_cast<float>(static_cast<std::int32_t>(rigNoiseState))
+                    * (1.0f / 2147483648.0f);
+                rigPinkState += pinkPole * (white - rigPinkState);
+                if (protocodus::dsp::math::Abs(rigPinkState) < 1e-12f)
+                    rigPinkState = 0.0f;
+                const float hiss = hissScale * (0.45f * white + 0.55f * rigPinkState);
+                left[i] += rigFloorEnv * (hum + hiss);
+            }
+        }
+    }
+    else
+    {
+        rigFloorEnv = 0.0f;
+        rigHoldSamples = 0;
+        rigPinkState = 0.0f;
+    }
+    amp.process(left, left, right, samples);
+    const double outGain = outputGain;
+    for (int i = 0; i < samples; ++i)
+    {
+        // The limiter runs on every sample, silence included, so its
+        // delay line stays one look-ahead long.
+        std::array<float, 2> frame {static_cast<float>(left[i] * outGain),
+                                    static_cast<float>(right[i] * outGain)};
+        limiter.Process(frame);
+        left[i] = frame[0];
+        right[i] = frame[1];
     }
 }
 
