@@ -101,7 +101,7 @@ public:
     // vintage Stratocaster values; no treble bleed.
     static constexpr double potOhms = 250e3;
     static constexpr double toneFarads = 0.1e-6;
-    // Voiced within the reported range: 3 m of cable at about 100 pF/m.
+    // Voiced within the reported range: ~4.7 m of cable at about 100 pF/m (470 pF).
     // Lemme gives 300 to 1000 pF for ordinary guitar cables.
     static constexpr double cableFarads = 470e-12;
 

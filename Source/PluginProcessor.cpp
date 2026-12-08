@@ -1275,10 +1275,6 @@ void ElectryAudioProcessor::prepareToPlay (double sampleRate, int)
     sampleRate = juce::jlimit (8000.0, 384000.0,
         std::isfinite (sampleRate) ? sampleRate : 44100.0);
     performer.prepare (sampleRate);
-    if (auto* head = getPlayHead())
-        if (const auto pos = head->getPosition())
-            if (const auto bpm = pos->getBpm(); bpm.hasValue() && std::isfinite (*bpm) && *bpm > 0.0)
-                performer.setTempoBpm (*bpm);
 
     updatePerformerControls();
     discardUiMidiEvents();
