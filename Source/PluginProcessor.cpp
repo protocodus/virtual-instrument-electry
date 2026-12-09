@@ -64,7 +64,7 @@ constexpr std::array<FactoryParameterValue, 41> sCleanStudioValues {{
     { electry::parameters::ampMaster, 0.74f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 0.0f },
+    { electry::parameters::micLeftType, 5.0f },
     { electry::parameters::micLeftPosition, 4.00f },
     { electry::parameters::micLeftDistance, 3.50f },
     { electry::parameters::micLeftAngle, 10.0f },
@@ -108,7 +108,7 @@ constexpr std::array<FactoryParameterValue, 41> tCleanStudioValues {{
     { electry::parameters::ampMaster, 0.74f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 0.0f },
+    { electry::parameters::micLeftType, 5.0f },
     { electry::parameters::micLeftPosition, 4.00f },
     { electry::parameters::micLeftDistance, 3.50f },
     { electry::parameters::micLeftAngle, 10.0f },
@@ -152,7 +152,7 @@ constexpr std::array<FactoryParameterValue, 41> sGlassyChimeValues {{
     { electry::parameters::ampMaster, 0.72f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 1.0f },
+    { electry::parameters::micLeftType, 4.0f },
     { electry::parameters::micLeftPosition, 3.50f },
     { electry::parameters::micLeftDistance, 16.00f },
     { electry::parameters::micLeftAngle, 10.0f },
@@ -160,7 +160,7 @@ constexpr std::array<FactoryParameterValue, 41> sGlassyChimeValues {{
     { electry::parameters::micLeftPan, -60.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 3.0f },
+    { electry::parameters::micRightType, 5.0f },
     { electry::parameters::micRightPosition, 8.00f },
     { electry::parameters::micRightDistance, 18.00f },
     { electry::parameters::micRightAngle, 22.0f },
@@ -196,7 +196,7 @@ constexpr std::array<FactoryParameterValue, 41> tGlassyChimeValues {{
     { electry::parameters::ampMaster, 0.72f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 1.0f },
+    { electry::parameters::micLeftType, 4.0f },
     { electry::parameters::micLeftPosition, 3.50f },
     { electry::parameters::micLeftDistance, 16.00f },
     { electry::parameters::micLeftAngle, 10.0f },
@@ -204,7 +204,7 @@ constexpr std::array<FactoryParameterValue, 41> tGlassyChimeValues {{
     { electry::parameters::micLeftPan, -60.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 3.0f },
+    { electry::parameters::micRightType, 5.0f },
     { electry::parameters::micRightPosition, 8.00f },
     { electry::parameters::micRightDistance, 18.00f },
     { electry::parameters::micRightAngle, 22.0f },
@@ -240,7 +240,7 @@ constexpr std::array<FactoryParameterValue, 41> sFunkQuackValues {{
     { electry::parameters::ampMaster, 0.74f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 9.0f },
+    { electry::parameters::micLeftType, 3.0f },
     { electry::parameters::micLeftPosition, 3.00f },
     { electry::parameters::micLeftDistance, 6.00f },
     { electry::parameters::micLeftAngle, 12.0f },
@@ -248,7 +248,7 @@ constexpr std::array<FactoryParameterValue, 41> sFunkQuackValues {{
     { electry::parameters::micLeftPan, -50.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 2.0f },
+    { electry::parameters::micRightType, 5.0f },
     { electry::parameters::micRightPosition, 6.50f },
     { electry::parameters::micRightDistance, 8.00f },
     { electry::parameters::micRightAngle, 25.0f },
@@ -284,7 +284,7 @@ constexpr std::array<FactoryParameterValue, 41> tFunkQuackValues {{
     { electry::parameters::ampMaster, 0.74f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 9.0f },
+    { electry::parameters::micLeftType, 3.0f },
     { electry::parameters::micLeftPosition, 3.00f },
     { electry::parameters::micLeftDistance, 6.00f },
     { electry::parameters::micLeftAngle, 12.0f },
@@ -292,7 +292,7 @@ constexpr std::array<FactoryParameterValue, 41> tFunkQuackValues {{
     { electry::parameters::micLeftPan, -50.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 2.0f },
+    { electry::parameters::micRightType, 5.0f },
     { electry::parameters::micRightPosition, 6.50f },
     { electry::parameters::micRightDistance, 8.00f },
     { electry::parameters::micRightAngle, 25.0f },
@@ -328,7 +328,7 @@ constexpr std::array<FactoryParameterValue, 41> sWarmBluesValues {{
     { electry::parameters::ampMaster, 0.62f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 6.0f },
+    { electry::parameters::micLeftType, 2.0f },
     { electry::parameters::micLeftPosition, 4.50f },
     { electry::parameters::micLeftDistance, 9.00f },
     { electry::parameters::micLeftAngle, 15.0f },
@@ -372,7 +372,7 @@ constexpr std::array<FactoryParameterValue, 41> tWarmBluesValues {{
     { electry::parameters::ampMaster, 0.62f },
     { electry::parameters::cabinet, 0.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 6.0f },
+    { electry::parameters::micLeftType, 2.0f },
     { electry::parameters::micLeftPosition, 4.50f },
     { electry::parameters::micLeftDistance, 9.00f },
     { electry::parameters::micLeftAngle, 15.0f },
@@ -416,7 +416,7 @@ constexpr std::array<FactoryParameterValue, 40> sBritishCrunchValues {{
     { electry::parameters::ampMaster, 0.72f },
     { electry::parameters::cabinet, 1.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 5.0f },
+    { electry::parameters::micLeftType, 0.0f },
     { electry::parameters::micLeftPosition, 4.50f },
     { electry::parameters::micLeftDistance, 7.00f },
     { electry::parameters::micLeftAngle, 15.0f },
@@ -424,7 +424,7 @@ constexpr std::array<FactoryParameterValue, 40> sBritishCrunchValues {{
     { electry::parameters::micLeftPan, -55.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 6.0f },
+    { electry::parameters::micRightType, 2.0f },
     { electry::parameters::micRightPosition, 7.50f },
     { electry::parameters::micRightDistance, 9.00f },
     { electry::parameters::micRightAngle, 22.0f },
@@ -459,7 +459,7 @@ constexpr std::array<FactoryParameterValue, 40> tBritishCrunchValues {{
     { electry::parameters::ampMaster, 0.72f },
     { electry::parameters::cabinet, 1.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 5.0f },
+    { electry::parameters::micLeftType, 0.0f },
     { electry::parameters::micLeftPosition, 4.50f },
     { electry::parameters::micLeftDistance, 7.00f },
     { electry::parameters::micLeftAngle, 15.0f },
@@ -467,7 +467,7 @@ constexpr std::array<FactoryParameterValue, 40> tBritishCrunchValues {{
     { electry::parameters::micLeftPan, -55.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 6.0f },
+    { electry::parameters::micRightType, 2.0f },
     { electry::parameters::micRightPosition, 7.50f },
     { electry::parameters::micRightDistance, 9.00f },
     { electry::parameters::micRightAngle, 22.0f },
@@ -502,7 +502,7 @@ constexpr std::array<FactoryParameterValue, 40> sVintageDriveValues {{
     { electry::parameters::ampMaster, 0.62f },
     { electry::parameters::cabinet, 1.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 8.0f },
+    { electry::parameters::micLeftType, 1.0f },
     { electry::parameters::micLeftPosition, 4.00f },
     { electry::parameters::micLeftDistance, 8.00f },
     { electry::parameters::micLeftAngle, 12.0f },
@@ -510,7 +510,7 @@ constexpr std::array<FactoryParameterValue, 40> sVintageDriveValues {{
     { electry::parameters::micLeftPan, -55.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 7.0f },
+    { electry::parameters::micRightType, 3.0f },
     { electry::parameters::micRightPosition, 7.50f },
     { electry::parameters::micRightDistance, 10.00f },
     { electry::parameters::micRightAngle, 25.0f },
@@ -545,7 +545,7 @@ constexpr std::array<FactoryParameterValue, 40> tVintageDriveValues {{
     { electry::parameters::ampMaster, 0.62f },
     { electry::parameters::cabinet, 1.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 8.0f },
+    { electry::parameters::micLeftType, 1.0f },
     { electry::parameters::micLeftPosition, 4.00f },
     { electry::parameters::micLeftDistance, 8.00f },
     { electry::parameters::micLeftAngle, 12.0f },
@@ -553,7 +553,7 @@ constexpr std::array<FactoryParameterValue, 40> tVintageDriveValues {{
     { electry::parameters::micLeftPan, -55.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 7.0f },
+    { electry::parameters::micRightType, 3.0f },
     { electry::parameters::micRightPosition, 7.50f },
     { electry::parameters::micRightDistance, 10.00f },
     { electry::parameters::micRightAngle, 25.0f },
@@ -588,7 +588,7 @@ constexpr std::array<FactoryParameterValue, 40> sHotRodLeadValues {{
     { electry::parameters::ampMaster, 0.58f },
     { electry::parameters::cabinet, 2.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 5.0f },
+    { electry::parameters::micLeftType, 0.0f },
     { electry::parameters::micLeftPosition, 5.00f },
     { electry::parameters::micLeftDistance, 6.00f },
     { electry::parameters::micLeftAngle, 15.0f },
@@ -596,7 +596,7 @@ constexpr std::array<FactoryParameterValue, 40> sHotRodLeadValues {{
     { electry::parameters::micLeftPan, -50.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 7.0f },
+    { electry::parameters::micRightType, 4.0f },
     { electry::parameters::micRightPosition, 8.50f },
     { electry::parameters::micRightDistance, 8.00f },
     { electry::parameters::micRightAngle, 25.0f },
@@ -631,7 +631,7 @@ constexpr std::array<FactoryParameterValue, 40> tHotRodLeadValues {{
     { electry::parameters::ampMaster, 0.58f },
     { electry::parameters::cabinet, 2.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 5.0f },
+    { electry::parameters::micLeftType, 0.0f },
     { electry::parameters::micLeftPosition, 5.00f },
     { electry::parameters::micLeftDistance, 6.00f },
     { electry::parameters::micLeftAngle, 15.0f },
@@ -639,7 +639,7 @@ constexpr std::array<FactoryParameterValue, 40> tHotRodLeadValues {{
     { electry::parameters::micLeftPan, -50.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 7.0f },
+    { electry::parameters::micRightType, 4.0f },
     { electry::parameters::micRightPosition, 8.50f },
     { electry::parameters::micRightDistance, 8.00f },
     { electry::parameters::micRightAngle, 25.0f },
@@ -674,7 +674,7 @@ constexpr std::array<FactoryParameterValue, 40> sBritishRockValues {{
     { electry::parameters::ampMaster, 0.64f },
     { electry::parameters::cabinet, 1.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 8.0f },
+    { electry::parameters::micLeftType, 1.0f },
     { electry::parameters::micLeftPosition, 4.00f },
     { electry::parameters::micLeftDistance, 6.00f },
     { electry::parameters::micLeftAngle, 12.0f },
@@ -682,7 +682,7 @@ constexpr std::array<FactoryParameterValue, 40> sBritishRockValues {{
     { electry::parameters::micLeftPan, -55.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 6.0f },
+    { electry::parameters::micRightType, 2.0f },
     { electry::parameters::micRightPosition, 7.50f },
     { electry::parameters::micRightDistance, 8.00f },
     { electry::parameters::micRightAngle, 25.0f },
@@ -717,7 +717,7 @@ constexpr std::array<FactoryParameterValue, 40> tBritishRockValues {{
     { electry::parameters::ampMaster, 0.64f },
     { electry::parameters::cabinet, 1.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 8.0f },
+    { electry::parameters::micLeftType, 1.0f },
     { electry::parameters::micLeftPosition, 4.00f },
     { electry::parameters::micLeftDistance, 6.00f },
     { electry::parameters::micLeftAngle, 12.0f },
@@ -725,7 +725,7 @@ constexpr std::array<FactoryParameterValue, 40> tBritishRockValues {{
     { electry::parameters::micLeftPan, -55.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 6.0f },
+    { electry::parameters::micRightType, 2.0f },
     { electry::parameters::micRightPosition, 7.50f },
     { electry::parameters::micRightDistance, 8.00f },
     { electry::parameters::micRightAngle, 25.0f },
@@ -760,7 +760,7 @@ constexpr std::array<FactoryParameterValue, 40> sModernMetalValues {{
     { electry::parameters::ampMaster, 0.58f },
     { electry::parameters::cabinet, 2.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 5.0f },
+    { electry::parameters::micLeftType, 0.0f },
     { electry::parameters::micLeftPosition, 4.00f },
     { electry::parameters::micLeftDistance, 5.00f },
     { electry::parameters::micLeftAngle, 12.0f },
@@ -768,7 +768,7 @@ constexpr std::array<FactoryParameterValue, 40> sModernMetalValues {{
     { electry::parameters::micLeftPan, -60.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 9.0f },
+    { electry::parameters::micRightType, 3.0f },
     { electry::parameters::micRightPosition, 7.00f },
     { electry::parameters::micRightDistance, 7.00f },
     { electry::parameters::micRightAngle, 22.0f },
@@ -803,7 +803,7 @@ constexpr std::array<FactoryParameterValue, 40> tModernMetalValues {{
     { electry::parameters::ampMaster, 0.58f },
     { electry::parameters::cabinet, 2.0f },
     { electry::parameters::micLeftEnabled, 1.0f },
-    { electry::parameters::micLeftType, 5.0f },
+    { electry::parameters::micLeftType, 0.0f },
     { electry::parameters::micLeftPosition, 4.00f },
     { electry::parameters::micLeftDistance, 5.00f },
     { electry::parameters::micLeftAngle, 12.0f },
@@ -811,7 +811,7 @@ constexpr std::array<FactoryParameterValue, 40> tModernMetalValues {{
     { electry::parameters::micLeftPan, -60.0f },
     { electry::parameters::micLeftPhase, 0.0f },
     { electry::parameters::micRightEnabled, 1.0f },
-    { electry::parameters::micRightType, 9.0f },
+    { electry::parameters::micRightType, 3.0f },
     { electry::parameters::micRightPosition, 7.00f },
     { electry::parameters::micRightDistance, 7.00f },
     { electry::parameters::micRightAngle, 22.0f },
@@ -1151,9 +1151,8 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
     };
 
     const juce::StringArray micNames {
-        "Omni Condenser", "Cardioid Condenser", "Small Omni", "Tube Omni",
-        "Vintage Tube", "Dynamic", "Ribbon", "Condenser",
-        "Large Dynamic", "FET Condenser"
+        "Dynamic", "Large Dynamic", "Ribbon",
+        "FET Condenser", "Tube Condenser", "Omni Condenser"
     };
 
     result.push_back (std::make_unique<juce::AudioParameterChoice> (
@@ -1288,7 +1287,7 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
             juce::ParameterID { onId, 1 }, onName, micDefaults.on));
 
         result.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { typeId, 1 }, typeName, micNames, micDefaults.type));
+            juce::ParameterID { typeId, 1 }, typeName, micNames, 0));
 
         addFloat (posId, posName, { 0.0f, 15.0f, 0.1f },
                   static_cast<float> (micDefaults.position * 100.0),
@@ -1753,10 +1752,11 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.cabinet = static_cast<protocodus::dsp::rigs::Cabinet> (juce::jlimit (0, 2,
         juce::roundToInt (valueOf (parameterPointers.cabinet, 0.0f, 2.0f))));
 
+    static constexpr std::array<int, 6> kElectryMicToRig { 5, 8, 6, 9, 4, 0 };
     constexpr double degToRad = 3.14159265358979323846 / 180.0;
     next.amp.mics[0].on = valueOf (parameterPointers.micLeftEnabled, 0.0f, 1.0f, 1.0f) >= 0.5f;
-    next.amp.mics[0].type = juce::jlimit (0, 9,
-        juce::roundToInt (valueOf (parameterPointers.micLeftType, 0.0f, 9.0f, 5.0f)));
+    next.amp.mics[0].type = kElectryMicToRig[static_cast<std::size_t> (juce::jlimit (0, 5,
+        juce::roundToInt (valueOf (parameterPointers.micLeftType, 0.0f, 5.0f, 0.0f))))];
     next.amp.mics[0].position = 0.01 * valueOf (parameterPointers.micLeftPosition, 0.0f, 15.0f, 0.0f);
     next.amp.mics[0].distance = 0.01 * valueOf (parameterPointers.micLeftDistance, 1.0f, 100.0f, 3.0f);
     next.amp.mics[0].angle = degToRad * valueOf (parameterPointers.micLeftAngle, 0.0f, 90.0f, 0.0f);
@@ -1767,8 +1767,8 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.mics[0].phaseInvert = valueOf (parameterPointers.micLeftPhase, 0.0f, 1.0f, 0.0f) >= 0.5f;
 
     next.amp.mics[1].on = valueOf (parameterPointers.micRightEnabled, 0.0f, 1.0f, 1.0f) >= 0.5f;
-    next.amp.mics[1].type = juce::jlimit (0, 9,
-        juce::roundToInt (valueOf (parameterPointers.micRightType, 0.0f, 9.0f, 5.0f)));
+    next.amp.mics[1].type = kElectryMicToRig[static_cast<std::size_t> (juce::jlimit (0, 5,
+        juce::roundToInt (valueOf (parameterPointers.micRightType, 0.0f, 5.0f, 0.0f))))];
     next.amp.mics[1].position = 0.01 * valueOf (parameterPointers.micRightPosition, 0.0f, 15.0f, 0.0f);
     next.amp.mics[1].distance = 0.01 * valueOf (parameterPointers.micRightDistance, 1.0f, 100.0f, 3.0f);
     next.amp.mics[1].angle = degToRad * valueOf (parameterPointers.micRightAngle, 0.0f, 90.0f, 0.0f);

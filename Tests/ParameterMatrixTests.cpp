@@ -100,7 +100,7 @@ public:
         if (name == "Presence")
             return { Reach::Held, "", { { ampEnabled, 1.0f }, { ampGain, 0.3f } } };
         if (name == "Mic L enabled" || name == "Mic R enabled")
-            return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { micRightType, 6.0f / 9.0f } } };
+            return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { micRightType, 2.0f / 5.0f } } };
 
         if (name == "Gain" && value <= 0.0f)
             return { Reach::Held, "", { { ampEnabled, 1.0f } },

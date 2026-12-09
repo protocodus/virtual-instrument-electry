@@ -63,7 +63,7 @@ constexpr std::array<ParameterExpectation, 47> expectedParameters {{
     { electry::parameters::ampMaster,        0.5f,   1.0e-5f },
     { electry::parameters::cabinet,          0.0f,   1.0e-5f },
     { electry::parameters::micLeftEnabled,   1.0f,   1.0e-5f },
-    { electry::parameters::micLeftType,      5.0f,   1.0e-5f },
+    { electry::parameters::micLeftType,      0.0f,   1.0e-5f },
     { electry::parameters::micLeftPosition,  0.0f,   1.0e-5f },
     { electry::parameters::micLeftDistance,  3.0f,   1.0e-4f },
     { electry::parameters::micLeftAngle,     0.0f,   1.0e-4f },
@@ -71,7 +71,7 @@ constexpr std::array<ParameterExpectation, 47> expectedParameters {{
     { electry::parameters::micLeftPan,    -100.0f,   1.0e-4f },
     { electry::parameters::micLeftPhase,     0.0f,   1.0e-5f },
     { electry::parameters::micRightEnabled,  1.0f,   1.0e-5f },
-    { electry::parameters::micRightType,     5.0f,   1.0e-5f },
+    { electry::parameters::micRightType,     0.0f,   1.0e-5f },
     { electry::parameters::micRightPosition, 0.0f,   1.0e-5f },
     { electry::parameters::micRightDistance, 3.0f,   1.0e-4f },
     { electry::parameters::micRightAngle,    0.0f,   1.0e-4f },
@@ -253,8 +253,12 @@ void testFactoryProgramsAndFormatting()
     checkText (electry::parameters::cabinet, 0.0f, "1x12 Open");
     checkText (electry::parameters::cabinet, 1.0f, "4x12 T");
     checkText (electry::parameters::cabinet, 2.0f, "4x12 V");
-    checkText (electry::parameters::micLeftType, 8.0f, "Large Dynamic");
-    checkText (electry::parameters::micLeftType, 9.0f, "FET Condenser");
+    checkText (electry::parameters::micLeftType, 0.0f, "Dynamic");
+    checkText (electry::parameters::micLeftType, 1.0f, "Large Dynamic");
+    checkText (electry::parameters::micLeftType, 2.0f, "Ribbon");
+    checkText (electry::parameters::micLeftType, 3.0f, "FET Condenser");
+    checkText (electry::parameters::micLeftType, 4.0f, "Tube Condenser");
+    checkText (electry::parameters::micLeftType, 5.0f, "Omni Condenser");
     setParameterValue (*p, electry::parameters::timingSync, 0.0f);
     checkText (electry::parameters::articulationTiming, 0.5f, "1.00x");
     setParameterValue (*p, electry::parameters::timingSync, 1.0f);
@@ -332,7 +336,7 @@ void testAudioKeyswitchesAndStratTeleAmp()
     setParameterValue (*p, electry::parameters::ampEnabled, 1.0f);
     setParameterValue (*p, electry::parameters::cabinetEnabled, 1.0f);
     setParameterValue (*p, electry::parameters::micLeftPosition, 0.0f);
-    setParameterValue (*p, electry::parameters::micRightType, 6.0f);
+    setParameterValue (*p, electry::parameters::micRightType, 2.0f);
     setParameterValue (*p, electry::parameters::micRightDistance, 30.0f);
     renderSeconds (*p, 0.15); // warm up amp rig
     midi.addEvent (juce::MidiMessage::noteOn (1, 45, (juce::uint8) 115), 0);
