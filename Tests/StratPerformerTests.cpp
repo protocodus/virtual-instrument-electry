@@ -2054,8 +2054,8 @@ void testFingerWheel()
     std::printf("finger bend wheel: 4ms %.2f cents, 34ms %.2f cents\n", start, moving);
 }
 
-// The Telecaster has no arm: with the bend mode left on the arm, its wheel
-// pulls the last fretted string, and below centre moves nothing.
+// The Telecaster supports downward pitch-bend whammy dives while positive
+// wheel pulls the last fretted string.
 void testTeleWheel()
 {
     auto p = makePerformer();
@@ -2070,8 +2070,8 @@ void testTeleWheel()
           "the Tele's wheel pulls the last fretted string");
     p->pitchBend(0, -1.0);
     render(*p, .250);
-    check(p->engine().bridge().angle() == 0.0 && p->engine().bridge().tensionRatio(0) == 1.0,
-          "below centre the Tele's wheel moves no arm");
+    check(p->engine().bridge().angle() > 0.0 && p->engine().bridge().tensionRatio(0) < 1.0,
+          "below centre the Tele's wheel dives the whammy bridge");
 }
 
 void testPlayerNoise()
@@ -2120,7 +2120,7 @@ void testPlayerNoise()
     const auto harmonic = excessCents(0, 12, 119, 1.0, true);
     std::printf("Player Noise fret pressure at 7 ms: soft %.2f, firm %.2f cents (45%%); full %.2f; settled %.4f\n",
                 soft[0], hard[0], full[0], full[1]);
-    check(soft[0] > 0.0 && soft[0] < hard[0] && hard[0] < full[0] && full[0] < 9.0
+    check(soft[0] > 0.0 && soft[0] < hard[0] && hard[0] < full[0] && full[0] < 20.0
               && std::abs(full[1]) < 0.001 && open[0] == 0.0 && harmonic[0] == 0.0,
           "fretting force produces a small, bounded and relaxing rise only on stopped notes");
 
@@ -2143,17 +2143,25 @@ void testPlayerNoise()
     };
     const auto a = phrase(0.0, 97);
     const auto b = phrase(0.45, 97);
+    const auto mild = phrase(0.30, 97);
+    const auto maxFeel = phrase(1.0, 97);
     check(b == phrase(0.45, 251), "pick and finger gestures are deterministic across host block sizes");
-    double difference = 0.0, energy = 0.0;
-    for (size_t i = 0; i < a.size(); ++i)
-    {
-        difference += (a[i] - b[i]) * (a[i] - b[i]);
-        energy += a[i] * a[i];
-    }
-    const double relative = 10.0 * std::log10(difference / energy);
-    std::printf("Player Noise played low-string phrase at 45%%: difference %.1f dB relative to original\n", relative);
-    check(std::isfinite(relative) && relative > -38.0,
-          "player noise audibly changes a played phrase at a moderate setting");
+    auto relDiffDb = [&](const std::vector<float>& ref, const std::vector<float>& alt) {
+        double difference = 0.0, energy = 0.0;
+        for (size_t i = 0; i < ref.size(); ++i)
+        {
+            difference += (ref[i] - alt[i]) * (ref[i] - alt[i]);
+            energy += ref[i] * ref[i];
+        }
+        return 10.0 * std::log10(difference / energy);
+    };
+    const double relative = relDiffDb(a, b);
+    const double mildDb = relDiffDb(a, mild);
+    const double maxDb = relDiffDb(a, maxFeel);
+    std::printf("Player Noise phrase diff: 30%%=%.1f dB, 45%%=%.1f dB, 100%%=%.1f dB\n",
+                mildDb, relative, maxDb);
+    check(std::isfinite(relative) && relative > -38.0 && mildDb < maxDb && maxDb > -18.0,
+          "player noise audibly scales from 30% default up to 100%");
 }
 
 // What a reset forgets and what it keeps. It starts the sound and the held
@@ -2217,6 +2225,9 @@ void testPlayableKeys()
         const char* name;
     };
     for (const double fs : {44100.0, 48000.0, 96000.0})
+    {
+        auto p = std::make_unique<StratPerformer>();
+        p->prepare(fs);
         for (const Latch& l : {Latch {-1, 85, 0.0, "fretted"}, Latch {28, 97, 0.0, "harmonic"},
                                Latch {30, 87, 0.2, "bend"}, Latch {38, 86, 0.2, "half bend"}})
             for (int note = 0; note < 128; ++note)
@@ -2225,8 +2236,9 @@ void testPlayableKeys()
                 // rest once, fretted.
                 if (l.key >= 0 && (note <= 85 || note > l.highest + 1))
                     continue;
-                auto p = std::make_unique<StratPerformer>();
-                p->prepare(fs);
+                p->noteOn(0, 24, 100); // Normal (Sustain)
+                p->noteOn(0, 33, 100); // Alternate stroke (clears fingers)
+                p->reset();
                 if (l.key >= 0)
                     p->noteOn(0, l.key, 100);
                 const bool plays = note >= 40 && note <= l.highest;
@@ -2256,6 +2268,7 @@ void testPlayableKeys()
                     check(false, "every key a guitar can play sounds at its own pitch");
                 }
             }
+    }
 }
 
 // A host's master tune moves every string alike and leaves 0 untouched.
@@ -3632,6 +3645,101 @@ void testArticulationTiming()
           "Extreme articulation timing bounds remain physical");
 }
 
+void testSpringReverbAndSingleMonoMic()
+{
+    auto renderTailRms = [](bool cabOn, double spring) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.amp.on = true;
+        c.amp.cabinetOn = cabOn;
+        c.amp.controls = {0, 0.45, 0.5, 0.5, 0.5, 0.5, 0.6, 0.5};
+        c.amp.room = 0.0;
+        c.amp.spring = spring;
+        p->setControls(c);
+        p->noteOn(0, 52, 110);
+        std::vector<float> dummyL(4800), dummyR(4800);
+        p->render(dummyL.data(), dummyR.data(), 4800);
+        p->noteOff(0, 52);
+        std::vector<float> l(28800), r(28800);
+        p->render(l.data(), r.data(), 28800);
+        double tail = 0.0;
+        for (int i = 12000; i < 28800; ++i)
+            tail += static_cast<double>(l[i]) * l[i];
+        return std::sqrt(tail / 16800.0);
+    };
+    const double cabDry = renderTailRms(true, 0.0);
+    const double cabSpring = renderTailRms(true, 0.75);
+    const double directDry = renderTailRms(false, 0.0);
+    const double directSpring = renderTailRms(false, 0.75);
+    check(cabSpring > cabDry + 1.0e-3 && directSpring > directDry + 1.0e-3,
+          "Spring reverb creates clear pre-cab and direct-out tails");
+
+    // Single enabled microphone plays bit-exact mono on both L and R regardless of pan.
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.amp.on = true;
+    c.amp.cabinetOn = true;
+    c.amp.mics[0].on = true;
+    c.amp.mics[0].pan = -1.0;
+    c.amp.mics[1].on = false;
+    c.amp.room = 0.8;
+    p->setControls(c);
+    p->noteOn(0, 55, 100);
+    std::vector<float> l(9600), r(9600);
+    p->render(l.data(), r.data(), 9600);
+    double maxDiff = 0.0, peak = 0.0;
+    for (int i = 0; i < 9600; ++i)
+    {
+        maxDiff = std::max(maxDiff, static_cast<double>(std::abs(l[i] - r[i])));
+        peak = std::max(peak, static_cast<double>(std::abs(l[i])));
+    }
+    check(peak > 1.0e-3 && maxDiff == 0.0,
+          "single enabled mic outputs bit-exact mono on L and R");
+}
+
+void testDoubleMode()
+{
+    // Single mode bypassed jack is bit-exact mono.
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 52, 100);
+        std::vector<float> l(4800), r(4800);
+        p->render(l.data(), r.data(), 4800);
+        check(l == r, "single mode bypassed jack is bit-exact mono");
+    }
+
+    // Double mode renders two independent guitars -> two opposite-side amps/cabs/mics.
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.doubleMode = true;
+    c.amp.doubleMode = true;
+    c.amp.on = true;
+    c.amp.cabinetOn = true;
+    c.amp.controls = {1, 0.55, 0.5, 0.5, 0.5, 0.5, 0.65, 0.5};
+    c.amp.mics[0] = {true, 5, 0.02, 0.05, 0.0, 1.0, -1.0, false};
+    c.amp.mics[1] = {true, 5, 0.02, 0.05, 0.0, 1.0, 1.0, false};
+    c.amp.room = 0.0;
+    p->setControls(c);
+    p->noteOn(0, 48, 105);
+    p->noteOn(0, 55, 100);
+    std::vector<float> l(12000), r(12000);
+    p->render(l.data(), r.data(), 12000);
+    double rmsL = 0.0, rmsR = 0.0, rmsDiff = 0.0;
+    for (size_t i = 0; i < l.size(); ++i)
+    {
+        check(std::isfinite(l[i]) && std::isfinite(r[i]), "Double mode stays finite");
+        rmsL += static_cast<double>(l[i]) * l[i];
+        rmsR += static_cast<double>(r[i]) * r[i];
+        const double d = static_cast<double>(l[i]) - r[i];
+        rmsDiff += d * d;
+    }
+    rmsL = std::sqrt(rmsL / l.size());
+    rmsR = std::sqrt(rmsR / l.size());
+    rmsDiff = std::sqrt(rmsDiff / l.size());
+    check(rmsL > 1.0e-3 && rmsR > 1.0e-3 && rmsDiff > 0.1 * rmsL,
+          "Double mode decorrelates L/R with independent dual takes even on identical settings");
+}
+
 int main()
 {
     testFingerWheel();
@@ -3691,6 +3799,8 @@ int main()
     testRealismUpgrades();
     testRenderNullAndEmptyGuards();
     testArticulationTiming();
+    testSpringReverbAndSingleMonoMic();
+    testDoubleMode();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

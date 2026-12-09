@@ -31,6 +31,7 @@ struct StratControls
     bool timingSync = false;      // false: Free (0.5x..2.0x), true: Tempo Sync (1/32..1/4)
     double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8 Sync)
     int oversampling = 1;         // 1 = 1x (default), 2 = 2x, 4 = 4x
+    bool doubleMode = false;      // true: independent dual guitars & opposite cabinets/mics
 
     bool operator==(const StratControls& o) const noexcept
     {
@@ -40,7 +41,7 @@ struct StratControls
             && amp == o.amp && outputDecibels == o.outputDecibels
             && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead
             && timingSync == o.timingSync && articulationTiming == o.articulationTiming
-            && oversampling == o.oversampling;
+            && oversampling == o.oversampling && doubleMode == o.doubleMode;
     }
 };
 
@@ -73,9 +74,9 @@ struct StratControls
 // keeps what the keyswitches latched.
 // Channel 1 uses the tremolo arm by default. With fingerBendWheel enabled,
 // positive wheel pulls the most recently struck fretted string by up to a tone
-// and negative wheel still dips the arm. The Telecaster has no arm: its wheel
-// always pulls the string so, and below centre does nothing. Pitch bend on channels 2 to 16
-// bends that channel's string at MPE's 48-semitone range. The mod wheel lays
+// and negative wheel still dips the arm. The Telecaster supports negative wheel
+// dive (whammy) while positive wheel pulls the string (or clamps at zero).
+// Pitch bend on channels 2 to 16 bends that channel's string at MPE's 48-semitone range. The mod wheel lays
 // the picking hand's palm on the strings across all play modes, from off to
 // a full palm mute at the top; channel pressure adds fretting-hand vibrato;
 // the sustain pedal lets released notes ring. A chord's key let go holds its
@@ -349,7 +350,12 @@ private:
     double effectiveStrumSeconds(double baseSeconds, double velocity) const noexcept;
     void applyPalm() noexcept;
     void controlUpdate() noexcept;
+    void renderRawJack(float* jackOut, int samples, bool includeRigFloor) noexcept;
+    void syncDoublePartnerState() noexcept;
 
+    bool isDoublePartner = false;
+    std::unique_ptr<StratPerformer> doublePartner;
+    std::array<float, 64> partnerBuf {};
     std::unique_ptr<StratEngine> guitar;
     StratControls current;
     double tempoBpm = 120.0;

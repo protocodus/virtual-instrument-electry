@@ -596,10 +596,23 @@ void StratPerformer::prepare(double rate)
     pullRise = -math::Expm1(-controlSeconds / 0.014);
     pullRelease = -math::Expm1(-controlSeconds / 0.010);
     guitar->prepare(rate);
-    amp.prepare(rate);
-    protocodus::LimiterSettings limiterSettings = protocodus::kTruePeakLimiter;
-    limiterSettings.ceiling = static_cast<float>(StratPerformer::outputCeiling / jackToHost);
-    limiter.Prepare(rate, {}, limiterSettings);
+    if (isDoublePartner)
+    {
+        guitar->setStringDetuneCents({{-2.1, 1.7, -1.4, 2.3, -1.8, 1.5}});
+    }
+    else
+    {
+        amp.prepare(rate);
+        protocodus::LimiterSettings limiterSettings = protocodus::kTruePeakLimiter;
+        limiterSettings.ceiling = static_cast<float>(StratPerformer::outputCeiling / jackToHost);
+        limiter.Prepare(rate, {}, limiterSettings);
+        if (!doublePartner)
+        {
+            doublePartner = std::make_unique<StratPerformer>();
+            doublePartner->isDoublePartner = true;
+        }
+        doublePartner->prepare(rate);
+    }
     rigHissRateScale = clamp(math::Sqrt(sampleRate / 48000.0), 0.5, 2.5);
     rigPinkPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * 1000.0 / sampleRate));
     rigHumStep = 60.0 / sampleRate;
@@ -613,8 +626,11 @@ void StratPerformer::prepare(double rate)
 void StratPerformer::reset() noexcept
 {
     guitar->reset();
-    amp.reset();
-    limiter.Reset();
+    if (!isDoublePartner)
+    {
+        amp.reset();
+        limiter.Reset();
+    }
     guitar->setArm(0.0);
     armFrom = armTo = armNow = 0.0;
     armStart = armLength = 0;
@@ -634,7 +650,8 @@ void StratPerformer::reset() noexcept
     vibratoCycleHz = vibratoRateHz();
     vibratoCycleDepth = 1.0;
     vibratoHold = 0;
-    wobble = protocodus::dsp::math::Random(wobbleSeed);
+    const std::uint32_t seedXor = isDoublePartner ? 0x5A3C96F1u : 0u;
+    wobble = protocodus::dsp::math::Random(wobbleSeed ^ seedXor);
     pedal = false;
     damping = false;
     solo = 0;
@@ -643,13 +660,13 @@ void StratPerformer::reset() noexcept
     lastWasOpen = false;
     lastStrokeString = -1;
     lastStrokeCount = 0;
-    nextStrokeUp = false;
-    tilt = tiltSeed;
-    scatter = protocodus::dsp::math::Random(scatterSeed);
-    press = protocodus::dsp::math::Random(pressSeed);
-    fretHand = protocodus::dsp::math::Random(fretHandSeed);
-    playerHand = 0xA511E9B3u;
-    rigNoiseState = 0x5A17C3E1u;
+    nextStrokeUp = isDoublePartner;
+    tilt = tiltSeed ^ seedXor;
+    scatter = protocodus::dsp::math::Random(scatterSeed ^ seedXor);
+    press = protocodus::dsp::math::Random(pressSeed ^ seedXor);
+    fretHand = protocodus::dsp::math::Random(fretHandSeed ^ seedXor);
+    playerHand = 0xA511E9B3u ^ seedXor;
+    rigNoiseState = 0x5A17C3E1u ^ seedXor;
     rigHumPhase = 0.0;
     rigFloorEnv = 0.0f;
     rigHoldSamples = 0;
@@ -663,6 +680,35 @@ void StratPerformer::reset() noexcept
     delayedHead = delayedCount = 0;
     now = 0;
     applyPalm();
+    if (!isDoublePartner && doublePartner)
+        doublePartner->reset();
+}
+
+void StratPerformer::syncDoublePartnerState() noexcept
+{
+    if (!doublePartner)
+        return;
+    doublePartner->reset();
+    doublePartner->setTempoBpm(tempoBpm);
+    doublePartner->now = now;
+    doublePartner->latched = latched;
+    doublePartner->strokes = strokes;
+    doublePartner->fingers = fingers;
+    doublePartner->damping = damping;
+    doublePartner->solo = solo;
+    doublePartner->pedal = pedal;
+    doublePartner->wheel = wheel;
+    doublePartner->wheelTarget = wheelTarget;
+    doublePartner->vibratoDepth = vibratoDepth;
+    doublePartner->vibratoTarget = vibratoTarget;
+    doublePartner->mainWheelPosition = mainWheelPosition;
+    doublePartner->armNow = armNow;
+    doublePartner->armFrom = armFrom;
+    doublePartner->armTo = armTo;
+    doublePartner->armStart = 0;
+    doublePartner->armLength = 0;
+    doublePartner->guitar->setArm(armNow);
+    doublePartner->applyPalm();
 }
 
 void StratPerformer::setControls(const StratControls& controls) noexcept
@@ -677,6 +723,7 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
             dispatch(m);
         }
     latency = controls.lookahead ? static_cast<int>(math::Lround(lookaheadSeconds * sampleRate)) : 0;
+    const bool prevDouble = current.doubleMode;
     const bool wasFingerWheel = fingerWheel();
     current = controls;
     const bool changedBendMode = fingerWheel() != wasFingerWheel;
@@ -694,7 +741,9 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.outputDecibels = sanitizeClamped(controls.outputDecibels, -24.0, 12.0, 0.0);
     current.articulationTiming = sanitizeClamped(controls.articulationTiming, 0.0, 1.0, 0.5);
     current.oversampling = controls.oversampling >= 4 ? 4 : (controls.oversampling == 2 ? 2 : 1);
+    current.doubleMode = isDoublePartner ? false : (controls.doubleMode || controls.amp.doubleMode);
     current.amp.oversampling = current.oversampling;
+    current.amp.doubleMode = current.doubleMode;
     const int prevEngineOs = guitar->oversamplingFactor();
     guitar->setOversampling(current.oversampling);
     if (guitar->oversamplingFactor() != prevEngineOs)
@@ -708,8 +757,12 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
         }
     }
     guitar->setControls(current.circuit);
-    amp.setSettings(current.amp);
-    current.amp = amp.settings();
+    if (!isDoublePartner)
+    {
+        amp.setSettings(current.amp);
+        current.amp = amp.settings();
+        current.doubleMode = current.amp.doubleMode;
+    }
     outputGain = math::Pow(10.0, current.outputDecibels / 20.0);
     {
         const auto pos = current.circuit.position;
@@ -718,17 +771,42 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
             || (current.circuit.guitar == StratCircuit::Guitar::tele
                 && (pos == StratCircuit::Position::middle || pos == StratCircuit::Position::bridgeNeck));
         const double circuitVol = sanitizeClamped(current.circuit.volume, 0.0, 1.0, 1.0);
-        rigHumScale = static_cast<float>(2.6e-4 * current.playerNoise * circuitVol
-            * (humCanceled ? 0.08 : 1.0));
-        rigHissScale = static_cast<float>(9.5e-5 * current.playerNoise * rigHissRateScale);
-        rigEmitFloor = current.playerNoise > 0.0;
+        const double f = current.playerNoise;
+        const double fCurve = 0.4 * f + 0.6 * f * f;
+        rigHumScale = static_cast<float>(5.5e-4 * fCurve * circuitVol * (humCanceled ? 0.08 : 1.0));
+        rigHissScale = static_cast<float>(2.2e-4 * fCurve * rigHissRateScale);
+        rigEmitFloor = f > 0.0;
     }
     applyPalm();
+    if (!isDoublePartner && doublePartner)
+    {
+        if (current.doubleMode)
+        {
+            if (!prevDouble)
+                syncDoublePartnerState();
+            StratControls partner = current;
+            partner.pickMetres = (current.pickMetres <= 0.239) ? current.pickMetres + 0.011 : current.pickMetres - 0.011;
+            partner.circuit.toneNeck *= 0.96;
+            partner.circuit.toneMiddle *= 0.96;
+            partner.strumSeconds = clamp(current.strumSeconds * 1.15, 0.0, 0.040);
+            partner.amp.on = false;
+            partner.amp.cabinetOn = false;
+            partner.amp.doubleMode = false;
+            partner.doubleMode = false;
+            doublePartner->setControls(partner);
+        }
+        else if (prevDouble)
+        {
+            doublePartner->reset();
+        }
+    }
 }
 
 void StratPerformer::setTempoBpm(double bpm) noexcept
 {
     tempoBpm = sanitizeClamped(bpm, 40.0, 240.0, 120.0);
+    if (!isDoublePartner && doublePartner)
+        doublePartner->setTempoBpm(bpm);
 }
 
 double StratPerformer::timingDurationScale() const noexcept
@@ -775,6 +853,8 @@ void StratPerformer::setMasterTune(double cents) noexcept
 {
     cents = sanitizeClamped(cents, -100.0, 100.0, 0.0);
     guitar->setMasterTune(math::Pow(2.0, cents / 1200.0));
+    if (!isDoublePartner && doublePartner)
+        doublePartner->setMasterTune(cents);
 }
 
 int StratPerformer::stringNote(int s) const noexcept
@@ -881,6 +961,8 @@ void StratPerformer::noteOn(int channel, int note, int velocity, int stringIndex
         noteOff(channel, note);
         return;
     }
+    if (!isDoublePartner && doublePartner && current.doubleMode)
+        doublePartner->noteOn(channel, note, velocity, stringIndex);
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::noteOn;
@@ -968,6 +1050,8 @@ bool StratPerformer::plays(int note) const noexcept
 
 void StratPerformer::noteOff(int channel, int note) noexcept
 {
+    if (!isDoublePartner && doublePartner && current.doubleMode)
+        doublePartner->noteOff(channel, note);
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::noteOff;
@@ -1206,12 +1290,17 @@ double StratPerformer::nextScatter() noexcept
 
 double StratPerformer::strokeForce(int velocity) noexcept
 {
-    return velocityForce(velocity) * math::Exp(forceScatter * nextScatter());
+    double f = velocityForce(velocity) * math::Exp(forceScatter * nextScatter());
+    if (isDoublePartner)
+        f *= 0.94 + 0.12 * uniformDraw(playerHand);
+    return f;
 }
 
 void StratPerformer::pitchBend(int channel, double position) noexcept
 {
     position = sanitizeClamped(position, -1.0, 1.0, 0.0);
+    if (!isDoublePartner && doublePartner && current.doubleMode)
+        doublePartner->pitchBend(channel, position);
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::bend;
@@ -1260,6 +1349,8 @@ void StratPerformer::playPitchBend(int channel, double position) noexcept
 
 void StratPerformer::modWheel(double position) noexcept
 {
+    if (!isDoublePartner && doublePartner && current.doubleMode)
+        doublePartner->modWheel(position);
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::wheel;
@@ -1270,6 +1361,8 @@ void StratPerformer::modWheel(double position) noexcept
 
 void StratPerformer::channelPressure(double position) noexcept
 {
+    if (!isDoublePartner && doublePartner && current.doubleMode)
+        doublePartner->channelPressure(position);
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::pressure;
@@ -1280,6 +1373,8 @@ void StratPerformer::channelPressure(double position) noexcept
 
 void StratPerformer::sustain(bool down) noexcept
 {
+    if (!isDoublePartner && doublePartner && current.doubleMode)
+        doublePartner->sustain(down);
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::pedal;
@@ -1300,6 +1395,8 @@ void StratPerformer::playSustain(bool down) noexcept
 
 void StratPerformer::allNotesOff() noexcept
 {
+    if (!isDoublePartner && doublePartner)
+        doublePartner->allNotesOff();
     pendingCount = 0;
     eventCount = 0;
     delayedHead = delayedCount = 0;
@@ -1822,12 +1919,14 @@ void StratPerformer::startStroke() noexcept
     const bool alternate = now - lastStroke
         < static_cast<std::int64_t>(alternateWithinSeconds * sampleRate);
     steadyStroke = lastStroke < 0;
+    const double feel = current.playerNoise;
+    const double feel2 = feel * feel;
     strokePick = pickScatterMetres * nextScatter();
-    if (!fingers && current.playerNoise > 0.0)
+    if (!fingers && feel > 0.0)
     {
-        strokePick *= 1.0 + 0.65 * current.playerNoise;
+        strokePick *= 1.0 + 1.15 * feel;
         if (!steadyStroke)
-            strokePick += 0.0040 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
+            strokePick += 0.014 * (0.45 * feel + 0.55 * feel2) * (2.0 * uniformDraw(playerHand) - 1.0);
     }
     const bool palmDown = math::Max(wheel, wheelTarget) > 0.0;
     palmOffset = palmDown && !steadyStroke ? palmScatter * normalDraw(press) : 0.0;
@@ -1906,6 +2005,9 @@ void StratPerformer::startStroke() noexcept
     for (int i = 0; i < count; ++i)
         velocity += notes[i].velocity;
     const double travel = effectiveStrumSeconds(current.strumSeconds, velocity / count);
+    const std::int64_t partnerTakeSamples = isDoublePartner
+        ? static_cast<std::int64_t>(math::Lround((0.004 + 0.007 * uniformDraw(playerHand)) * sampleRate))
+        : 0;
 
     std::array<int, 6> stringFor {};
     std::array<bool, 6> held {};
@@ -1983,18 +2085,21 @@ void StratPerformer::startStroke() noexcept
         {
             if (!fingers)
                 singleContour = (strokeUp ? 0.975 : 1.020) * (economySweep ? 0.985 : 1.0);
-            if (current.playerNoise > 0.0)
-                singleContour *= 1.0 + 0.065 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
+            if (feel > 0.0)
+                singleContour *= 1.0 + (0.14 * feel + 0.08 * feel2) * (2.0 * uniformDraw(playerHand) - 1.0);
         }
+        const double chordDynamic = (count >= 2 && !steadyStroke && feel > 0.0)
+            ? (1.0 + 0.14 * feel * (2.0 * uniformDraw(playerHand) - 1.0))
+            : 1.0;
         Event e;
         // A single pick lands at the MIDI frame. On a chord, only the chosen
         // strum speed, the stroke's velocity and the strings crossed offset
         // each pick.
-        e.time = now + math::Lround(crossed * travel * sampleRate);
+        e.time = now + math::Lround(crossed * travel * sampleRate) + partnerTakeSamples;
         e.kind = EventKind::strike;
         e.string = s;
         e.fret = dead ? 0.0 : fret;
-        e.force = sign * strumArc * singleContour * strokeForce(notes[i].velocity);
+        e.force = sign * strumArc * singleContour * chordDynamic * strokeForce(notes[i].velocity);
         e.touchMetres = dead
             ? clamp(fingerMetres(*guitar, s, fret, place), 0.12, guitar->fretMetres(s, 0.0) - 0.06)
             : 0.0;
@@ -2286,8 +2391,9 @@ void StratPerformer::runEvent(const Event& e) noexcept
             // The fingertip leaves the speaking length for the fret.
             guitar->setDamper(s, 1, 0.0, 0.0);
             const double dur = e.length > 0 ? static_cast<double>(e.length) / sampleRate : pressSeconds;
+            const double feel = current.playerNoise;
             const double landingScale
-                = (dur / pressSeconds) * handScale(landingScatter) * (1.0 + 0.5 * current.playerNoise);
+                = (dur / pressSeconds) * handScale(landingScatter) * (1.0 + 1.2 * feel + 0.8 * feel * feel);
             guitar->press(s, e.fret, StratEngine::actionMetres(e.fret), dur, landingScale);
             st.fret = e.fret;
             st.place = e.place;
@@ -2395,7 +2501,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
         {
             // The edge can catch or slip sooner as the pick rotates in the grip.
             // This varies the existing physical contact, including on an open string.
-            relSeconds *= 1.0 + 0.22 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
+            relSeconds *= 1.0 + 0.42 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
         }
         if (st.fretted && e.touchResistance == 0.0 && !damping)
             pressForAttack(s, force);
@@ -2431,9 +2537,12 @@ void StratPerformer::runEvent(const Event& e) noexcept
         }
         if (current.playerNoise > 0.0)
         {
+            const double f = current.playerNoise;
+            const double f2 = f * f;
             strokeSeed = 1.0 + uniformDraw(playerHand) * 1e6;
-            pickJitter = current.playerNoise;
-            wrapScrapeScale *= 1.0 + 0.28 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
+            pickJitter = f;
+            pickTransient *= 1.0 + 0.40 * f + 0.35 * f2;
+            wrapScrapeScale *= (1.0 + 0.85 * f + 0.65 * f2) * (1.0 + 0.40 * f * (2.0 * uniformDraw(playerHand) - 1.0));
         }
     }
     const double stickSpeed = clamp(pushRatio * force / (2.0 * impedance(s)), -50.0, 50.0);
@@ -2468,8 +2577,9 @@ void StratPerformer::pressForAttack(int s, double force) noexcept
     // A more emphatic landing pulls extra length down behind the fret.
     // Its axial stiffness sets the pitch rise separately on each string.
     auto& st = strings[static_cast<size_t>(s)];
+    const double f = current.playerNoise;
     const double grip = 0.6 + 0.4 * uniformDraw(playerHand);
-    st.extraPressMetres = 12e-6 * current.playerNoise * grip * clamp(force / ordinaryForce, 0.0, 1.4);
+    st.extraPressMetres = (16e-6 * f + 14e-6 * f * f) * grip * clamp(force / ordinaryForce, 0.0, 1.4);
     guitar->setExtraFretPress(s, st.extraPressMetres);
 }
 
@@ -2479,7 +2589,7 @@ double StratPerformer::rubForce(int s, double newtons) noexcept
     if (current.playerNoise == 0.0)
         return baseline;
     // Wraps catch the moving fingertip more strongly than the bare treble strings.
-    const double friction = StratString::construction(s).wound ? 1.1 : 0.45;
+    const double friction = StratString::construction(s).wound ? 2.4 : 1.1;
     return baseline * (1.0 + friction * current.playerNoise);
 }
 
@@ -2704,10 +2814,8 @@ void StratPerformer::controlUpdate() noexcept
     }
 }
 
-void StratPerformer::render(float* left, float* right, int samples) noexcept
+void StratPerformer::renderRawJack(float* jackOut, int samples, bool includeRigFloor) noexcept
 {
-    if (!left || !right || samples <= 0)
-        return;
     if (pendingCount > 0)
         startStroke();
     int done = 0;
@@ -2742,11 +2850,11 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
             chunk = events[0].time - now;
         if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
             chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
-        guitar->process(left + done, static_cast<int>(chunk));
+        guitar->process(jackOut + done, static_cast<int>(chunk));
         done += static_cast<int>(chunk);
         now += chunk;
     }
-    if (current.amp.on)
+    if (includeRigFloor)
     {
         const float humScale = rigHumScale;
         const float hissScale = rigHissScale;
@@ -2758,7 +2866,7 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
         const bool emitFloor = rigEmitFloor;
         for (int i = 0; i < samples; ++i)
         {
-            const bool signalPresent = protocodus::dsp::math::Abs(left[i]) > 2.0e-4f;
+            const bool signalPresent = protocodus::dsp::math::Abs(jackOut[i]) > 2.0e-4f;
             if (signalPresent)
             {
                 rigHoldSamples = holdTarget;
@@ -2793,7 +2901,7 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
                 if (protocodus::dsp::math::Abs(rigPinkState) < 1e-12f)
                     rigPinkState = 0.0f;
                 const float hiss = hissScale * (0.45f * white + 0.55f * rigPinkState);
-                left[i] += rigFloorEnv * (hum + hiss);
+                jackOut[i] += rigFloorEnv * (hum + hiss);
             }
         }
     }
@@ -2803,8 +2911,48 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
         rigHoldSamples = 0;
         rigPinkState = 0.0f;
     }
-    amp.process(left, left, right, samples);
+}
+
+void StratPerformer::render(float* left, float* right, int samples) noexcept
+{
+    if (!left || !right || samples <= 0)
+        return;
     const double outGain = outputGain;
+    if (current.doubleMode && doublePartner)
+    {
+        int offset = 0;
+        while (offset < samples)
+        {
+            const int n = samples - offset < static_cast<int>(partnerBuf.size())
+                              ? samples - offset
+                              : static_cast<int>(partnerBuf.size());
+            float* lPtr = left + offset;
+            float* rPtr = right + offset;
+            renderRawJack(lPtr, n, current.amp.on);
+            doublePartner->renderRawJack(partnerBuf.data(), n, current.amp.on);
+            if (amp.engaged())
+            {
+                amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n);
+            }
+            else
+            {
+                for (int i = 0; i < n; ++i)
+                    rPtr[i] = partnerBuf[static_cast<std::size_t>(i)];
+            }
+            for (int i = 0; i < n; ++i)
+            {
+                std::array<float, 2> frame {static_cast<float>(lPtr[i] * outGain),
+                                            static_cast<float>(rPtr[i] * outGain)};
+                limiter.Process(frame);
+                lPtr[i] = frame[0];
+                rPtr[i] = frame[1];
+            }
+            offset += n;
+        }
+        return;
+    }
+    renderRawJack(left, samples, current.amp.on);
+    amp.process(left, left, right, samples);
     for (int i = 0; i < samples; ++i)
     {
         // The limiter runs on every sample, silence included, so its

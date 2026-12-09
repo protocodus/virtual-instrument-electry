@@ -1547,6 +1547,15 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     attachSlider (micRightVolKnob, electry::parameters::micRightVolume, 0.62f);
 
     attachSlider (roomKnob, electry::parameters::room, 0.88f);
+    attachSlider (springKnob, electry::parameters::spring, 0.82f);
+
+    doubleModeButton.setComponentID (electry::parameters::doubleMode);
+    doubleModeButton.setClickingTogglesState (true);
+    doubleModeButton.setWantsKeyboardFocus (true);
+    doubleModeButton.setTooltip ("Independent dual guitars feeding opposite cabinets and L/R mics");
+    addAndMakeVisible (doubleModeButton);
+    doubleModeAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::doubleMode, doubleModeButton);
 
     addAndMakeVisible (keyboard);
 
@@ -1589,7 +1598,7 @@ void ElectryAudioProcessorEditor::updateTabVisibility()
     for (auto* c : std::initializer_list<juce::Component*> {
             &fretboardDisplay, &strokeStrip, &dampButton, &articulationStrip,
             &timingSyncButton, &articulationTimingKnob,
-            &guitarStrip, &stratPickupStrip, &telePickupStrip,
+            &guitarStrip, &stratPickupStrip, &telePickupStrip, &doubleModeButton,
             &volumeKnob, &toneNeckKnob, &toneMiddleKnob, &pickPositionKnob,
             &pickKnob, &strumKnob, &releaseNoiseKnob, &playerNoiseKnob })
         c->setVisible (playVisible);
@@ -1604,7 +1613,7 @@ void ElectryAudioProcessorEditor::updateTabVisibility()
             &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob, &micLeftPanKnob, &micLeftVolKnob,
             &micRightButton, &micRightPhaseButton, &micRightTypeBox,
             &micRightPosKnob, &micRightDistKnob, &micRightAngleKnob, &micRightPanKnob, &micRightVolKnob,
-            &roomKnob })
+            &roomKnob, &springKnob })
         c->setVisible (! playVisible);
 }
 
@@ -1682,6 +1691,7 @@ void ElectryAudioProcessorEditor::syncUiState()
         k->setEnabled (rightOn);
 
     roomKnob.setEnabled (cabOn);
+    springKnob.setEnabled (ampOn || cabOn);
 
     const int cabIdx = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
         electry::parameters::cabinet)->load (std::memory_order_relaxed));
@@ -1759,7 +1769,7 @@ void ElectryAudioProcessorEditor::paint (juce::Graphics& graphics)
     {
         drawPanelBox (graphics, ampBounds, "AMPLIFIER & CABINET");
         drawPanelBox (graphics, micViewBounds, "STAGE & MICROPHONES");
-        drawPanelBox (graphics, roomBounds, "ROOM");
+        drawPanelBox (graphics, roomBounds, "SPRING & ROOM");
         drawPanelBox (graphics, micLeftBounds, "LEFT MICROPHONE");
         drawPanelBox (graphics, micRightBounds, "RIGHT MICROPHONE");
     }
@@ -1860,6 +1870,8 @@ void ElectryAudioProcessorEditor::resized()
         stratPickupStrip.setBounds (stripRow.removeFromLeft (340));
         stripRow.removeFromLeft (12);
         telePickupStrip.setBounds (stripRow.removeFromLeft (220));
+        stripRow.removeFromLeft (12);
+        doubleModeButton.setBounds (stripRow.removeFromLeft (112).withTrimmedTop (15));
         inner.removeFromTop (12);
         layoutKnobRow (inner, {
             &volumeKnob, &toneNeckKnob, &toneMiddleKnob, &pickPositionKnob,
@@ -1894,7 +1906,7 @@ void ElectryAudioProcessorEditor::resized()
 
     ampArea.removeFromTop (8);
     auto midRow = ampArea.removeFromTop (216);
-    roomBounds = midRow.removeFromRight (196);
+    roomBounds = midRow.removeFromRight (224);
     midRow.removeFromRight (10);
     micViewBounds = midRow;
     {
@@ -1905,7 +1917,7 @@ void ElectryAudioProcessorEditor::resized()
     {
         auto inner = roomBounds.reduced (10, 6);
         inner.removeFromTop (24);
-        layoutKnobRow (inner, { &roomKnob }, 0, 88, 128);
+        layoutKnobRow (inner, { &springKnob, &roomKnob }, 10, 82, 100);
     }
 
     ampArea.removeFromTop (8);

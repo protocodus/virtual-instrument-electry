@@ -299,8 +299,20 @@ void MicVolumePanAndPhase()
         centerDiff = std::max(centerDiff, std::abs(static_cast<double>(center.left[i]) - center.right[i]));
     check(centerDiff < 1e-6, "centered single mic feeds both channels equally");
 
+    // Single enabled mic always plays mono (L == R), even with hard pan.
+    StratControls panLeftSingle = base;
+    panLeftSingle.amp.mics[0].pan = -1.0;
+    const Stereo singleLeft = runPair(panLeftSingle);
+    double singleMonoDiff = 0.0;
+    for (size_t i = 0; i < singleLeft.left.size(); ++i)
+        singleMonoDiff = std::max(singleMonoDiff, std::abs(static_cast<double>(singleLeft.left[i]) - singleLeft.right[i]));
+    check(rms(singleLeft.left, 0, singleLeft.left.size()) > 0.02 && singleMonoDiff == 0.0,
+          "single enabled mic outputs mono on both channels even when panned");
+
+    // With both mics enabled, hard-left pan on L while R is silent/quiet feeds left only.
     StratControls panLeft = base;
     panLeft.amp.mics[0].pan = -1.0;
+    panLeft.amp.mics[1] = {true, 5, 0.0, 0.03, 0.0, 0.0, 1.0, false};
     const Stereo leftOnly = runPair(panLeft);
     check(rms(leftOnly.left, 0, leftOnly.left.size()) > 0.02
               && rms(leftOnly.right, 0, leftOnly.right.size()) == 0.0,

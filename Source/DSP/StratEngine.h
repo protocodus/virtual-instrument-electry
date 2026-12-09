@@ -59,10 +59,10 @@ private:
 // The guitar from the strings to the jack: six strings on the stabilized
 // tremolo, the three single coils reading them, and the passive circuit. As a
 // Telecaster (StratCircuit::Guitar) the same strings run over its two coils
-// (TeleCoils) and the bridge is fixed: the arm does nothing. It
-// plays what it is told, string by string; MIDI, fingering and articulations
-// belong to the performer. Large (the string rails): construct it on the
-// heap.
+// (TeleCoils) and pitch bend down acts as a whammy dive while positive arm
+// pull-up is clamped to zero. It plays what it is told, string by string; MIDI,
+// fingering and articulations belong to the performer. Large (the string rails):
+// construct it on the heap.
 class StratEngine
 {
 public:
@@ -109,11 +109,14 @@ public:
     // The host's master tune, as a pitch ratio over standard: every string
     // retuned at the tuner. A ringing string follows within a control period.
     void setMasterTune(double pitchRatio) noexcept;
+    // Per-string static detune in cents (used for slight setup variance between
+    // independent guitars in Double mode).
+    void setStringDetuneCents(const std::array<double, stringCount>& cents) noexcept;
     // StratString::fretMetres: from the string's saddle to where `fret`
     // stops it, the nut at fret 0, metres.
     double fretMetres(int stringIndex, double fret) const noexcept;
     // The tremolo arm, -1 full dive to +1 full pull-up (StratBridge). A
-    // Telecaster has none and ignores it.
+    // Telecaster supports negative dive (-1..0) and clamps positive pull-up to 0.
     void setArm(double position) noexcept;
     // A finger bend to `pitchRatio` over the string's unbent pitch.
     void setBend(int stringIndex, double pitchRatio) noexcept;
@@ -170,6 +173,7 @@ private:
 
     std::array<StratString, stringCount> strings {};
     double masterTune = 1.0;
+    std::array<double, stringCount> stringDetuneRatio {{1.0, 1.0, 1.0, 1.0, 1.0, 1.0}};
     StratCircuit::Guitar guitar = StratCircuit::Guitar::strat;
     StratNeck neck;
     std::array<Pending, stringCount> pending {};

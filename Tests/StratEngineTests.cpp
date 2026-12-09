@@ -792,8 +792,9 @@ void testTeleCoilPositions()
           "the Tele's bridge coil slants 15 degrees");
 }
 
-// A Telecaster's bridge is fixed: the arm moves nothing, a bend still
-// retunes its own string, and taking up the Tele returns a dipped arm.
+// A Telecaster supports downward pitch-bend whammy dives while clamping
+// positive arm pull-up to zero; bends still retune their own string, and
+// switching from a pulled-up Strat to Tele releases only positive pull-up.
 void testTeleHasNoArm()
 {
     auto engine = makeEngine(Position::neck, StratCircuit::Guitar::tele);
@@ -802,23 +803,34 @@ void testTeleHasNoArm()
     double before[6];
     for (int s = 0; s < 6; ++s)
         before[s] = engine->fundamentalHz(s);
+    engine->setArm(0.8);
+    engine->process(y.data(), static_cast<int>(y.size()));
+    bool clampedUp = engine->bridge().angle() == 0.0;
+    for (int s = 0; s < 6; ++s)
+        clampedUp = clampedUp && engine->fundamentalHz(s) == before[s];
+    check(clampedUp, "the Tele clamps positive arm pull-up to zero");
     engine->setArm(-0.8);
     engine->process(y.data(), static_cast<int>(y.size()));
-    bool still = engine->bridge().angle() == 0.0;
+    bool dove = engine->bridge().angle() > 0.0;
     for (int s = 0; s < 6; ++s)
-        still = still && engine->fundamentalHz(s) == before[s];
-    check(still, "the Tele's arm moves nothing");
+        dove = dove && engine->fundamentalHz(s) < before[s];
+    check(dove, "negative wheel on the Tele dives all strings as a whammy");
+    engine->setArm(0.0);
+    engine->process(y.data(), static_cast<int>(y.size()));
     engine->setBend(2, std::pow(2.0, 2.0 / 12.0));
     engine->process(y.data(), static_cast<int>(y.size()));
     check(engine->fundamentalHz(2) > before[2] * 1.1 && engine->fundamentalHz(1) == before[1],
           "a bend on the Tele retunes its own string");
 
     auto strat = makeEngine(Position::neck);
-    strat->setArm(-0.8);
+    strat->setArm(0.8);
     StratCircuit::Controls controls = strat->controls();
     controls.guitar = StratCircuit::Guitar::tele;
     strat->setControls(controls);
-    check(strat->bridge().angle() == 0.0, "taking up the Tele lets the arm go");
+    check(strat->bridge().angle() == 0.0, "taking up the Tele releases positive pull-up");
+
+    strat->setArm(-0.8);
+    check(strat->bridge().angle() > 0.0, "Tele keeps negative whammy dive");
 }
 
 // Changing guitar under a ringing chord reads the strings from the new

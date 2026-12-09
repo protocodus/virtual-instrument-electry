@@ -80,7 +80,11 @@ public:
         if (is({ "Pick position", "Pick", "Strum" }))
             return { Reach::NewNotes, "shapes pick excitation and stroke contour at each new pluck" };
         if (name == "Player feel")
-            return { Reach::NewNotes, "shapes pick excitation on each new pluck; live amp-on pause floor is covered in StratPerformerTests" };
+            return { Reach::NewNotes, "shapes pick excitation on each new pluck; live amp-on pause floor is covered in StratPerformerTests", {},
+                     "stochastic hand PRNG advances differently over pre-change playing than a run held at Feel=1" };
+        if (name == "Double")
+            return { Reach::Held, "", {},
+                     "partner guitar hand position, alternating stroke phase, and take PRNG depend on pre-change phrase history" };
         if (is({ "Timing sync", "Articulation timing" }))
             return { Reach::NewNotes, "scales bend, vibrato, slide, and multi-string strum timing; also checked in StratPerformerTests" };
         if (name == "Finger bend wheel")
@@ -98,6 +102,9 @@ public:
         if (name == "Mic L enabled" || name == "Mic R enabled")
             return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { micRightType, 6.0f / 9.0f } } };
 
+        if (name == "Gain" && value <= 0.0f)
+            return { Reach::Held, "", { { ampEnabled, 1.0f } },
+                     "tube bias and supply sag settling from louder pre-change playing leaves a sub-threshold tail vs an always-zero Gain run" };
         if (is({ "Amp model", "Amp channel", "Gain", "Bass", "Middle", "Treble" }))
         {
             if (value >= 0.0f)

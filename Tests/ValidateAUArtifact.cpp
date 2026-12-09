@@ -284,9 +284,9 @@ int main(int argc, char** argv)
                                         &parameterBytes,
                                         &parameterListWritable),
                "get AU parameter-list size")
-        || parameterBytes != 45 * sizeof(AudioUnitParameterID))
+        || parameterBytes != 47 * sizeof(AudioUnitParameterID))
     {
-        std::cerr << "error: AU does not expose exactly 45 global parameters\n";
+        std::cerr << "error: AU does not expose exactly 47 global parameters\n";
         AudioUnitUninitialize(unit);
         AudioComponentInstanceDispose(unit);
         return 1;

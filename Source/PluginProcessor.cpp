@@ -1049,6 +1049,8 @@ ElectryAudioProcessor::ElectryAudioProcessor()
     parameterPointers.micRightPhase    = parameters.getRawParameterValue (micRightPhase);
 
     parameterPointers.room             = parameters.getRawParameterValue (room);
+    parameterPointers.spring           = parameters.getRawParameterValue (spring);
+    parameterPointers.doubleMode       = parameters.getRawParameterValue (doubleMode);
     parameterPointers.oversampling     = parameters.getRawParameterValue (oversampling);
 
     parameters.addParameterListener (timingSync, this);
@@ -1116,7 +1118,7 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
     using namespace electry::parameters;
     const electry::StratControls defaults {};
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> result;
-    result.reserve (46);
+    result.reserve (48);
 
     const auto addFloat = [&result] (const char* id, const char* name,
                                      juce::NormalisableRange<float> range,
@@ -1352,6 +1354,10 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
             defaults.amp.mics[1]);
 
     addPercent (room, "Room", static_cast<float> (defaults.amp.room));
+    addPercent (spring, "Spring Reverb", static_cast<float> (defaults.amp.spring));
+
+    result.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { doubleMode, 1 }, "Double", defaults.doubleMode));
 
     result.push_back (std::make_unique<NonAutomatableChoiceParameter> (
         juce::ParameterID { oversampling, 1 }, "Oversampling",
@@ -1765,6 +1771,9 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.mics[1].phaseInvert = valueOf (parameterPointers.micRightPhase, 0.0f, 1.0f, 0.0f) >= 0.5f;
 
     next.amp.room = valueOf (parameterPointers.room, 0.0f, 1.0f, 1.0f);
+    next.amp.spring = valueOf (parameterPointers.spring, 0.0f, 1.0f, 0.0f);
+    next.doubleMode = valueOf (parameterPointers.doubleMode) >= 0.5f;
+    next.amp.doubleMode = next.doubleMode;
 
     static constexpr std::array<int, 3> kOversamplingFactors { 1, 2, 4 };
     const int osIdx = juce::jlimit (0, 2,

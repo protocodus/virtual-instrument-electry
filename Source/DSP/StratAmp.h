@@ -21,7 +21,9 @@ struct AmpSettings
         {true, 5, 0.0, 0.03, 0.0, 1.0,  1.0, false}
     }}; // left, right
     double room = 1.0;
+    double spring = 0.0;
     int oversampling = 1; // 1 = 1x (default), 2 = 2x, 4 = 4x
+    bool doubleMode = false;
 
     bool operator==(const AmpSettings& o) const noexcept;
 };
@@ -42,6 +44,7 @@ public:
     void setSettings(const AmpSettings& settings) noexcept;
     const AmpSettings& settings() const noexcept { return current; }
     void process(const float* jack, float* left, float* right, int samples) noexcept;
+    void processDual(const float* jackL, const float* jackR, float* left, float* right, int samples) noexcept;
     bool engaged() const noexcept { return stage && stage->Engaged(); }
     int delaySamples() const noexcept { return stage ? stage->DelaySamples() : 0; }
     bool lowCpuAmpMode() const noexcept { return useLowCpuMode; }

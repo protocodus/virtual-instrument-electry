@@ -58,6 +58,8 @@ inline constexpr auto micRightPan      = "micRightPan";
 inline constexpr auto micRightPhase    = "micRightPhase";
 
 inline constexpr auto room             = "room";
+inline constexpr auto spring           = "spring";
+inline constexpr auto doubleMode       = "doubleMode";
 inline constexpr auto oversampling     = "oversampling";
 } // namespace electry::parameters
 
@@ -217,6 +219,8 @@ private:
         std::atomic<float>* micRightPhase = nullptr;
 
         std::atomic<float>* room = nullptr;
+        std::atomic<float>* spring = nullptr;
+        std::atomic<float>* doubleMode = nullptr;
         std::atomic<float>* oversampling = nullptr;
     } parameterPointers;
 

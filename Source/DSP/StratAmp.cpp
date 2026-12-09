@@ -31,7 +31,7 @@ bool AmpSettings::operator==(const AmpSettings& o) const noexcept
     return on == o.on && cabinetOn == o.cabinetOn && amp == o.amp
         && sameControls(controls, o.controls) && cabinet == o.cabinet
         && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]) && room == o.room
-        && oversampling == o.oversampling;
+        && spring == o.spring && oversampling == o.oversampling && doubleMode == o.doubleMode;
 }
 
 StratAmp::StratAmp() : stage(std::make_unique<rigs::AmpStage>()) {}
@@ -51,7 +51,11 @@ void StratAmp::prepare(double hostRate, bool lowCpuMode)
         useLowCpuMode,
         useLowCpuMode,
         useLowCpuMode,
-        true
+        true,
+        true,
+        true,
+        true,
+        false
     };
     stage->Prepare(hostRate, config);
     setSettings(current);
@@ -79,7 +83,9 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     next.cabinet = static_cast<rigs::Cabinet>(cabIdx);
     next.mics = s.mics;
     next.room = s.room;
+    next.spring = s.spring;
     next.oversampling = s.oversampling >= 4 ? 4 : (s.oversampling == 2 ? 2 : 1);
+    next.doubleMode = s.doubleMode;
     stage->SetSettings(next);
     const rigs::AmpStageSettings& sanitized = stage->Settings();
     current.on = sanitized.on;
@@ -89,12 +95,19 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     current.cabinet = sanitized.cabinet;
     current.mics = sanitized.mics;
     current.room = sanitized.room;
+    current.spring = sanitized.spring;
     current.oversampling = sanitized.oversampling;
+    current.doubleMode = sanitized.doubleMode;
 }
 
 void StratAmp::process(const float* jack, float* left, float* right, int samples) noexcept
 {
     stage->Process(jack, left, right, samples);
+}
+
+void StratAmp::processDual(const float* jackL, const float* jackR, float* left, float* right, int samples) noexcept
+{
+    stage->ProcessDual(jackL, jackR, left, right, samples);
 }
 
 } // namespace electry

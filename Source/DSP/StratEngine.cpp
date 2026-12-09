@@ -368,7 +368,7 @@ void StratEngine::prepare(double sampleRate) noexcept
         StratString& string = strings[static_cast<size_t>(s)];
         const auto [openMetres, setback] = intonation(s);
         string.setIntonation(openMetres, setback);
-        string.setRestPitch(restPitch(s) * masterTune);
+        string.setRestPitch(restPitch(s) * masterTune * stringDetuneRatio[static_cast<size_t>(s)]);
         string.prepare(stringRate, s, controlPeriod * oversampling);
         string.setTaps({coilMetres(guitar, 0, s), coilMetres(guitar, 1, s), coilMetres(guitar, 2, s)});
         gapSetSpeaking[static_cast<size_t>(s)] = string.fretMetres(gapSetFret);
@@ -441,7 +441,7 @@ void StratEngine::setControls(const StratCircuit::Controls& controls) noexcept
         updateCoilGeometry(s);
     }
     teleCoils.reset();
-    if (guitar == StratCircuit::Guitar::tele)
+    if (guitar == StratCircuit::Guitar::tele && tremolo.angle() < 0.0)
         setArm(0.0);
 }
 
@@ -574,14 +574,33 @@ void StratEngine::setMasterTune(double pitchRatio) noexcept
         return;
     masterTune = pitchRatio;
     for (int s = 0; s < stringCount; ++s)
-        strings[static_cast<size_t>(s)].setRestPitch(restPitch(s) * masterTune);
+        strings[static_cast<size_t>(s)].setRestPitch(
+            restPitch(s) * masterTune * stringDetuneRatio[static_cast<size_t>(s)]);
     bridgeMoved = true; // restates every string's tuning
+}
+
+void StratEngine::setStringDetuneCents(const std::array<double, stringCount>& cents) noexcept
+{
+    bool changed = false;
+    for (int s = 0; s < stringCount; ++s)
+    {
+        const double c = sanitizeClamped(cents[static_cast<size_t>(s)], -50.0, 50.0, 0.0);
+        const double r = (c == 0.0) ? 1.0 : math::Pow(2.0, c / 1200.0);
+        if (r != stringDetuneRatio[static_cast<size_t>(s)])
+        {
+            stringDetuneRatio[static_cast<size_t>(s)] = r;
+            strings[static_cast<size_t>(s)].setRestPitch(restPitch(s) * masterTune * r);
+            changed = true;
+        }
+    }
+    if (changed)
+        bridgeMoved = true;
 }
 
 void StratEngine::setArm(double position) noexcept
 {
     position = sanitizeClamped(position, -1.0, 1.0, 0.0);
-    if (guitar == StratCircuit::Guitar::tele)
+    if (guitar == StratCircuit::Guitar::tele && position > 0.0)
         position = 0.0;
     tremolo.setArm(position);
     bridgeMoved = true;

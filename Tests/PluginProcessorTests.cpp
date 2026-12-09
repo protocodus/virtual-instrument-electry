@@ -34,7 +34,7 @@ struct ParameterExpectation
     float tolerance;
 };
 
-constexpr std::array<ParameterExpectation, 45> expectedParameters {{
+constexpr std::array<ParameterExpectation, 47> expectedParameters {{
     { electry::parameters::guitar,           0.0f,   1.0e-5f },
     { electry::parameters::pickupSelector,   4.0f,   1.0e-5f },
     { electry::parameters::telePickup,       0.0f,   1.0e-5f },
@@ -79,6 +79,8 @@ constexpr std::array<ParameterExpectation, 45> expectedParameters {{
     { electry::parameters::micRightPan,    100.0f,   1.0e-4f },
     { electry::parameters::micRightPhase,    0.0f,   1.0e-5f },
     { electry::parameters::room,             1.0f,   1.0e-5f },
+    { electry::parameters::spring,           0.0f,   1.0e-5f },
+    { electry::parameters::doubleMode,       0.0f,   1.0e-5f },
     { electry::parameters::oversampling,     0.0f,   1.0e-5f },
 }};
 
@@ -166,7 +168,7 @@ void testParameterLayoutAndDefaults()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
     expect (p->getParameters().size() == static_cast<int> (expectedParameters.size()),
-            "processor does not expose exact 45 APVTS parameters");
+            "processor does not expose exact 47 APVTS parameters");
     auto* const osParam = p->parameters.getParameter (electry::parameters::oversampling);
     expect (osParam != nullptr && ! osParam->isAutomatable(),
             "Oversampling parameter must exist and be non-automatable");
@@ -186,7 +188,7 @@ void testParameterLayoutAndDefaults()
     }
 
     for (const char* removed : { "bodyWood", "bodySize", "bodyShape", "construction",
-                                 "scaleLength", "stringGauge", "doubleMode", "vibratoDepth",
+                                 "scaleLength", "stringGauge", "vibratoDepth",
                                  "distortion", "compressor", "delay", "fxOversampling",
                                  "fxEnabled", "outputMode", "sympathetic", "resonanceDepth",
                                  "tremoloRate", "tone", "pickupType" })
@@ -455,7 +457,7 @@ void testEditorRenderingAndSnapshot()
             expect (editor->getLocalBounds().contains (child->getBounds()),
                     "child escaped editor bounds: " + child->getName().toStdString());
     }
-    expect (knobs.size() == 27u, "expected 27 knob controls, got " + std::to_string (knobs.size()));
+    expect (knobs.size() == 28u, "expected 28 knob controls, got " + std::to_string (knobs.size()));
 
     const auto checkTabKnobs = [&] (const char* tabName)
     {

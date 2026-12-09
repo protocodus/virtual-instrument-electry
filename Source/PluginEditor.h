@@ -305,6 +305,8 @@ private:
     ElectryKnob micRightVolKnob { "VOL" };
 
     ElectryKnob roomKnob { "ROOM" };
+    ElectryKnob springKnob { "SPRING" };
+    ElectryTextButton doubleModeButton { "DOUBLE" };
 
     ElectryKeyboardComponent keyboard;
 
@@ -320,6 +322,7 @@ private:
     std::unique_ptr<ComboBoxAttachment> oversamplingAttachment;
     std::unique_ptr<ButtonAttachment> ampEnableAttachment;
     std::unique_ptr<ButtonAttachment> cabinetEnableAttachment;
+    std::unique_ptr<ButtonAttachment> doubleModeAttachment;
     std::unique_ptr<ButtonAttachment> micLeftEnableAttachment;
     std::unique_ptr<ButtonAttachment> micLeftPhaseAttachment;
     std::unique_ptr<ButtonAttachment> micRightEnableAttachment;
