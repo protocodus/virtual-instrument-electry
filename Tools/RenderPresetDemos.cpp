@@ -19,8 +19,8 @@ struct Showcase
 constexpr Showcase showcases[] {
     { "Full Range", 0 },
     { "S-Style Pickups", 3 },
-    { "T-Style Twang", 6 },
-    { "Lead Stack", 9 },
+    { "T-Style Twang", 10 },
+    { "Lead Stack", 17 },
 };
 
 class ElectryVoice final : public protocodus::demos::Voice

@@ -318,12 +318,17 @@ int main(int argc, char** argv)
     std::vector<AudioUnitParameterValue> savedParameterValues(parameterIDs.size());
     CFArrayRef factoryPresets = nullptr;
     UInt32 presetBytes = sizeof(factoryPresets);
-    const std::array<const char*, 18> expectedPresetNames {
-        "Init (S-Style Neck)", "Bridge Twang", "Glassy Middle", "In Between",
-        "Quack Rhythm", "Neck Blues", "T-Style Twang", "Clean Combo",
-        "Crunch Room", "Lead Stack", "T-Style Clean Combo",
-        "Slow Strum", "Gentle Overdrive", "Metal Stack",
-        "British Crunch", "California Lead", "American Sparkle", "Synced Funk Rhythm"
+    const std::array<const char*, 19> expectedPresetNames {
+        "Init (S-Style Neck)",
+        "S Clean Studio", "T Clean Studio",
+        "S Glassy Chime", "T Glassy Chime",
+        "S Funk Quack", "T Funk Quack",
+        "S Warm Blues", "T Warm Blues",
+        "S British Crunch", "T British Crunch",
+        "S Vintage Drive", "T Vintage Drive",
+        "S Hot Rod Lead", "T Hot Rod Lead",
+        "S British Rock", "T British Rock",
+        "S Modern Metal", "T Modern Metal"
     };
     if (!check(AudioUnitGetProperty(unit,
                                     kAudioUnitProperty_FactoryPresets,
@@ -335,7 +340,7 @@ int main(int argc, char** argv)
         || factoryPresets == nullptr
         || CFArrayGetCount(factoryPresets) != static_cast<CFIndex>(expectedPresetNames.size()))
     {
-        std::cerr << "error: AU does not expose 18 factory presets (got "
+        std::cerr << "error: AU does not expose 19 factory presets (got "
                   << (factoryPresets != nullptr ? CFArrayGetCount(factoryPresets) : 0) << ")\n";
         if (factoryPresets != nullptr)
             CFRelease(factoryPresets);
@@ -448,7 +453,7 @@ int main(int argc, char** argv)
     CFRelease(stateData);
     CFRelease(state);
 
-    const AUPreset changedPreset { 1, CFSTR("Bridge Twang") };
+    const AUPreset changedPreset { 1, CFSTR("S Clean Studio") };
     if (!check(AudioUnitSetProperty(unit,
                                     kAudioUnitProperty_PresentPreset,
                                     kAudioUnitScope_Global,

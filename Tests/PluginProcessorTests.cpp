@@ -197,38 +197,38 @@ void testParameterLayoutAndDefaults()
 void testFactoryProgramsAndFormatting()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
-    expect (p->getNumPrograms() == 18, "expected 18 factory programs");
+    expect (p->getNumPrograms() == 19, "expected 19 factory programs");
 
-    p->setCurrentProgram (6); // T-Style Twang
+    p->setCurrentProgram (2); // T Clean Studio
     expect (parameterValue (*p, electry::parameters::guitar) > 0.5f
                 && parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
                 && parameterValue (*p, electry::parameters::cabinetEnabled) > 0.5f,
-            "T-Style Twang did not switch to amped T-Style guitar");
+            "T Clean Studio did not switch to amped T-Style guitar");
 
-    p->setCurrentProgram (9); // Lead Stack
+    p->setCurrentProgram (13); // S Hot Rod Lead
     expect (parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
-                && std::abs (parameterValue (*p, electry::parameters::ampModel) - 2.0f) < 1e-4f
+                && std::abs (parameterValue (*p, electry::parameters::ampModel) - 0.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::ampChannel) - 2.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::cabinet) - 2.0f) < 1e-4f,
-            "Lead Stack did not configure California + Distortion + 4x12 V");
+            "S Hot Rod Lead did not configure American + Distortion + 4x12 V");
 
-    p->setCurrentProgram (12); // Gentle Overdrive
+    p->setCurrentProgram (9); // S British Crunch
     expect (parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
                 && std::abs (parameterValue (*p, electry::parameters::ampModel) - 1.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::ampChannel) - 1.0f) < 1e-4f,
-            "Gentle Overdrive did not configure British Overdrive channel");
+            "S British Crunch did not configure British Overdrive channel");
 
-    p->setCurrentProgram (13); // Metal Stack
+    p->setCurrentProgram (17); // S Modern Metal
     expect (parameterValue (*p, electry::parameters::ampEnabled) > 0.5f
                 && std::abs (parameterValue (*p, electry::parameters::ampModel) - 2.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::ampChannel) - 2.0f) < 1e-4f
                 && std::abs (parameterValue (*p, electry::parameters::cabinet) - 2.0f) < 1e-4f,
-            "Metal Stack did not configure California + Distortion + 4x12 V");
+            "S Modern Metal did not configure California + Distortion + 4x12 V");
 
-    p->setCurrentProgram (17); // Synced Funk Rhythm
+    p->setCurrentProgram (5); // S Funk Quack
     expect (parameterValue (*p, electry::parameters::timingSync) > 0.5f
                 && std::abs (parameterValue (*p, electry::parameters::articulationTiming) - 0.25f) < 1e-4f,
-            "Synced Funk Rhythm did not enable Tempo Sync 1/16");
+            "S Funk Quack did not enable Tempo Sync 1/16");
 
     p->setCurrentProgram (0); // Init
     expect (parameterValue (*p, electry::parameters::ampEnabled) < 0.5f
@@ -274,7 +274,7 @@ void testFactoryProgramsAndFormatting()
 void testStateRoundTripAndMalformedChunks()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
-    p->setCurrentProgram (8); // Crunch Room
+    p->setCurrentProgram (9); // S British Crunch
     setParameterValue (*p, electry::parameters::ampGain, 0.77f);
     setParameterValue (*p, electry::parameters::lookahead, 1.0f);
 
@@ -284,7 +284,7 @@ void testStateRoundTripAndMalformedChunks()
 
     auto q = std::make_unique<ElectryAudioProcessor>();
     q->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
-    expect (q->getCurrentProgram() == 8
+    expect (q->getCurrentProgram() == 9
                 && std::abs (parameterValue (*q, electry::parameters::ampGain) - 0.77f) < 1e-3f
                 && parameterValue (*q, electry::parameters::ampEnabled) > 0.5f
                 && parameterValue (*q, electry::parameters::lookahead) > 0.5f,

@@ -235,13 +235,13 @@ def lead_stack_more(p):
 # Curated 8 factory presets (0-based program indices into Source/PluginProcessor.cpp)
 RIG_DEMOS = [
     (0, init_strat_neck, 92),
-    (1, bridge_twang, 104),
+    (1, clean_combo, 92),
     (3, in_between, 90),
-    (5, neck_blues, 84),
-    (6, tele_twang, 96),
-    (7, clean_combo, 92),
-    (8, crunch_room, 112),
-    (9, lead_stack, 84),
+    (5, bridge_twang, 104),
+    (7, neck_blues, 84),
+    (10, tele_twang, 96),
+    (13, crunch_room, 112),
+    (17, lead_stack, 84),
 ]
 
 MORE = [
