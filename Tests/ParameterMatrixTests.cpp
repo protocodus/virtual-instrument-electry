@@ -86,6 +86,8 @@ public:
             return { Reach::NewNotes, "routes positive pitch wheel to single-string finger bending on probe bends" };
         if (name == "Lookahead")
             return { Reach::NewNotes, "shifts note onset timing by lookahead delay on new phrases" };
+        if (name == "Oversampling")
+            return { Reach::NewNotes, "changes internal oversampling factor (1x/2x/4x); verified in StratEngineTests and StratAmpTests", { { ampEnabled, 1.0f } } };
         if (name == "Release noise")
             return { Reach::Exempt, "finger-lift release brush (0.16 N) sounds only at note release and sits -56 dB below full strummed chords in the 1.5 s probe; verified in StratPerformerTests" };
         if (name == "Master")

@@ -284,9 +284,9 @@ int main(int argc, char** argv)
                                         &parameterBytes,
                                         &parameterListWritable),
                "get AU parameter-list size")
-        || parameterBytes != 44 * sizeof(AudioUnitParameterID))
+        || parameterBytes != 45 * sizeof(AudioUnitParameterID))
     {
-        std::cerr << "error: AU does not expose exactly 44 global parameters\n";
+        std::cerr << "error: AU does not expose exactly 45 global parameters\n";
         AudioUnitUninitialize(unit);
         AudioComponentInstanceDispose(unit);
         return 1;
@@ -548,7 +548,7 @@ int main(int argc, char** argv)
                    "verify restored AU parameter")
             || std::abs(restoredValue - savedParameterValues[i]) > tolerance)
         {
-            std::cerr << "error: serialised AU state did not restore all 44 parameters\n";
+            std::cerr << "error: serialised AU state did not restore all 45 parameters\n";
             AudioUnitUninitialize(unit);
             AudioComponentInstanceDispose(unit);
             return 1;

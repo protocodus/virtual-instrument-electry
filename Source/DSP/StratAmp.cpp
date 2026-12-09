@@ -30,7 +30,8 @@ bool AmpSettings::operator==(const AmpSettings& o) const noexcept
 {
     return on == o.on && cabinetOn == o.cabinetOn && amp == o.amp
         && sameControls(controls, o.controls) && cabinet == o.cabinet
-        && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]) && room == o.room;
+        && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]) && room == o.room
+        && oversampling == o.oversampling;
 }
 
 StratAmp::StratAmp() : stage(std::make_unique<rigs::AmpStage>()) {}
@@ -73,6 +74,7 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     next.cabinet = static_cast<rigs::Cabinet>(cabIdx);
     next.mics = s.mics;
     next.room = s.room;
+    next.oversampling = s.oversampling >= 4 ? 4 : (s.oversampling == 2 ? 2 : 1);
     stage->SetSettings(next);
     const rigs::AmpStageSettings& sanitized = stage->Settings();
     current.on = sanitized.on;
@@ -82,6 +84,7 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     current.cabinet = sanitized.cabinet;
     current.mics = sanitized.mics;
     current.room = sanitized.room;
+    current.oversampling = sanitized.oversampling;
 }
 
 void StratAmp::process(const float* jack, float* left, float* right, int samples) noexcept

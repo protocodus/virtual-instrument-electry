@@ -21,6 +21,7 @@ struct AmpSettings
         {true, 5, 0.0, 0.03, 0.0, 1.0,  1.0, false}
     }}; // left, right
     double room = 1.0;
+    int oversampling = 1; // 1 = 1x (default), 2 = 2x, 4 = 4x
 
     bool operator==(const AmpSettings& o) const noexcept;
 };

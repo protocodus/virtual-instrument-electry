@@ -694,6 +694,20 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.playerNoise = sanitizeClamped(controls.playerNoise, 0.0, 1.0, 0.5);
     current.outputDecibels = sanitizeClamped(controls.outputDecibels, -24.0, 12.0, 0.0);
     current.articulationTiming = sanitizeClamped(controls.articulationTiming, 0.0, 1.0, 0.5);
+    current.oversampling = controls.oversampling >= 4 ? 4 : (controls.oversampling == 2 ? 2 : 1);
+    current.amp.oversampling = current.oversampling;
+    const int prevEngineOs = guitar->oversamplingFactor();
+    guitar->setOversampling(current.oversampling);
+    if (guitar->oversamplingFactor() != prevEngineOs)
+    {
+        guitar->setArm(armNow);
+        for (int s = 0; s < StratEngine::stringCount; ++s)
+        {
+            const StringState& st = strings[static_cast<size_t>(s)];
+            guitar->setFret(s, st.fretted ? st.fret : 0.0);
+            guitar->setBend(s, st.bend);
+        }
+    }
     guitar->setControls(current.circuit);
     amp.setSettings(current.amp);
     current.amp = amp.settings();

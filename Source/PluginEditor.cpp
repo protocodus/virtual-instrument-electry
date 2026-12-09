@@ -1284,6 +1284,15 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     lookaheadAttachment = std::make_unique<ButtonAttachment> (
         processor.parameters, electry::parameters::lookahead, lookaheadButton);
 
+    oversamplingSelector.addItemList ({ "1x", "2x", "4x" }, 1);
+    oversamplingSelector.setTitle ("Oversampling");
+    oversamplingSelector.setTooltip ("DSP Oversampling (1x / 2x / 4x) — lower CPU at 1x, higher anti-aliasing at 2x/4x");
+    oversamplingSelector.setWantsKeyboardFocus (true);
+    oversamplingSelector.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (oversamplingSelector);
+    oversamplingAttachment = std::make_unique<ComboBoxAttachment> (
+        processor.parameters, electry::parameters::oversampling, oversamplingSelector);
+
     panicButton.setComponentID ("panic");
     panicButton.setColour (juce::TextButton::buttonColourId, colours::oxblood);
     panicButton.setWantsKeyboardFocus (true);
@@ -1792,6 +1801,8 @@ void ElectryAudioProcessorEditor::resized()
     header.removeFromRight (5);
     panicButton.setBounds (header.removeFromRight (58).reduced (0, 5));
     header.removeFromRight (6);
+    oversamplingSelector.setBounds (header.removeFromRight (60).reduced (0, 5));
+    header.removeFromRight (5);
     lookaheadButton.setBounds (header.removeFromRight (88).reduced (0, 5));
     header.removeFromRight (5);
     fingerBendButton.setBounds (header.removeFromRight (96).reduced (0, 5));

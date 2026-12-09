@@ -74,6 +74,9 @@ public:
 
     void prepare(double sampleRate) noexcept;
     void reset() noexcept;
+    void setOversampling(int factor) noexcept;
+    int oversamplingFactor() const noexcept { return oversampling; }
+    static int resolveOversampling(int requested, double hostRate) noexcept;
     void setControls(const StratCircuit::Controls& controls) noexcept;
     const StratCircuit::Controls& controls() const noexcept { return circuit.controls(); }
 
@@ -186,17 +189,19 @@ private:
     std::array<double, stringCount> gapSetSpeaking {};
     float swingLeak = 1.0f;
     float swingSteps = 0.0f; // table steps per (m/s) sample of swing
-    double stringRate = 96000.0; // the strings', coils' and circuit's rate
+    double hostSampleRate = 48000.0;
+    double stringRate = 48000.0; // the strings', coils' and circuit's rate
     StratBridge tremolo;
     bool bridgeMoved = false;
     TeleCoils teleCoils;
     StratCircuit circuit;
     int phase = 0;
 
-    // Under 64 kHz the guitar runs at twice the host's rate (StratEngine.cpp)
-    // and a 63-tap Kaiser halfband lowpass takes the jack back down to it.
+    // Requested oversampling factor (1, 2, or 4), clamped so internal stringRate <= 384 kHz.
+    int requestedOversampling = 1;
     int oversampling = 1;
     protocodus::dsp::oversampling::KaiserHalfband2xN<16, float, 1> decimator {};
+    protocodus::dsp::oversampling::KaiserHalfband2xN<8, float, 1> decimator2 {};
 };
 
 } // namespace electry

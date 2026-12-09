@@ -906,6 +906,11 @@ StringDisplaySnapshot unpackString (std::uint32_t packed) noexcept
     snap.driven = (packed & (1u << 17u)) != 0u;
     return snap;
 }
+struct NonAutomatableChoiceParameter final : juce::AudioParameterChoice
+{
+    using juce::AudioParameterChoice::AudioParameterChoice;
+    bool isAutomatable() const override { return false; }
+};
 } // namespace
 
 ElectryAudioProcessor::ElectryAudioProcessor()
@@ -962,6 +967,7 @@ ElectryAudioProcessor::ElectryAudioProcessor()
     parameterPointers.micRightPhase    = parameters.getRawParameterValue (micRightPhase);
 
     parameterPointers.room             = parameters.getRawParameterValue (room);
+    parameterPointers.oversampling     = parameters.getRawParameterValue (oversampling);
 
     parameters.addParameterListener (timingSync, this);
     keyboardState.addListener (this);
@@ -1264,6 +1270,10 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
             defaults.amp.mics[1]);
 
     addPercent (room, "Room", static_cast<float> (defaults.amp.room));
+
+    result.push_back (std::make_unique<NonAutomatableChoiceParameter> (
+        juce::ParameterID { oversampling, 1 }, "Oversampling",
+        juce::StringArray { "1x", "2x", "4x" }, 0));
 
     return { result.begin(), result.end() };
 }
@@ -1673,6 +1683,12 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.mics[1].phaseInvert = valueOf (parameterPointers.micRightPhase, 0.0f, 1.0f, 0.0f) >= 0.5f;
 
     next.amp.room = valueOf (parameterPointers.room, 0.0f, 1.0f, 1.0f);
+
+    static constexpr std::array<int, 3> kOversamplingFactors { 1, 2, 4 };
+    const int osIdx = juce::jlimit (0, 2,
+        juce::roundToInt (valueOf (parameterPointers.oversampling, 0.0f, 2.0f, 0.0f)));
+    next.oversampling = kOversamplingFactors[static_cast<std::size_t> (osIdx)];
+    next.amp.oversampling = next.oversampling;
 
     if (! (next == performer.controls()))
     {

@@ -227,6 +227,7 @@ private:
     ElectryTextButton ampTabButton { "AMP & MICS" };
     ElectryTextButton fingerBendButton { "FINGER BEND" };
     ElectryTextButton lookaheadButton { "LOOKAHEAD" };
+    juce::ComboBox oversamplingSelector;
     ElectryTextButton panicButton { "PANIC" };
     ElectryTextButton aboutButton { "ABOUT" };
 
@@ -316,6 +317,7 @@ private:
     std::unique_ptr<ButtonAttachment> timingSyncAttachment;
     std::unique_ptr<ButtonAttachment> fingerBendAttachment;
     std::unique_ptr<ButtonAttachment> lookaheadAttachment;
+    std::unique_ptr<ComboBoxAttachment> oversamplingAttachment;
     std::unique_ptr<ButtonAttachment> ampEnableAttachment;
     std::unique_ptr<ButtonAttachment> cabinetEnableAttachment;
     std::unique_ptr<ButtonAttachment> micLeftEnableAttachment;

@@ -34,7 +34,7 @@ struct ParameterExpectation
     float tolerance;
 };
 
-constexpr std::array<ParameterExpectation, 44> expectedParameters {{
+constexpr std::array<ParameterExpectation, 45> expectedParameters {{
     { electry::parameters::guitar,           0.0f,   1.0e-5f },
     { electry::parameters::pickupSelector,   4.0f,   1.0e-5f },
     { electry::parameters::telePickup,       0.0f,   1.0e-5f },
@@ -79,6 +79,7 @@ constexpr std::array<ParameterExpectation, 44> expectedParameters {{
     { electry::parameters::micRightPan,    100.0f,   1.0e-4f },
     { electry::parameters::micRightPhase,    0.0f,   1.0e-5f },
     { electry::parameters::room,             1.0f,   1.0e-5f },
+    { electry::parameters::oversampling,     0.0f,   1.0e-5f },
 }};
 
 float parameterValue (const ElectryAudioProcessor& processor, const char* id)
@@ -165,7 +166,10 @@ void testParameterLayoutAndDefaults()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
     expect (p->getParameters().size() == static_cast<int> (expectedParameters.size()),
-            "processor does not expose exact 44 APVTS parameters");
+            "processor does not expose exact 45 APVTS parameters");
+    auto* const osParam = p->parameters.getParameter (electry::parameters::oversampling);
+    expect (osParam != nullptr && ! osParam->isAutomatable(),
+            "Oversampling parameter must exist and be non-automatable");
 
     std::set<std::string> uniqueIds;
     for (std::size_t i = 0; i < expectedParameters.size(); ++i)
@@ -344,6 +348,21 @@ void testAudioKeyswitchesAndStratTeleAmp()
     std::vector<float> chR (stereoBuf.getReadPointer (1), stereoBuf.getReadPointer (1) + 4096);
     expect (allFinite (chL) && allFinite (chR) && rmsLevel (chL) > 0.01 && rmsDifference (chL, chR) > 1e-3,
             "dual mics on Amp cabinet did not produce distinct finite stereo channels");
+
+    // Verify runtime oversampling switching updates latency cleanly when amp is active.
+    const int baseAmpLatency = p->getLatencySamples();
+    setParameterValue (*p, electry::parameters::oversampling, 1.0f); // 2x
+    renderSeconds (*p, 0.02);
+    expect (p->getLatencySamples() == baseAmpLatency + 11,
+            "2x oversampling did not add 11 host samples of amp latency at 48 kHz");
+    setParameterValue (*p, electry::parameters::oversampling, 2.0f); // 4x
+    renderSeconds (*p, 0.02);
+    expect (p->getLatencySamples() == baseAmpLatency + 15,
+            "4x oversampling did not add 15 host samples of amp latency at 48 kHz");
+    setParameterValue (*p, electry::parameters::oversampling, 0.0f); // back to 1x
+    renderSeconds (*p, 0.02);
+    expect (p->getLatencySamples() == baseAmpLatency,
+            "1x oversampling did not return to zero amp latency");
 
     // Verify all 3 ampModel choices (American, British, California) produce distinct guitar outputs.
     setParameterValue (*p, electry::parameters::ampChannel, 1.0f);

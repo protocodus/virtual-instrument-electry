@@ -30,6 +30,7 @@ struct StratControls
     double playerNoise = 0.0;     // extra pick and fretting-hand movement, 0 to 1
     bool timingSync = false;      // false: Free (0.5x..2.0x), true: Tempo Sync (1/32..1/4)
     double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8 Sync)
+    int oversampling = 1;         // 1 = 1x (default), 2 = 2x, 4 = 4x
 
     bool operator==(const StratControls& o) const noexcept
     {
@@ -38,7 +39,8 @@ struct StratControls
             && playerNoise == o.playerNoise
             && amp == o.amp && outputDecibels == o.outputDecibels
             && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead
-            && timingSync == o.timingSync && articulationTiming == o.articulationTiming;
+            && timingSync == o.timingSync && articulationTiming == o.articulationTiming
+            && oversampling == o.oversampling;
     }
 };
 

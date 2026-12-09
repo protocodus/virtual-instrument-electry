@@ -426,6 +426,27 @@ void AmpModelsMicsAndDelaySamples()
             bitExact = bitExact && a.left[i] == b.left[i] && a.right[i] == b.right[i];
         check(bitExact, "sanitized bass amp renders identically to HotRod");
     }
+
+    // Selectable 1x / 2x / 4x oversampling reports 0 / 11 / 15 host samples delay at 48 kHz and finite output.
+    {
+        const std::array<std::pair<int, int>, 3> cases {{ {1, 0}, {2, 11}, {4, 15} }};
+        const int baselineLatency = makePerformer(StratControls{})->latencySamples();
+        for (const auto& [reqOs, expectedAmpDelay] : cases)
+        {
+            StratControls c = withAmp();
+            c.oversampling = reqOs;
+            auto p = makePerformer(c);
+            check(p->controls().oversampling == reqOs && p->controls().amp.oversampling == reqOs,
+                  "performer preserves requested oversampling");
+            check(p->latencySamples() == baselineLatency + expectedAmpDelay,
+                  "selectable oversampling reports exact expected amp delay");
+            render(*p, 0.15);
+            strum(*p);
+            const Stereo out = render(*p, 0.2);
+            check(finite(out) && rms(out.left, 0, out.left.size()) > 0.01,
+                  "selectable oversampling renders finite non-silent audio");
+        }
+    }
 }
 } // namespace
 

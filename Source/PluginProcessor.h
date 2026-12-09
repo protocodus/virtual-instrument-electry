@@ -58,6 +58,7 @@ inline constexpr auto micRightPan      = "micRightPan";
 inline constexpr auto micRightPhase    = "micRightPhase";
 
 inline constexpr auto room             = "room";
+inline constexpr auto oversampling     = "oversampling";
 } // namespace electry::parameters
 
 struct StringDisplaySnapshot
@@ -216,6 +217,7 @@ private:
         std::atomic<float>* micRightPhase = nullptr;
 
         std::atomic<float>* room = nullptr;
+        std::atomic<float>* oversampling = nullptr;
     } parameterPointers;
 
     struct UiMidiEvent

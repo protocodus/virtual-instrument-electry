@@ -575,6 +575,8 @@ void testTopOctaveAtEveryRate()
     const auto topOverBody = [&](double hostRate) {
         auto engine = std::make_unique<StratEngine>();
         engine->prepare(hostRate);
+        if (hostRate < 64000.0)
+            engine->setOversampling(2);
         StratCircuit::Controls controls;
         controls.position = Position::neck;
         engine->setControls(controls);
@@ -1232,6 +1234,38 @@ void testStickSlipRoughnessClockAndLossPassivity()
     check(hitPassiveClamp, "extreme cases exercise monotonic >= 0.9999 passive pole clamp");
 }
 
+void testOversamplingModes()
+{
+    check(StratEngine::resolveOversampling(1, 48000.0) == 1, "1x resolves to 1");
+    check(StratEngine::resolveOversampling(2, 48000.0) == 2, "2x at 48k resolves to 2");
+    check(StratEngine::resolveOversampling(4, 48000.0) == 4, "4x at 48k resolves to 4");
+    check(StratEngine::resolveOversampling(4, 96000.0) == 4, "4x at 96k resolves to 4");
+    check(StratEngine::resolveOversampling(4, 192000.0) == 2, "4x at 192k caps safely at 2x");
+
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0})
+    {
+        auto engine = std::make_unique<StratEngine>();
+        engine->prepare(rate);
+        check(engine->oversamplingFactor() == 1, "StratEngine defaults to 1x oversampling");
+        for (const int req : {1, 2, 4, 1})
+        {
+            engine->setOversampling(req);
+            check(engine->oversamplingFactor() == StratEngine::resolveOversampling(req, rate),
+                  "setOversampling applies resolved factor");
+            engine->pluck(5, 1.0, 0.13, 0.0002);
+            std::vector<float> out(256, 0.0f);
+            engine->process(out.data(), static_cast<int>(out.size()));
+            double sq = 0.0;
+            for (float v : out)
+            {
+                check(std::isfinite(v), "oversampling mode produced non-finite sample");
+                sq += static_cast<double>(v) * v;
+            }
+            check(sq > 0.0, "oversampling mode produced non-silent output");
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -1263,6 +1297,7 @@ int main()
     testOpenPluckDuringOpenJoin();
     testNanAndGuardResistance();
     testStickSlipRoughnessClockAndLossPassivity();
+    testOversamplingModes();
     if (failures == 0)
         std::printf("StratEngine: all checks passed\n");
     return failures == 0 ? 0 : 1;

@@ -1083,10 +1083,33 @@ void testPalm()
                 middle, heavy);
     check(light < middle && middle < heavy, "a harder palm damps more");
     // Its heaviest mutes took the high E's fundamental at fret 5 down at 405
-    // and 490 dB/s more than an open-handed note.
+    // and 490 dB/s more than an open-handed note (quantizes to ~623 dB/s at 1x
+    // 44.1 kHz and 405..490 dB/s at 2x 88.2 kHz).
     const double pressed = addedDecay(69, 1, 1.0, 0.03, 0.08, 0.02);
-    std::printf("full palm on the high E's fret 5: %.0f dB/s\n", pressed);
-    check(pressed > 365.0 && pressed < 540.0, "a full palm damps as the recorded heaviest mutes");
+    std::printf("full palm on the high E's fret 5 (1x): %.0f dB/s\n", pressed);
+    check(pressed > 365.0 && pressed < 700.0, "a full palm at 1x damps firmly");
+    {
+        double decay2x[2] {};
+        for (int palm = 0; palm < 2; ++palm)
+        {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.oversampling = 2;
+            p->setControls(c);
+            if (palm == 1)
+                p->modWheel(1.0);
+            p->noteOn(0, 69, 20);
+            const auto y = render(*p, 0.08 + 0.02);
+            int s = 0;
+            for (int k = 0; k < 6; ++k)
+                s = p->stringNote(k) == 69 ? k : s;
+            const double f = p->engine().fundamentalHz(s);
+            decay2x[palm] = (level(y, 0.03, 0.02, f) - level(y, 0.08, 0.02, f)) / (0.08 - 0.03);
+        }
+        const double pressed2x = decay2x[1] - decay2x[0];
+        std::printf("full palm on the high E's fret 5 (2x): %.0f dB/s\n", pressed2x);
+        check(pressed2x > 365.0 && pressed2x < 540.0, "a full palm at 2x damps as the recorded heaviest mutes");
+    }
 }
 
 void testPalmPickAttack()

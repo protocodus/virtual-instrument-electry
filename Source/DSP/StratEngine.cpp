@@ -188,7 +188,8 @@ constexpr double swingLeakHz = 5.0;
 // between samples (StratCircuit), loses 1.5 to 3.9 dB at 10 to 16 kHz to
 // those lines at 44.1 kHz and under 1 at 88.2. So under this rate the
 // strings and the circuit run at twice the host's.
-constexpr double oversampleBelowHz = 64000.0;
+// Default rate selection is 1x for lower CPU load; callers can select 1x, 2x,
+// or 4x via setOversampling() (clamped internally so stringRate <= 384 kHz).
 
 // The halfband lowpass back to the host's rate: a Kaiser-windowed sinc,
 // flat within 0.003 dB to 19 kHz at a 44.1 kHz host (0.3 dB at 20 kHz) and
@@ -306,12 +307,62 @@ void TeleCoils::process(double& neck, double& bridge) noexcept
     bridge = math::IsFinite(b) ? b : 0.0;
 }
 
+template <int Pairs, typename Decimator>
+void designKaiserDecimator(Decimator& dec, double beta) noexcept
+{
+    const double centre = 2.0 * Pairs - 1.0;
+    const double i0Beta = protocodus::dsp::math::BesselI0(beta);
+    std::array<double, Pairs> innerToOuter {};
+    double sum = 0.0;
+    for (int j = 0; j < Pairs; ++j)
+    {
+        const double n = 2.0 * j + 1.0;
+        const double r = n / centre;
+        const double tap = ((j & 1) != 0 ? -1.0 : 1.0) / (pi * n)
+            * protocodus::dsp::math::BesselI0(beta * protocodus::dsp::math::Sqrt(1.0 - r * r))
+            / i0Beta;
+        // Match the pre-normalization float rounding before 0.25 / sum scaling.
+        innerToOuter[static_cast<size_t>(j)] = static_cast<double>(static_cast<float>(tap));
+        sum += tap;
+    }
+    std::array<double, Pairs> outerToInner {};
+    for (int j = 0; j < Pairs; ++j)
+        outerToInner[static_cast<size_t>(Pairs - 1 - j)]
+            = static_cast<double>(static_cast<float>(innerToOuter[static_cast<size_t>(j)] * 0.25 / sum));
+    dec.LoadOuterToInnerTaps(outerToInner, 0.5);
+    dec.SetQuietBypass(true, 0.0);
+}
+
+int StratEngine::resolveOversampling(int requested, double hostRate) noexcept
+{
+    if (requested <= 1)
+        return 1;
+    if (requested == 2)
+        return (hostRate * 2.0 <= 384000.0) ? 2 : 1;
+    if (hostRate * 4.0 <= 384000.0)
+        return 4;
+    if (hostRate * 2.0 <= 384000.0)
+        return 2;
+    return 1;
+}
+
+void StratEngine::setOversampling(int factor) noexcept
+{
+    const int clean = factor >= 4 ? 4 : (factor == 2 ? 2 : 1);
+    requestedOversampling = clean;
+    if (resolveOversampling(clean, hostSampleRate) == oversampling)
+        return;
+    const StratCircuit::Controls savedControls = circuit.controls();
+    prepare(hostSampleRate);
+    setControls(savedControls);
+}
+
 void StratEngine::prepare(double sampleRate) noexcept
 {
-    sampleRate = sanitizeSampleRate(sampleRate);
-    oversampling = sampleRate < oversampleBelowHz ? 2 : 1;
+    hostSampleRate = sanitizeSampleRate(sampleRate);
+    oversampling = resolveOversampling(requestedOversampling, hostSampleRate);
     // The strings, the coils over them and the circuit run at this rate.
-    stringRate = sampleRate * oversampling;
+    stringRate = hostSampleRate * oversampling;
     for (int s = 0; s < stringCount; ++s)
     {
         StratString& string = strings[static_cast<size_t>(s)];
@@ -338,31 +389,8 @@ void StratEngine::prepare(double sampleRate) noexcept
     teleCoils.prepare(stringRate);
     circuit.prepare(stringRate);
     neck.prepare(stringRate);
-    {
-        constexpr int halfbandPairs = 16;
-        const double centre = 2.0 * halfbandPairs - 1.0;
-        const double i0Beta = protocodus::dsp::math::BesselI0(halfbandBeta);
-        std::array<double, halfbandPairs> innerToOuter {};
-        double sum = 0.0;
-        for (int j = 0; j < halfbandPairs; ++j)
-        {
-            const double n = 2.0 * j + 1.0;
-            const double r = n / centre;
-            const double tap = ((j & 1) != 0 ? -1.0 : 1.0) / (pi * n)
-                * protocodus::dsp::math::BesselI0(halfbandBeta * protocodus::dsp::math::Sqrt(1.0 - r * r))
-                / i0Beta;
-            // Match the pre-normalization float rounding before 0.25 / sum scaling.
-            innerToOuter[static_cast<size_t>(j)] = static_cast<double>(static_cast<float>(tap));
-            sum += tap;
-        }
-        std::array<double, halfbandPairs> outerToInner {};
-        for (int j = 0; j < halfbandPairs; ++j)
-            outerToInner[static_cast<size_t>(halfbandPairs - 1 - j)]
-                = static_cast<double>(static_cast<float>(innerToOuter[static_cast<size_t>(j)] * 0.25 / sum));
-        decimator.LoadOuterToInnerTaps(outerToInner, 0.5);
-        // Quiet when both finite subsamples are zero; sleeps after 64 quiet subsamples.
-        decimator.SetQuietBypass(true, 0.0);
-    }
+    designKaiserDecimator<16>(decimator, halfbandBeta);
+    designKaiserDecimator<8>(decimator2, halfbandBeta);
     reset();
 }
 
@@ -383,6 +411,7 @@ void StratEngine::reset() noexcept
     teleCoils.reset();
     circuit.reset();
     decimator.Reset();
+    decimator2.Reset();
     phase = 0;
 }
 
@@ -849,6 +878,28 @@ void StratEngine::process(float* jackVolts, int samples) noexcept
             stepStrings(emf);
             const float out = static_cast<float>(stepCircuit(emf));
             jackVolts[i] = math::IsFinite(out) ? out : 0.0f;
+            continue;
+        }
+        if (oversampling == 4)
+        {
+            float sub[4] {};
+            for (int k = 0; k < 4; ++k)
+            {
+                float emf[coilCount] {0.0f, 0.0f, 0.0f};
+                stepStrings(emf);
+                sub[k] = static_cast<float>(stepCircuit(emf));
+            }
+            if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1])
+                || !math::IsFinite(sub[2]) || !math::IsFinite(sub[3]))
+            {
+                decimator2.Reset();
+                decimator.Reset();
+                jackVolts[i] = 0.0f;
+                continue;
+            }
+            const float m0 = decimator2.Decimate(sub[0], sub[1]);
+            const float m1 = decimator2.Decimate(sub[2], sub[3]);
+            jackVolts[i] = decimator.Decimate(m0, m1);
             continue;
         }
         float sub[2] {};

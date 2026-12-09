@@ -228,7 +228,7 @@ void testArtifact (const std::filesystem::path& path)
              "CLAP does not advertise MIDI input");
 
     const auto* params = extension<clap_plugin_params_t> (plugin.get(), CLAP_EXT_PARAMS);
-    require (params->count (plugin.get()) == 44, "CLAP must expose 44 product parameters");
+    require (params->count (plugin.get()) == 45, "CLAP must expose 45 product parameters");
     std::vector<clap_param_info_t> parameterInfo;
     std::unordered_set<clap_id> parameterIDs;
     clap_param_info_t outputLevel {};
@@ -237,6 +237,7 @@ void testArtifact (const std::filesystem::path& path)
     bool foundOutputLevel = false;
     bool foundCabinet = false;
     bool foundAmpEnabled = false;
+    bool foundOversampling = false;
     for (uint32_t index = 0; index < params->count (plugin.get()); ++index)
     {
         clap_param_info_t info {};
@@ -270,10 +271,26 @@ void testArtifact (const std::filesystem::path& path)
                          && std::abs (value) < 1.0e-6,
                      "CLAP Amp enabled did not initialize Off");
         }
+        if (std::strcmp (info.name, "Oversampling") == 0)
+        {
+            foundOversampling = true;
+            require ((info.flags & CLAP_PARAM_IS_AUTOMATABLE) == 0
+                         && std::abs (info.default_value) < 1.0e-6,
+                     "CLAP Oversampling must be non-automatable and default to 1x (0)");
+            std::array<char, 64> osText {};
+            require (params->value_to_text (plugin.get(), info.id, 0.0, osText.data(), osText.size())
+                         && std::strcmp (osText.data(), "1x") == 0
+                         && params->value_to_text (plugin.get(), info.id, 0.5, osText.data(), osText.size())
+                         && std::strcmp (osText.data(), "2x") == 0
+                         && params->value_to_text (plugin.get(), info.id, 1.0, osText.data(), osText.size())
+                         && std::strcmp (osText.data(), "4x") == 0,
+                     "CLAP Oversampling must name 1x, 2x, 4x");
+        }
     }
     require (foundOutputLevel, "CLAP does not expose Output level");
     require (foundCabinet, "CLAP does not expose Cabinet");
     require (foundAmpEnabled, "CLAP does not expose Amp enabled");
+    require (foundOversampling, "CLAP does not expose Oversampling");
     const auto setValue = [&] (const clap_param_info_t& info, double fraction)
     {
         clap_event_param_value_t change {};
@@ -397,7 +414,7 @@ int main (int argc, char** argv)
     {
         require (argc == 2, "usage: ElectryCLAPArtifactSmokeTests <CLAP binary>");
         testArtifact (std::filesystem::absolute (argv[1]));
-        std::cout << "Electry built CLAP artifact smoke test passed (44 parameters, state restore, MIDI audio)\n";
+        std::cout << "Electry built CLAP artifact smoke test passed (45 parameters, state restore, MIDI audio)\n";
         return 0;
     }
     catch (const std::exception& error)
