@@ -95,7 +95,7 @@ constexpr double lowEVoltsPerMetrePerSecond = 1.0;
 // following its fret (StratEngine::updateCoilGeometry) reads the treble
 // strings up to 0.25 dB further under the low E over those sessions' frets
 // and coils (neck 0-12, middle 0-20), which these restore.
-constexpr double poleBalanceDb[StratString::stringCount] = {0.0, 1.6, 2.1, 5.95, 5.35, 5.45};
+constexpr double poleBalanceDb[StratString::stringCount] = {0.0, 1.5, 2.0, 5.2, 4.7, 4.9};
 
 double poleBalance(int stringIndex) noexcept
 {
@@ -389,6 +389,11 @@ void StratEngine::prepare(double sampleRate) noexcept
     teleCoils.prepare(stringRate);
     circuit.prepare(stringRate);
     neck.prepare(stringRate);
+    bodyWarmth = protocodus::dsp::filters::Design(
+        protocodus::dsp::filters::Shape::LowShelf, 320.0, 0.65, 2.0, stringRate);
+    topSmooth = protocodus::dsp::filters::Design(
+        protocodus::dsp::filters::Shape::HighShelf, 3000.0, 0.65, -2.5, stringRate);
+    bodyVoicingTrim = 0.92;
     designKaiserDecimator<16>(decimator, halfbandBeta);
     designKaiserDecimator<8>(decimator2, halfbandBeta);
     reset();
@@ -410,6 +415,8 @@ void StratEngine::reset() noexcept
     neck.reset();
     teleCoils.reset();
     circuit.reset();
+    bodyWarmth.Clear();
+    topSmooth.Clear();
     decimator.Reset();
     decimator2.Reset();
     phase = 0;
@@ -859,7 +866,8 @@ double StratEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
     double neckVolts = emf[0], bridgeVolts = emf[2];
     if (guitar == StratCircuit::Guitar::tele)
         teleCoils.process(neckVolts, bridgeVolts);
-    return circuit.process(neckVolts, emf[1], bridgeVolts);
+    const double raw = circuit.process(neckVolts, emf[1], bridgeVolts);
+    return bodyVoicingTrim * topSmooth.Process(bodyWarmth.Process(raw));
 }
 
 void StratEngine::process(float* jackVolts, int samples) noexcept

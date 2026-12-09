@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Math/Complex.h"
 
 #include <array>
@@ -467,6 +468,7 @@ private:
     float pickHpX1 = 0.0f;
     float pickHpY1 = 0.0f;
     float pickHpY2 = 0.0f;
+    protocodus::dsp::filters::OnePole pickTopCap {};
     double pickTransientDepth = 0.0;
     double pickScrapeJitter = 1.0;
     double pickClickJitter = 1.0;
@@ -509,6 +511,7 @@ private:
     double pressLanding = 0.0;
     int pressPosition = 0, pressLength = 0;
     float roughPole = 0.0f;
+    protocodus::dsp::filters::OnePole rubLp1 {}, rubLp2 {};
 
     // Toward the poles: the plane the pick's contact is solved in, the
     // stretch measured on and the pickup's distance follows (kept after hot

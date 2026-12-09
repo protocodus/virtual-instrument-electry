@@ -74,9 +74,9 @@ constexpr StratString::Construction strings[StratString::stringCount] = {
 // pressing force that rises and falls over each wrap, reached at speeds well
 // over ridgeSpeed, and that of the skin's roughness, low-passed at 2 kHz;
 // fitted in StratPerformer.
-constexpr double ridgeDepth = 0.04;
+constexpr double ridgeDepth = 0.014;
 constexpr double ridgeSpeed = 0.1;
-constexpr float roughness = 0.02f;
+constexpr float roughness = 0.018f;
 constexpr double roughHz = 2000.0;
 // Fixed clock for rubRough so skin roughness keeps the same spectrum across
 // host sample rates (44.1 / 48 kHz oversampled to 88.2 / 96 kHz, 192 kHz, etc.).
@@ -93,9 +93,9 @@ constexpr double landingShare = 0.55;
 // slip window so single-coil strumming, dead notes and palm-muted attacks keep
 // crisp celluloid attack bite without altering DC or fundamental energy.
 constexpr double pickBevelMetres = 0.00055;
-constexpr double pickWrapDepth = 0.17;
-constexpr double pickPlainScrapeDepth = 0.13;
-constexpr double pickEdgeClickDepth = 0.16;
+constexpr double pickWrapDepth = 0.16;
+constexpr double pickPlainScrapeDepth = 0.11;
+constexpr double pickEdgeClickDepth = 0.14;
 constexpr double pickScrapeRefSeconds = 0.00075;
 
 double clamp(double value, double low, double high) noexcept
@@ -398,7 +398,10 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     dcBleed = static_cast<float>(0.25 * 2.0 * pi * dcHz / sampleRate);
     roughPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * roughHz / roughClockRate));
     roughStep = roughClockRate / sampleRate;
-    pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 5200.0 / sampleRate));
+    rubLp1.Set(2000.0, sampleRate);
+    rubLp2.Set(2000.0, sampleRate);
+    pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 3800.0 / sampleRate));
+    pickTopCap.Set(9000.0, sampleRate);
     pickNoiseGain = static_cast<float>(math::Sqrt(sampleRate / 48000.0));
 
     tuned = false;
@@ -428,6 +431,7 @@ void StratString::settle() noexcept
     pickHpX1 = 0.0f;
     pickHpY1 = 0.0f;
     pickHpY2 = 0.0f;
+    pickTopCap.Reset();
 }
 
 void StratString::reset() noexcept
@@ -481,6 +485,8 @@ void StratString::reset() noexcept
     rubRough = 0.0f;
     rubRoughNext = nextRough(0.0f);
     roughClock = 0.0;
+    rubLp1.Reset();
+    rubLp2.Reset();
     pressPosition = pressLength = 0;
 }
 
@@ -1468,7 +1474,11 @@ float StratString::fingerForce() noexcept
     if (rubSpeed > 0.0f)
         f += rubbing();
     else
+    {
         rubSpeed = rubTarget = 0.0f;
+        rubLp1.Reset();
+        rubLp2.Reset();
+    }
     fingerActive = rubSpeed > 0.0f;
     return f;
 }
@@ -1479,7 +1489,8 @@ float StratString::rubbing() noexcept
     // dips into the groove and rises on the next wrap, a ramp per wrap that
     // ends at each crest (band-limited, so its top does not fold back), and
     // grows with speed as the flesh has less time to settle into the
-    // grooves. Every string, plain or wound, adds the skin's own roughness.
+    // grooves. Every string, plain or wound, adds the skin's own roughness,
+    // shaped by a two-stage skin-contact low-pass so slides sound warm and tactile.
     const float speed = rubSpeed;
     float f = 0.0f;
     if (spec->wrapMetres > 0.0)
@@ -1513,7 +1524,8 @@ float StratString::rubbing() noexcept
     }
     const float rough = rubRough + static_cast<float>(roughClock) * (rubRoughNext - rubRough);
     f += roughness * speed / (speed + ridgeSpeed) * rough;
-    return rubNewtons * f;
+    const double shaped = rubLp2.Low(rubLp1.Low(static_cast<double>(f)));
+    return rubNewtons * static_cast<float>(shaped);
 }
 
 float StratString::nextRough(float last) noexcept
@@ -2168,7 +2180,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         ++releasePosition;
         const double u = clamp(releasePosition * releaseRate, 0.0, 1.0);
         const bool finished = releasePosition >= releaseLength;
-        constexpr double fleshBlend = 0.18;
+        constexpr double fleshBlend = 0.34;
         const double quarterCos = 1.0 - protocodus::dsp::math::Cos(0.5 * pi * u);
         const double raisedCos = 0.5 * (1.0 - protocodus::dsp::math::Cos(pi * u));
         double shape = (1.0 - fleshBlend) * quarterCos + fleshBlend * raisedCos;
@@ -2227,12 +2239,13 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             pickHpX1 = x;
             pickHpY1 = y1;
             pickHpY2 = y2;
+            const double capped = pickTopCap.Low(static_cast<double>(y2));
             const double endTaper = finished
                 ? 0.0
                 : (u > 0.85 ? protocodus::dsp::math::Cos(0.5 * pi * (u - 0.85) / 0.15) : 1.0);
             const double clickRipple = clamp(
-                0.30 * activeWrapScrape * pickTransientDepth * stretchGain
-                    * static_cast<double>(pickNoiseGain) * endTaper * static_cast<double>(y2),
+                0.28 * activeWrapScrape * pickTransientDepth * stretchGain
+                    * static_cast<double>(pickNoiseGain) * endTaper * capped,
                 -0.25, 0.25);
             shape += clickRipple;
         }

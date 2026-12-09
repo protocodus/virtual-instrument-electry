@@ -233,8 +233,8 @@ constexpr double shortestLiftSeconds = 0.010, longestLiftSeconds = 0.030;
 constexpr double softestLift = 1.0, firmestLift = 4.0;
 // As a finger releases a note it unsticks and brushes off the string over the
 // lift (scaled by StratControls::releaseNoise, 0 silent to 1 full).
-constexpr double releaseBrushMetres = 0.0025;
-constexpr double releaseBrushNewtons = 0.16;
+constexpr double releaseBrushMetres = 0.0040;
+constexpr double releaseBrushNewtons = 0.55;
 
 // A harmonic touch has to absorb, not reflect: a rigid point at the node
 // splits the string into two halves whose motion turns back into the
@@ -315,11 +315,10 @@ constexpr double landingScatter = 0.71;
 // A finger gliding along a string it rests on to the next fret, with the
 // flesh of a light touch; and one pressing a slide, lighter than a fretted
 // note's press as a player eases off to move.
-constexpr double shiftNewtons = 0.3;
-constexpr double slideNewtons = 0.6;
-// Each glide or slide presses as hard as the landings spread, voiced: no
-// recording isolates a rub's level.
-constexpr double rubScatter = landingScatter;
+constexpr double shiftNewtons = 0.12;
+constexpr double slideNewtons = 0.20;
+// Each glide or slide presses with gentler scatter than discrete fret landings.
+constexpr double rubScatter = 0.28;
 // The hand reaches the fret this long before the pick at the latest: the
 // recordings' 10th percentile is 64 ms, but the lookahead leaves 50.
 constexpr double pickGapSeconds = 0.010;
@@ -719,9 +718,9 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
             || (current.circuit.guitar == StratCircuit::Guitar::tele
                 && (pos == StratCircuit::Position::middle || pos == StratCircuit::Position::bridgeNeck));
         const double circuitVol = sanitizeClamped(current.circuit.volume, 0.0, 1.0, 1.0);
-        rigHumScale = static_cast<float>(2.0e-4 * current.playerNoise * circuitVol
+        rigHumScale = static_cast<float>(2.6e-4 * current.playerNoise * circuitVol
             * (humCanceled ? 0.08 : 1.0));
-        rigHissScale = static_cast<float>(7.0e-5 * current.playerNoise * rigHissRateScale);
+        rigHissScale = static_cast<float>(9.5e-5 * current.playerNoise * rigHissRateScale);
         rigEmitFloor = current.playerNoise > 0.0;
     }
     applyPalm();
@@ -1501,7 +1500,8 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
         if (lifted)
             guitar->setFret(s, from);
         st.slide = true;
-        st.rubNewtons = rubForce(s, slideNewtons);
+        const double velNorm = clamp(static_cast<double>(p.velocity) / 127.0, 0.0, 1.0);
+        st.rubNewtons = rubForce(s, slideNewtons * (0.55 + 0.55 * velNorm));
         st.slideFrom = from;
         st.slideTo = fret;
         st.slideStart = now;
@@ -2443,7 +2443,8 @@ void StratPerformer::runEvent(const Event& e) noexcept
     if (e.slideFrets != 0.0 && !damping)
     {
         st.slide = true;
-        st.rubNewtons = rubForce(s, slideNewtons);
+        const double velNorm = clamp(force / (1.8 * ordinaryForce), 0.0, 1.0);
+        st.rubNewtons = rubForce(s, slideNewtons * (0.55 + 0.55 * velNorm));
         st.slideFrom = e.fret;
         st.slideTo = e.fret + e.slideFrets;
         st.slideStart = now;
@@ -2478,7 +2479,7 @@ double StratPerformer::rubForce(int s, double newtons) noexcept
     if (current.playerNoise == 0.0)
         return baseline;
     // Wraps catch the moving fingertip more strongly than the bare treble strings.
-    const double friction = StratString::construction(s).wound ? 3.0 : 0.65;
+    const double friction = StratString::construction(s).wound ? 1.1 : 0.45;
     return baseline * (1.0 + friction * current.playerNoise);
 }
 
@@ -2585,8 +2586,8 @@ void StratPerformer::controlUpdate() noexcept
                 if (nextFret > 0.0)
                 {
                     st.fretted = true;
-                    guitar->press(s, nextFret, 0.12 * StratEngine::actionMetres(nextFret),
-                                  0.25 * pressSeconds, 0.5);
+                    guitar->press(s, nextFret, 0.045 * StratEngine::actionMetres(nextFret),
+                                  0.25 * pressSeconds, 0.25);
                 }
                 else
                 {
@@ -2624,8 +2625,9 @@ void StratPerformer::controlUpdate() noexcept
             else
             {
                 const double travel = st.shiftTo - st.shiftFrom;
+                const double shiftSpeed = math::Min(math::Abs(travel) * sampleRate / st.shiftLength * reachSpeed(u), 1.8);
                 guitar->rub(s, st.shiftFrom + travel * reach(u),
-                            math::Abs(travel) * sampleRate / st.shiftLength * reachSpeed(u),
+                            shiftSpeed,
                             st.rubNewtons);
             }
         }

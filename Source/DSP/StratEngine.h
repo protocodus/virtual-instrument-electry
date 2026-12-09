@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "StratBridge.h"
@@ -195,6 +196,9 @@ private:
     bool bridgeMoved = false;
     TeleCoils teleCoils;
     StratCircuit circuit;
+    protocodus::dsp::filters::Biquad bodyWarmth {};
+    protocodus::dsp::filters::Biquad topSmooth {};
+    double bodyVoicingTrim = 1.0;
     int phase = 0;
 
     // Requested oversampling factor (1, 2, or 4), clamped so internal stringRate <= 384 kHz.

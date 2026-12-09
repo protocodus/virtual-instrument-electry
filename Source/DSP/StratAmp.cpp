@@ -50,7 +50,8 @@ void StratAmp::prepare(double hostRate, bool lowCpuMode)
         kDirectCabinetVoltsPerInput,
         useLowCpuMode,
         useLowCpuMode,
-        useLowCpuMode
+        useLowCpuMode,
+        true
     };
     stage->Prepare(hostRate, config);
     setSettings(current);
