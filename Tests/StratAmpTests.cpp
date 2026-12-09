@@ -447,6 +447,66 @@ void AmpModelsMicsAndDelaySamples()
                   "selectable oversampling renders finite non-silent audio");
         }
     }
+
+    // Candidate P adaptive lead preamp at 1x (48 kHz): CaliforniaLead adds 11 host samples while
+    // HotRod and BritishCrunch add 0; live switching stays finite and bounded.
+    {
+        const int baselineLatency = makePerformer(StratControls{})->latencySamples();
+        StratControls c = withAmp();
+        c.oversampling = 1;
+        c.amp.amp = protocodus::dsp::rigs::Amp::HotRod;
+        auto p = makePerformer(c);
+        check(p->latencySamples() == baselineLatency, "HotRod 1x keeps 0 amp delay in Candidate P");
+
+        c.amp.amp = protocodus::dsp::rigs::Amp::BritishCrunch;
+        p->setControls(c);
+        check(p->latencySamples() == baselineLatency, "BritishCrunch 1x keeps 0 amp delay in Candidate P");
+
+        c.amp.amp = protocodus::dsp::rigs::Amp::CaliforniaLead;
+        p->setControls(c);
+        check(p->latencySamples() == baselineLatency + 11, "CaliforniaLead 1x adds 11 samples preamp delay in Candidate P");
+
+        render(*p, 0.15);
+        strum(*p);
+        const Stereo segLead = render(*p, 0.2);
+        c.amp.amp = protocodus::dsp::rigs::Amp::HotRod;
+        p->setControls(c);
+        const Stereo segHot = render(*p, 0.25);
+        const float playStep = largestStep(segLead.left, segLead.left.size() / 2, segLead.left.size());
+        const float swStep = largestStep(segHot.left, 0, segHot.left.size() / 2);
+        check(finite(segLead) && finite(segHot) && swStep <= 2.0f * playStep + 1.0e-3f,
+              "live switching between CaliforniaLead (2x) and HotRod (1x) stays finite and click-free");
+    }
+
+    // Full-quality mode (lowCpuMode = false): all guitar models keep uniform rate and 0 delay at 1x, 11 at 2x.
+    {
+        electry::StratAmp fullAmp;
+        fullAmp.prepare(48000.0, false);
+        check(!fullAmp.lowCpuAmpMode(), "StratAmp exposes lowCpuAmpMode() == false when disabled");
+        for (auto model : {protocodus::dsp::rigs::Amp::HotRod,
+                           protocodus::dsp::rigs::Amp::BritishCrunch,
+                           protocodus::dsp::rigs::Amp::CaliforniaLead})
+        {
+            electry::AmpSettings s;
+            s.on = true;
+            s.cabinetOn = true;
+            s.amp = model;
+            s.oversampling = 1;
+            fullAmp.setSettings(s);
+            check(fullAmp.delaySamples() == 0, "full-quality 1x reports 0 amp delay for all guitar models");
+            s.oversampling = 2;
+            fullAmp.setSettings(s);
+            check(fullAmp.delaySamples() == 11, "full-quality 2x reports 11 amp delay for all guitar models");
+            std::vector<float> in(2400), l(2400), r(2400);
+            for (int i = 0; i < 2400; ++i)
+                in[static_cast<size_t>(i)] = static_cast<float>(0.2 * std::sin(2.0 * 3.14159265358979323846 * 220.0 * i / 48000.0));
+            fullAmp.process(in.data(), l.data(), r.data(), 2400);
+            bool ok = true;
+            for (int i = 0; i < 2400; ++i)
+                ok = ok && std::isfinite(l[static_cast<size_t>(i)]) && std::isfinite(r[static_cast<size_t>(i)]);
+            check(ok && rms(l, 1200, 2400) > 0.01, "full-quality StratAmp renders finite non-silent output");
+        }
+    }
 }
 } // namespace
 

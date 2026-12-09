@@ -30,14 +30,21 @@ struct AmpSettings
 class StratAmp
 {
 public:
+    // Low-CPU guitar amp mode (Candidate P): FastImplicit power-amp solver,
+    // host-rate power amps, and adaptive 2x CaliforniaLead preamp at 1x host
+    // oversampling. Set to false to re-enable full 29-node MNA FullCircuit
+    // and uniform oversampling across preamp and power amp.
+    static constexpr bool kLowCpuAmpMode = true;
+
     StratAmp();
-    void prepare(double hostRate);
+    void prepare(double hostRate, bool lowCpuMode = kLowCpuAmpMode);
     void reset() noexcept;
     void setSettings(const AmpSettings& settings) noexcept;
     const AmpSettings& settings() const noexcept { return current; }
     void process(const float* jack, float* left, float* right, int samples) noexcept;
     bool engaged() const noexcept { return stage && stage->Engaged(); }
     int delaySamples() const noexcept { return stage ? stage->DelaySamples() : 0; }
+    bool lowCpuAmpMode() const noexcept { return useLowCpuMode; }
 
     static constexpr double kJackVoltsPerPascal = 0.0216;
     static constexpr double kAmpVoltsPerJackVolt = 0.234;
@@ -50,6 +57,7 @@ public:
 private:
     std::unique_ptr<protocodus::dsp::rigs::AmpStage> stage;
     AmpSettings current {};
+    bool useLowCpuMode = kLowCpuAmpMode;
 };
 
 } // namespace electry

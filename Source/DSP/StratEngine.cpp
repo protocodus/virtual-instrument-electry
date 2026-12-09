@@ -866,22 +866,28 @@ void StratEngine::process(float* jackVolts, int samples) noexcept
 {
     if (!jackVolts || samples <= 0)
         return;
-    for (int i = 0; i < samples; ++i)
+    static_assert((controlPeriod & (controlPeriod - 1)) == 0, "controlPeriod must be power of 2");
+    if (oversampling == 1)
     {
-        if (phase == 0)
-            applyPending();
-        phase = (phase + 1) % controlPeriod;
-
-        if (oversampling == 1)
+        for (int i = 0; i < samples; ++i)
         {
+            if (phase == 0)
+                applyPending();
+            phase = (phase + 1) & (controlPeriod - 1);
             float emf[coilCount] {0.0f, 0.0f, 0.0f};
             stepStrings(emf);
             const float out = static_cast<float>(stepCircuit(emf));
             jackVolts[i] = math::IsFinite(out) ? out : 0.0f;
-            continue;
         }
-        if (oversampling == 4)
+        return;
+    }
+    if (oversampling == 4)
+    {
+        for (int i = 0; i < samples; ++i)
         {
+            if (phase == 0)
+                applyPending();
+            phase = (phase + 1) & (controlPeriod - 1);
             float sub[4] {};
             for (int k = 0; k < 4; ++k)
             {
@@ -900,8 +906,14 @@ void StratEngine::process(float* jackVolts, int samples) noexcept
             const float m0 = decimator2.Decimate(sub[0], sub[1]);
             const float m1 = decimator2.Decimate(sub[2], sub[3]);
             jackVolts[i] = decimator.Decimate(m0, m1);
-            continue;
         }
+        return;
+    }
+    for (int i = 0; i < samples; ++i)
+    {
+        if (phase == 0)
+            applyPending();
+        phase = (phase + 1) & (controlPeriod - 1);
         float sub[2] {};
         for (int k = 0; k < 2; ++k)
         {

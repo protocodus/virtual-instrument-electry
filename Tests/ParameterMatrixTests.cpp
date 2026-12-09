@@ -34,6 +34,7 @@ public:
         ampEnabled = find("Amp enabled");
         cabinetEnabled = find("Cabinet enabled");
         ampChannel = find("Amp channel");
+        ampGain = find("Gain");
         micLeftEnabled = find("Mic L enabled");
         micRightEnabled = find("Mic R enabled");
         micRightType = find("Mic R type");
@@ -92,10 +93,12 @@ public:
             return { Reach::Exempt, "finger-lift release brush (0.16 N) sounds only at note release and sits -56 dB below full strummed chords in the 1.5 s probe; verified in StratPerformerTests" };
         if (name == "Master")
             return { Reach::Held, "", { { ampEnabled, 1.0f }, { ampChannel, 0.5f } } };
+        if (name == "Presence")
+            return { Reach::Held, "", { { ampEnabled, 1.0f }, { ampGain, 0.3f } } };
         if (name == "Mic L enabled" || name == "Mic R enabled")
             return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { micRightType, 6.0f / 9.0f } } };
 
-        if (is({ "Amp model", "Amp channel", "Gain", "Bass", "Middle", "Treble", "Presence" }))
+        if (is({ "Amp model", "Amp channel", "Gain", "Bass", "Middle", "Treble" }))
         {
             if (value >= 0.0f)
                 return { Reach::Held, "", { { ampEnabled, 1.0f } } };
@@ -115,7 +118,7 @@ public:
 
 private:
     std::size_t guitar = 0, stratPickup = 0, volume = 0, ampEnabled = 0, cabinetEnabled = 0, ampChannel = 0,
-                micLeftEnabled = 0, micRightEnabled = 0, micRightType = 0, output = 0;
+                ampGain = 0, micLeftEnabled = 0, micRightEnabled = 0, micRightType = 0, output = 0;
 };
 } // namespace
 

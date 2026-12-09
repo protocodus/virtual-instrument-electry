@@ -36,8 +36,9 @@ bool AmpSettings::operator==(const AmpSettings& o) const noexcept
 
 StratAmp::StratAmp() : stage(std::make_unique<rigs::AmpStage>()) {}
 
-void StratAmp::prepare(double hostRate)
+void StratAmp::prepare(double hostRate, bool lowCpuMode)
 {
+    useLowCpuMode = lowCpuMode;
     const rigs::AmpStageConfig config {
         kAmpVoltsPerJackVolt,
         kJackVoltsPerPascal,
@@ -46,7 +47,10 @@ void StratAmp::prepare(double hostRate)
         kFadeSeconds,
         kControlSmoothSeconds,
         kDirectOutPerSpeakerVolt,
-        kDirectCabinetVoltsPerInput
+        kDirectCabinetVoltsPerInput,
+        useLowCpuMode,
+        useLowCpuMode,
+        useLowCpuMode
     };
     stage->Prepare(hostRate, config);
     setSettings(current);
