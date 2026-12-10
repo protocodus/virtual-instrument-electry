@@ -183,7 +183,7 @@ private:
     double masterTune = 1.0;
     std::array<double, stringCount> stringDetuneRatio {{1.0, 1.0, 1.0, 1.0, 1.0, 1.0}};
     StratCircuit::Guitar guitar = StratCircuit::Guitar::strat;
-    StratNeck neck;
+    StratBody body;
     std::array<Pending, stringCount> pending {};
     std::array<int, stringCount> quietSamples {};
     std::array<int, stringCount> quietLimit {};

@@ -280,7 +280,7 @@ std::pair<double, double> StratEngine::intonation(int stringIndex) noexcept
 // (StratPerformerTests' testTunedAtTheOrdinaryStroke, which measured these).
 double StratEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {1.86, 1.10, 1.14, 2.44, 1.67, 0.76};
+    constexpr double flatCents[stringCount] = {1.56, 0.93, 1.12, 2.37, 1.14, 0.63};
     return math::Pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
@@ -388,7 +388,7 @@ void StratEngine::prepare(double sampleRate) noexcept
     bridgeMoved = false;
     teleCoils.prepare(stringRate);
     circuit.prepare(stringRate);
-    neck.prepare(stringRate);
+    body.prepare(stringRate);
     bodyWarmth = protocodus::dsp::filters::Design(
         protocodus::dsp::filters::Shape::LowShelf, 320.0, 0.65, 2.0, stringRate);
     topSmooth = protocodus::dsp::filters::Design(
@@ -412,7 +412,7 @@ void StratEngine::reset() noexcept
         // geometry consistent with the bridge's retained tension.
         updateCoilGeometry(s);
     }
-    neck.reset();
+    body.reset();
     teleCoils.reset();
     circuit.reset();
     bodyWarmth.Clear();
@@ -774,9 +774,9 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
     // float subnormals its decay would otherwise reach.
     constexpr float quietVelocity = 1e-10f;
     // While the neck moves every string runs, as each hears it at its fret.
-    const bool neckMoving = scalarAbs(neck.velocity()) >= quietVelocity;
+    const bool neckMoving = body.speed() >= quietVelocity;
     std::array<bool, stringCount> running {};
-    float push = 0.0f, load = 0.0f;
+    body.begin();
     bool any = false;
     for (int s = 0; s < stringCount; ++s)
     {
@@ -805,19 +805,16 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         const float arriving = strings[k].arrive();
         const float coupling = strings[k].fretCoupling();
         if (coupling > 0.0f)
-        {
-            push += 2.0f * coupling * z * arriving;
-            load += coupling * z;
-        }
+            body.arrive(strings[k].fretPort(), coupling * z, arriving);
     }
     if (!any)
     {
         // Every string is at rest and the neck has fallen under the line;
         // let it rest too rather than ring down into subnormals.
-        neck.reset();
+        body.reset();
         return;
     }
-    const float neckVelocity = neck.move(push, load);
+    body.move();
 
     const bool includeMiddle = guitar != StratCircuit::Guitar::tele;
     std::array<float, StratString::tapCount> taps {};
@@ -828,7 +825,7 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         if (!running[k])
             continue;
         const bool wasJoiningOpen = strings[k].isJoiningOpen();
-        strings[k].leave(neckVelocity, taps, alongTop, includeMiddle);
+        strings[k].leave(body.velocityAt(strings[k].fretPort()), taps, alongTop, includeMiddle);
         if (wasJoiningOpen && !strings[k].isJoiningOpen())
         {
             tremolo.setPress(s, 0.0);

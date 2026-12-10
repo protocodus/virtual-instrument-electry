@@ -58,7 +58,7 @@ public:
     bool lowCpuAmpMode() const noexcept { return useLowCpuMode; }
 
     static constexpr double kJackVoltsPerPascal = 0.0216;
-    static constexpr double kAmpVoltsPerJackVolt = 0.234;
+    static constexpr double kAmpVoltsPerJackVolt = 0.248;
     static constexpr double kDirectOutPerSpeakerVolt = 0.04;
     static constexpr double kDirectCabinetVoltsPerInput = 40.0;
     static constexpr double kWarmSeconds = 0.08;

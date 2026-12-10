@@ -160,64 +160,11 @@ const double StratString::plainPerSecondShare = 0.36;
 // median factor; the open strings keep theirs.
 const double StratString::fretFingerLoss = 1.17;
 
-// The neck is not rigid under the fret. Fleischer and Zwicker measured a
-// Stratocaster's ("Dead Spots", Beitraege zur Vibro- und Psychoakustik 1/96,
-// Fig. 44): driven at the fret, square to the fretboard, it yields far more
-// than the bridge, and around 450 Hz in a chain of two peaks that leaves the
-// B string high up and the high E near fret 5 dead (their Fig. 22: the high
-// E at fret 6 and the B at 10, 466 and 440 Hz). The Strat recorded direct
-// (IDMT-SMT-Guitar, neck pickup) loses its partials at 400 to 500 Hz faster
-// than this string's loss gives, on every string (210 partials of its 78
-// notes, the first three of each, decay of the stronger of two fitted
-// components): one resonance of the neck at every fret, with a smooth
-// correction to each string's loss beside it, fits 423 Hz, Q 9.6 and 5.8e-3
-// s/kg at its peak. Fitted without a fifth of the notes, it halves the error
-// left on the others' partials at 380 to 520 Hz (mean 4.0 to 2.0 dB/s too
-// slow, the correction alone against both; median error 4.0 to 3.6 dB/s).
-// The '62 reference agrees where it can be read: the 466 Hz partial of its
-// B-flat 3 decays at 10 to 13 dB/s, the 394 Hz of its G 3 at 5.5 to 6.6.
-// Resampled by note the frequency holds (406 to 453 Hz) but Q and the peak
-// trade against each other (Q 10 to 40, 5.4e-3 to 3.4e-2 s/kg); this is the
-// broadest of them. Which frets are deadest differs from guitar to guitar
-// and no fit of a shape along the neck predicted the notes left out, so the
-// resonance is the same under every fret. Only the swing toward the poles,
-// the direction the neck was measured in, sees it.
-//
-// The strings share it (StratNeck): each pushes on the neck at its own fret,
-// or at the nut if open, and what one moves it by reaches the others at
-// theirs. On the same recording an open string that neither hand touches
-// rings along with the played note: over 0.3 to 1.8 s of the 78 notes, 79
-// of the open strings' partials that the note's own and the mains' do not
-// cover stand within 62 dB of the note's fundamental (the treble-side
-// strings of a fretted note almost never do, a fretting finger lying across
-// them). With the resonance above under all six strings and nothing else
-// changed, the same partials of the model's free strings come out a median
-// 11 dB under the recording's (quartiles 18 and 3 dB under), and the notes'
-// own balance moves by no more than 0.3 dB early and 0.6 dB late, and their
-// partials' decay by 0.9 dB/s, on any string.
-//
-// The shortfall is low down. Of the 347 lines of the open strings' first
-// four partials that stand 10 dB over the noise around them, those at 60 to
-// 130, 130 to 200 and 200 to 280 Hz came out 22, 28 and 12 dB under the
-// recording's (band medians), those at 280 to 600 Hz within 3 dB. There,
-// under the resonance above, the neck sways in a second, broad mode, where
-// Fleischer and Zwicker's dead spots at 123 to 278 Hz lie (their Fig. 22).
-// Read on the notes' first six partials (401 decays, against this model with
-// a rigid neck), the one resonance leaves those under 160 Hz decaying
-// 2.8 dB/s too slowly on average; a second, fitted free beside it, lands at
-// 98 to 144 Hz, Q 1.3 to 5.7 and 3.0e-3 to 8.2e-3 s/kg (resampled by note,
-// 10 to 90 %). With the resonance above held, the decays fit within 1 % as
-// well anywhere from 110 Hz at Q 1.5 to 140 Hz at Q 4, so the sympathetic
-// lines, which that fit never saw, choose in that valley: at 130 Hz, Q 1.5
-// and 3.68e-3 s/kg the three bands stand +3.6, -13.1 and -1.3 dB from the
-// recording's (all 347 lines: median -7.7 to -1.1 dB), and those at 460 to
-// 600 Hz rise from +1.5 to +7.0 dB. Fitted without a fifth of the notes, the
-// two modes take the error left on the others' partials under 160 Hz from
-// 2.8 to 2.0 dB/s (median; on every partial, 3.06 to 2.93).
-const std::array<StratString::NeckMode, StratNeck::modeCount> StratString::neckModes {{
-    {423.0, 9.6, 5.8e-3},
-    {130.0, 1.5, 3.68e-3},
-}};
+// The neck is not rigid under the fret: toward the poles, the direction it
+// was measured in, the string ends on the wood's modes under its fret, and
+// the strings that share the neck reach one another through them. StratBody.h
+// has the modes, their shapes and where each number comes from; bodyPort is
+// their shape under this string's fret, set with its tuning.
 
 const StratString::Construction& StratString::construction(int stringIndex) noexcept
 {
@@ -387,7 +334,7 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
 
     designedLossShare = -1.0;
 
-    ownNeck.prepare(sampleRate);
+    ownBody.prepare(sampleRate);
 
     // 5 Hz, an octave under the lowest note the tremolo can dive to.
     blockCoefficient = math::Exp(-2.0 * pi * 5.0 / sampleRate);
@@ -423,7 +370,7 @@ void StratString::settle() noexcept
         plane->historySum = 0.0;
         plane->dcMean = 0.0f;
     }
-    ownNeck.reset();
+    ownBody.reset();
     arrivingAtNeck = 0.0f;
     injected.fill(0.0f);
     stretch = stretchStep = 0.0;
@@ -827,6 +774,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     const double w0 = 2.0 * pi * fundamental / sampleRate;
     double s0 = 0.0, c0 = 0.0;
     math::SinCos(w0, s0, c0);
+    bodyPort = StratBody::port(stringIdx, speaking / intonedOpen);
     neckDelay = neckPhaseDelay(w0);
     const double filterDelay = lossPhaseDelay(w0, s0, c0, lossZero, lossPole)
         - (wrapPole != 0.0f ? protocodus::dsp::math::Arg(wrapResponse(w0)) / w0 : 0.0)
@@ -1634,15 +1582,17 @@ double StratString::neckPhaseDelay(double omega) const noexcept
     // The fret's reflection (1 - ZY) / (1 + ZY), inverted, with Y each mode's
     // analog admittance at the frequency its bilinear transform maps omega to.
     double zyRe = 0.0, zyIm = 0.0;
-    for (const NeckMode& mode : neckModes)
+    for (size_t k = 0; k < StratBody::modeCount; ++k)
     {
+        const StratBody::Mode& mode = StratBody::modes[k];
+        const double conductance = static_cast<double>(bodyPort[k]) * bodyPort[k];
         const double w = 2.0 * pi * mode.hz;
         const double c = w / math::Tan(w / (2.0 * sampleRate));
         const double bandwidth = w / mode.q;
         const double at = c * math::Tan(0.5 * omega);
         // Y = G b j at / (w^2 - at^2 + j b at)
         const double re = w * w - at * at, im = bandwidth * at;
-        const double scale = characteristicImpedance * mode.conductance * bandwidth * at / (re * re + im * im);
+        const double scale = characteristicImpedance * conductance * bandwidth * at / (re * re + im * im);
         zyRe += scale * im;
         zyIm += scale * re;
     }
@@ -1838,51 +1788,6 @@ void StratString::damp() noexcept
     }
 }
 
-void StratNeck::prepare(double sampleRate) noexcept
-{
-    numeratorSum = 0.0f;
-    for (size_t k = 0; k < modes.size(); ++k)
-    {
-        const StratString::NeckMode& mode = StratString::neckModes[k];
-        const protocodus::dsp::filters::Biquad res = protocodus::dsp::filters::DesignResonator(
-            mode.hz, mode.q, mode.conductance, sampleRate);
-        modes[k].numerator = static_cast<float>(res.b0);
-        modes[k].a1 = static_cast<float>(res.a1);
-        modes[k].a2 = static_cast<float>(res.a2);
-        numeratorSum += modes[k].numerator;
-    }
-    reset();
-}
-
-void StratNeck::reset() noexcept
-{
-    for (Mode& mode : modes)
-        mode.velocity1 = mode.velocity2 = 0.0f;
-    force1 = force2 = velocity1 = 0.0f;
-}
-
-float StratNeck::move(float push, float load) noexcept
-{
-    // The strings push on it with push - load v while it moves at v, the sum
-    // of its modes'; each mode's direct term makes v answer the push it is
-    // part of, so v is solved for here.
-    float rest = 0.0f;
-    for (const Mode& mode : modes)
-        rest -= mode.numerator * force2 + mode.a1 * mode.velocity1 + mode.a2 * mode.velocity2;
-    const float v = (numeratorSum * push + rest) / (1.0f + numeratorSum * load);
-    const float force = push - load * v;
-    for (Mode& mode : modes)
-    {
-        const float vk = mode.numerator * (force - force2) - mode.a1 * mode.velocity1 - mode.a2 * mode.velocity2;
-        mode.velocity2 = mode.velocity1;
-        mode.velocity1 = vk;
-    }
-    force2 = force1;
-    force1 = force;
-    velocity1 = v;
-    return v;
-}
-
 void StratString::finishOpenJoin() noexcept
 {
     openJoinPending = false;
@@ -1917,8 +1822,11 @@ void StratString::process(std::array<float, tapCount>& towardPoles,
     const float z = static_cast<float>(characteristicImpedance);
     const float y = arrive();
     const float coupling = fretCoupling();
-    leave(coupling > 0.0f ? ownNeck.move(2.0f * coupling * z * y, coupling * z) : 0.0f,
-          towardPoles, alongTop);
+    ownBody.begin();
+    if (coupling > 0.0f)
+        ownBody.arrive(bodyPort, coupling * z, y);
+    ownBody.move();
+    leave(ownBody.velocityAt(bodyPort), towardPoles, alongTop);
 }
 
 float StratString::arrive() noexcept

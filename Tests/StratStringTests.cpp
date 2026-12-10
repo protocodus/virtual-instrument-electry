@@ -217,37 +217,40 @@ TopRead readTop(const std::vector<float>& y, double rate, double f0, PartialHz p
     return best;
 }
 
-// The fret seen by a partial at f on a string of impedance z: the neck under
-// it yields toward the poles, Y the sum over its modes of
-// G (w/Q) s / (s^2 + (w/Q) s + w^2) at s = j 2 pi f, and the end reflects
+// The fret seen by a partial at f on the string: the wood under it yields
+// toward the poles, Y the sum over its modes (StratBody) of
+// G (w/Q) s / (s^2 + (w/Q) s + w^2) at s = j 2 pi f, G the square of the
+// mode's shape under this string's fret, and the end reflects
 // -(1 - zY) / (1 + zY). Returned without the sign.
-std::complex<double> fretReflection(double z, double f)
+std::complex<double> fretReflection(const StratString& string, double f)
 {
     const std::complex<double> s(0.0, 2.0 * pi * f);
     std::complex<double> y = 0.0;
-    for (const StratString::NeckMode& mode : StratString::neckModes)
+    for (size_t k = 0; k < electry::StratBody::modeCount; ++k)
     {
-        const double w = 2.0 * pi * mode.hz;
-        const double band = w / mode.q;
-        y += mode.conductance * band * s / (s * s + band * s + w * w);
+        const double w = 2.0 * pi * electry::StratBody::modes[k].hz;
+        const double band = w / electry::StratBody::modes[k].q;
+        const double conductance = static_cast<double>(string.fretPort()[k]) * string.fretPort()[k];
+        y += conductance * band * s / (s * s + band * s + w * w);
     }
+    const double z = string.impedance();
     return (1.0 - z * y) / (1.0 + z * y);
 }
 
 // The yielding fret's pull on partial f of a note at f0, as a fraction of its
 // frequency: the loop takes out the fret's phase delay at the fundamental, so
 // only the difference is left, once a round trip.
-double neckPull(double z, double f, double f0)
+double neckPull(const StratString& string, double f, double f0)
 {
-    const double residual = -std::arg(fretReflection(z, f)) / (2.0 * pi * f)
-        + std::arg(fretReflection(z, f0)) / (2.0 * pi * f0);
+    const double residual = -std::arg(fretReflection(string, f)) / (2.0 * pi * f)
+        + std::arg(fretReflection(string, f0)) / (2.0 * pi * f0);
     return 1.0 / (1.0 + residual * f0) - 1.0;
 }
 
 // What the yielding fret takes from partial f over the given seconds, dB.
-double neckLoss(double z, double f, double f0, double seconds)
+double neckLoss(const StratString& string, double f, double f0, double seconds)
 {
-    return -decibels(std::abs(fretReflection(z, f))) * f0 * seconds;
+    return -decibels(std::abs(fretReflection(string, f))) * f0 * seconds;
 }
 
 // The table's decays at the fundamental, the eighth harmonic and the top,
@@ -272,7 +275,7 @@ void testDecay()
             const double t60 = 60.0 * 1.5 / (decibels(early) - decibels(late));
             const double want = 60.0
                 / (60.0 / (n == 1 ? spec.t60Fundamental : spec.t60EighthHarmonic) + wrapLoss(spec, rate, partialHz(n))
-                   + neckLoss(string->impedance(), partialHz(n), spec.openHz, 1.0));
+                   + neckLoss(*string, partialHz(n), spec.openHz, 1.0));
             const double error = std::abs(t60 / want - 1.0);
             worst = error > worst ? error : worst;
         }
@@ -390,7 +393,6 @@ void testSecondPlane()
             const double want = StratString::inPlaneShortening / speaking;
             const double f0 = equalTempered(openNotes[s] + fret);
             const double b = StratString::construction(s).stiffness * std::pow(2.0, fret / 6.0);
-            const double z = string->impedance();
             for (int n : {1, 3})
             {
                 const double fn = n * f0 * std::sqrt((1.0 + b * n * n) / (1.0 + b));
@@ -398,7 +400,7 @@ void testSecondPlane()
                 // Searched about where it should be: 4 Hz up at the 12th
                 // fret's third partial on the high E. The fret yields only
                 // under the swing toward the poles, which it pulls.
-                const double split = (1.0 + want) * (1.0 - neckPull(z, fn, f0)) - 1.0;
+                const double split = (1.0 + want) * (1.0 - neckPull(*string, fn, f0)) - 1.0;
                 const double ft = peakFrequency(top, rate, 0.2, 2.0, fp * (1.0 + split), 1.0);
                 const double error = std::abs((ft / fp - 1.0) / split - 1.0);
                 worstSplit = error > worstSplit ? error : worstSplit;
@@ -406,14 +408,19 @@ void testSecondPlane()
                     - decibels(magnitude(poles, rate, 1.8, 0.5, fp));
                 const double lostTop = decibels(magnitude(top, rate, 0.3, 0.5, ft))
                     - decibels(magnitude(top, rate, 1.8, 0.5, ft));
-                const double d = std::abs(lostTop / (lostPoles - neckLoss(z, fp, f0, 1.5)) - 1.0);
+                // Held on the whole of what the poles' swing loses, the
+                // top's loss and the neck's: under the open G the neck takes
+                // four times what the string does (StratBody's 190 Hz mode),
+                // so the remainder after it is no finer a measure than the
+                // string equation for the fret is (testNeck).
+                const double d = std::abs(lostPoles / (lostTop + neckLoss(*string, fp, f0, 1.5)) - 1.0);
                 worstDecay = d > worstDecay ? d : worstDecay;
             }
         }
     std::printf("the in-plane swing: split within %.1f %% of its shortfall, decay within "
                 "%.1f %%\n", 100.0 * worstSplit, 100.0 * worstDecay);
     check(worstSplit < 0.05, "the swing along the top sits sharp by its shortfall");
-    check(worstDecay < 0.02, "the swing along the top decays as the other does, less the neck");
+    check(worstDecay < 0.02, "the swing toward the poles decays as the other does, and by the neck");
 }
 
 void testOpposedPlanes()
@@ -586,12 +593,15 @@ void testFingerForceDoesNotFollowThePick()
 
 void testNeck()
 {
-    // Partials at the neck's resonance: what the poles' swing loses over
-    // the top's is what the string equation gives a fret that yields.
+    // Partials at the neck's resonances, on frets where each mode moves:
+    // what the poles' swing loses over the top's is what the string equation
+    // gives a fret that yields. The D at fret 5 and the A at 10 (G3 on the
+    // 190 Hz mode), the G at 3 (B-flat 3 on the 235 Hz mode), the B at 10
+    // (A4 on the 432 Hz mode) and its second partial on the D at 7.
     const double rate = 48000.0;
     struct Case { int string, fret, n; };
     double worst = 0.0, least = 1e9;
-    for (const Case c : {Case {5, 5, 1}, Case {4, 9, 1}, Case {2, 7, 2}, Case {0, 9, 3}})
+    for (const Case c : {Case {2, 5, 1}, Case {1, 10, 1}, Case {3, 3, 1}, Case {4, 10, 1}, Case {2, 7, 2}})
     {
         auto string = makeString(rate, c.string, c.fret);
         string->pluck(lightNewtons, pickMetres, 0.0002);
@@ -613,7 +623,7 @@ void testNeck()
                               - decibels(magnitude(poles, rate, 1.8, 0.5, fp)))
             - (decibels(magnitude(top, rate, 0.3, 0.5, ft))
                - decibels(magnitude(top, rate, 1.8, 0.5, ft)));
-        const double theory = neckLoss(string->impedance(), fp, f0, 1.5);
+        const double theory = neckLoss(*string, fp, f0, 1.5);
         std::printf("neck: string %d fret %d partial %d at %.0f Hz loses %.2f dB/s more toward "
                     "the poles, string theory %.2f\n",
                     c.string, c.fret, c.n, fp, extra / 1.5, theory / 1.5);
@@ -651,7 +661,7 @@ void testPerSecondLoss()
             const double fn = peakFrequency(y, rate, n * f0 * std::sqrt((1.0 + b * n * n) / (1.0 + b)), 3.0);
             f = fn;
             const double lost = decibels(magnitude(y, rate, 0.3, 0.5, fn)) - decibels(magnitude(y, rate, 1.8, 0.5, fn));
-            decay[fret == 0 ? 0 : 1] = lost / 1.5 - neckLoss(string->impedance(), fn, f0, 1.0);
+            decay[fret == 0 ? 0 : 1] = lost / 1.5 - neckLoss(*string, fn, f0, 1.0);
         }
         const double want = (2.0 - a) * StratString::fretFingerLoss;
         const double ratio = decay[1] / decay[0];

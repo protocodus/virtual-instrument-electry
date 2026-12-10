@@ -1,5 +1,6 @@
 #pragma once
 
+#include "StratBody.h"
 #include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Math/Complex.h"
 
@@ -8,43 +9,6 @@
 
 namespace electry
 {
-
-// The neck under the frets, toward the poles, as a sum of resonances: each
-// mode's admittance Y(s) = G (w/Q) s / (s^2 + (w/Q) s + w^2) (StratString's
-// neckModes) through the bilinear transform warped to its w. Every string on
-// it pushes on it at its own fret, the nut for an open string, and the neck
-// moves under all of them alike (StratString.cpp).
-class StratNeck
-{
-public:
-    static constexpr int modeCount = 2;
-
-    void prepare(double sampleRate) noexcept;
-    void reset() noexcept;
-    // One sample: `push` is the sum over the strings on it of 2 Z y, each
-    // string's impedance times twice the velocity arriving at its fret, and
-    // `load` the sum of their impedances. Returns the velocity the neck moves
-    // at under them; each string's fret sends back that less what arrived.
-    float move(float push, float load) noexcept;
-    float velocity() const noexcept { return velocity1; }
-
-private:
-    // Each mode (b, 0, -b) / (1, a1, a2), from the force they share to the
-    // velocity it adds.
-    struct Mode
-    {
-        float numerator = 0.0f;
-        float a1 = 0.0f;
-        float a2 = 0.0f;
-        float velocity1 = 0.0f;
-        float velocity2 = 0.0f;
-    };
-    std::array<Mode, modeCount> modes {};
-    float numeratorSum = 0.0f;
-    float force1 = 0.0f;
-    float force2 = 0.0f;
-    float velocity1 = 0.0f;
-};
 
 // One Stratocaster string as a two-rail digital waveguide of velocity waves,
 // indexed from the bridge saddle. The pick, the pickups and the palm all sit
@@ -62,9 +26,9 @@ private:
 // has its own pair of rails. The pick, the palm and a fret act on both, and
 // their ends differ only by the in-plane speaking length (inPlaneShortening),
 // so each partial is a pair a fraction of a hertz apart that the pickup hears
-// beating (StratEngine reads both). Toward the poles the neck also yields
-// under the fret, through the neck's two modes (StratString.cpp), and the
-// strings that share it reach one another through it (StratNeck).
+// beating (StratEngine reads both). Toward the poles the wood also yields
+// under the fret, in the modes of the neck and body, and the strings that
+// share it reach one another through it (StratBody).
 class StratString
 {
 public:
@@ -213,24 +177,18 @@ public:
     // What a fretted string's loss is multiplied by, the finger behind the
     // fret taking its share (StratString.cpp).
     static const double fretFingerLoss;
-    // The neck under the fret yields toward the poles in resonances: each
-    // one's frequency, Q and conductance at its peak, s/kg (StratString.cpp).
-    struct NeckMode
-    {
-        double hz;
-        double q;
-        double conductance;
-    };
-    static const std::array<NeckMode, StratNeck::modeCount> neckModes;
+    // Where the string ends on the wood: the shape of each of its modes
+    // under this string's fret, the nut's if open (StratBody).
+    const StratBody::Port& fretPort() const noexcept { return bodyPort; }
 
-    // One sample on a neck of its own; writes the string's velocity (m/s)
+    // One sample on a guitar of its own; writes the string's velocity (m/s)
     // under each tap, toward the poles and along the top.
     void process(std::array<float, tapCount>& towardPoles,
                  std::array<float, tapCount>& alongTop) noexcept;
     // The same sample in two halves, so that strings sharing a neck meet at
     // it: arrive() returns the velocity of the wave arriving at the fret
     // toward the poles, and leave() reflects it off the fret moving at the
-    // neck's velocity and finishes the sample.
+    // neck's velocity there (StratBody::velocityAt) and finishes the sample.
     float arrive() noexcept;
     void leave(float neckVelocity, std::array<float, tapCount>& towardPoles,
                std::array<float, tapCount>& alongTop, bool readMiddle = true) noexcept;
@@ -388,8 +346,9 @@ private:
     // The wraps: a one-pole lowpass (1 - p) / (1 - p z^-1), unity at DC.
     float wrapPole = 0.0f;
     protocodus::dsp::math::Complex wrapResponse(double omega) const noexcept;
-    // The neck process() plays on.
-    StratNeck ownNeck;
+    // The guitar process() plays on.
+    StratBody ownBody;
+    StratBody::Port bodyPort {};
     // Off the fret, the finger's end: the share of an arriving wave it
     // sends back inverted, (R - Z) / (R + Z).
     bool lifted = false;

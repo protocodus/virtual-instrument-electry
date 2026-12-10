@@ -1066,11 +1066,16 @@ void testPalm()
         }
         return decay[1] - decay[0];
     };
-    // The recorded Strat's lightest rest damps every string alike.
+    // The recorded Strat's lightest rest damps every string alike. Read
+    // over 0.2 to 0.6 s: every open string's third partial is another open
+    // string's note or partial (the low E's is the B string's), and that
+    // string rings along through the neck (StratBody) in the free take only,
+    // the palm lying on it too. By 1.1 s it had built up enough to add
+    // 1.6 dB/s to the low E's reading.
     double lightest = 1e9, heaviest = 0.0;
     for (int s = 0; s < 6; ++s)
     {
-        const double added = addedDecay(openNote[s], 3, 0.0, 0.2, 1.1, 0.1);
+        const double added = addedDecay(openNote[s], 3, 0.0, 0.2, 0.6, 0.1);
         std::printf("lightest palm on open string %d adds %.1f dB/s to partial 3\n", s, added);
         lightest = added < lightest ? added : lightest;
         heaviest = added > heaviest ? added : heaviest;
@@ -2812,7 +2817,12 @@ void testAllTonesTuned()
         worstHarm = std::max(worstHarm, err);
     }
     std::printf("untabbed harmonics (40..97): %.2f cents worst\n", worstHarm);
-    check(worstHarm < 4.0, "every untabbed harmonic sounds within 4 cents of equal temperament");
+    // A natural harmonic sounds where its string's partial is: up to 3.6
+    // cents from equal temperament by its just interval and the string's
+    // stiffness alone (the low E's third at fret 7), and the neck's two lower
+    // modes (StratBody, 190 and 235 Hz) pull the low strings' partials near
+    // them up to 1.3 cents further.
+    check(worstHarm < 5.5, "every untabbed harmonic sounds within 5.5 cents of equal temperament");
 
     double worstPalm = 0.0;
     for (int s = 0; s < 6; ++s)

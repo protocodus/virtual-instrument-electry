@@ -575,6 +575,6 @@ int main()
         std::cerr << failureCount << " Electry processor contract test(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "All Electry 3.3.0 processor contract tests passed\n";
+    std::cout << "All Electry 3.4.0 processor contract tests passed\n";
     return EXIT_SUCCESS;
 }

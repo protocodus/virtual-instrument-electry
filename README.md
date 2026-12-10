@@ -61,6 +61,23 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.4.0 — 2026-12-10 — The neck and body as measured, with dead and live frets
+
+- The strings now feel the guitar's wood where a Stratocaster's was measured:
+  three modes of neck and body (190, 235 and 432 Hz) with their shapes along
+  the frets and their twist across the strings, beside the broad mode at
+  130 Hz. Before, the neck gave alike under every fret, in one resonance at
+  423 Hz.
+- Notes on a dead fret lose their fundamental fast and keep their upper
+  partials: on the D string at frets 3 to 5 it is 10 to 14 dB lower after half
+  a second. Whole-note sustain on the A to B strings now runs from 1.9 to
+  7.5 s over frets 0 to 12 (2.6 to 7.0 s before). Open chords are 4 to 7 dB
+  leaner at 160 to 280 Hz once they ring, and an open string rings along
+  under a fretted note about 11 dB more.
+- Each open string's rest pitch and the amp's input level are set again for
+  it (`0.248 V/V`): tuning and the amp's drive are as before.
+- Sessions load unchanged. Every note sounds a little different in its decay.
+
 ### 3.3.0 — 2026-12-10 — Amp and cabinet Mix, each with a dry phase switch
 
 - **Amp Mix** blends the dry guitar past the amp, into the cabinet (or out, with
@@ -720,10 +737,19 @@ are not notarized. Audio Unit is available only on macOS.
 Six string voices tuned in standard concert pitch (E2–A2–D3–G3–B3–E4) run
 dual-polarisation single-delay-loop waveguides (`Source/DSP/StratString.*`)
 with physically derived stiffness dispersion, decay-targeted loop loss,
-nut/neck dead-spot damping (`StratNeck`), and clean open-string drain when a
-fretted note releases. One floating tremolo bridge (`Source/DSP/StratBridge.*`)
+the neck and body yielding under each fret in their measured modes
+(`StratBody`), and clean open-string drain when a fretted note releases. One floating tremolo bridge (`Source/DSP/StratBridge.*`)
 couples all six strings in **Strat** mode, while **Tele** switches to a fixed
 bridge.
+
+The wood is three modes of neck and body measured on a Stratocaster (190, 235
+and 432 Hz), each with its shape along the frets and its twist across the
+strings, and one broad fitted mode at 130 Hz. A fret that a mode moves at the
+note's pitch is a dead spot: the note's fundamental fades fast while its upper
+partials ring on. A fret near a mode's node is a live one. Strings sharing a
+moving fret ring each other through it. The pickups hear the wood only this
+way, through what it does to the strings; the body's own motion under the
+pickups is left out (Known gaps).
 
 A fretting-hand and picking-hand biomechanical solver (`Source/DSP/StratPerformer.*`)
 assigns notes across the six strings (4-fret stretch span, barre continuity,
@@ -870,7 +896,7 @@ the declared RPN 0 bend range.
 | Block | Reference | What Electry implements | Precise claim |
 | --- | --- | --- | --- |
 | String core | Karjalainen, Välimäki and Tolonen single-delay-loop waveguides | Six strings (E2–E4), each with two coupled polarisations, third-order Lagrange fractional delays, `B`-derived allpass dispersion and decay-targeted loop loss | Real-time SDL string synthesis calibrated against open and fretted Strat DI measurements; not a finite-element string solver |
-| Floating bridge & dead spots | Fender synchronized tremolo mechanics; Fleischer electric-guitar neck conductance studies | Shared string-tension bridge solve (`StratBridge`) and fret-Gaussian neck absorption (`StratNeck`) | Bounded physical bridge and dead-spot coupling; not a measured modal survey of one specific guitar |
+| Floating bridge & dead spots | Fender synchronized tremolo mechanics; Fleischer, *Schwingungen elektrischer Gitarren* (2001, mode shapes and nut conductances of a Stratocaster); Fleischer and Zwicker, *Dead Spots* (1996) | Shared string-tension bridge solve (`StratBridge`); three measured modes of neck and body with their shapes under every fret and string, and one broad fitted mode, solved with the strings each sample (`StratBody`) | One measured guitar's three lowest neck modes read from published plots; not a modal survey of the whole instrument, and other guitars' dead spots sit elsewhere |
 | Pickups & wiring | Zollner (*Physics of the Electric Guitar*) coil bench measurements; Down's/Hawley's Strat & Tele coil geometry | Strat 5-way and Tele 3-way coil inductance/capacitance/loss with continuous matrix-exponential pot/cable integration (`StratCircuit` / `ProtocodusDSP::circuits::StateSpaceCircuit`) | Bench-informed lumped pickup circuit plus nonlinear string flux; not a 3D magnetic finite-element model |
 | Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, commit `8fb96c4`, `0.25.0`) | 2x oversampled 3-channel tube amplifier, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
 | Output stage | `ProtocodusDSP/Dynamics/OutputStage.h` shared look-ahead limiter | 2 ms look-ahead peak ceiling at `-0.5 dBFS` (`LimiterSettings::ceiling` at 10 V nominal full scale; `0.1x` DAW scaling in the JUCE plug-in) | Clean transient peak protection below full scale without soft-clip saturation |
@@ -888,8 +914,16 @@ the declared RPN 0 bend range.
 - **Velocity curve & artifacts:** Pick velocity exponent (`1.275`) is set by ear
   between downstroke and upstroke fitted curves pending multi-layer direct Strat
   captures; behind-nut ring and loose-hardware chatter levels are procedural estimates.
+- **Neck and body:** The three measured modes are one Stratocaster's, read
+  from Fleischer's published plots; nothing is measured behind the bridge, on
+  the headstock or above 500 Hz. The broad 130 Hz mode and the strings' own
+  losses were fitted to recorded notes with the earlier neck (one resonance
+  at 423 Hz, alike under every fret) and have not been fitted again beside the
+  measured modes. The vibrato block's give at the saddles, the neck's 58 Hz
+  mode and the wood's motion under the pickups are left out: by the published
+  figures each is far below the neck's effect at the output.
 - **Amplifier calibration:** `AmpStage` gain staging rests on nominal single-coil
-  jack voltages (`0.234 V/V` scaling from jack to amp input) and matched studio
+  jack voltages (`0.248 V/V` scaling from jack to amp input) and matched studio
   microphone radiation rather than a side-by-side re-amp capture of a single physical combo.
 
 ## Build

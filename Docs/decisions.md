@@ -4,6 +4,40 @@ Directions chosen by ear, recorded per the A–Z listening-test convention in
 the repository's `CLAUDE.md`. A choice made by ear is recorded as made by ear,
 never written up as though a measurement had settled it.
 
+## 2026-12-10 — the strings feel the whole measured neck and body (B)
+
+Decided: how much of the guitar's wood the strings should feel at the frets,
+after the owner asked for the wooden body and neck to be modelled so that
+they improve the whole sound and not only a microphone's ("make sure that
+the model we do will only positively impact the overall sounds").
+
+- A: the shipping 3.3.0 engine (`089deef`). The neck yields in one resonance
+  at 423 Hz and one broad one at 130 Hz, alike under every fret and string.
+- B: the three modes Fleischer measured on a Stratocaster (190, 235 and
+  432 Hz), each with its shape along the frets and its twist across the
+  strings, beside the broad 130 Hz mode (`StratBody`).
+- C: only the 432 Hz mode with its measured shape in place of A's 423 Hz,
+  without the 190 and 235 Hz modes: A's amount of neck loss, moved onto the
+  frets where the measured guitar has it.
+
+Material: four phrases, each letter the same MIDI at 48 kHz through
+`StratPerformer`: the D string's frets 2 to 7 left to ring, open G, C and D
+chords held 4 s (default amp and cabinet), one A4 on a dead and on a live
+fret with a short phrase, and the README's first demo phrase (default amp
+and cabinet). No trim between letters: the strokes are identical and how
+long notes ring is what was judged; one gain per phrase for its three
+letters. Whole-file RMS of B against A: -1.0, -1.1, +0.3 and -0.7 dB. Not
+blind. B and C were heard before each open string's rest pitch and the
+amp's input level were set again for them (B read up to 0.6 cents flat and
+reached the amp 0.6 dB lower).
+
+**The owner chose B** on the decision card. The modes, their shapes and
+their strengths are the published measurement's, not the ear's; the choice
+licenses shipping one measured guitar's dead and live frets over the earlier
+neck that was fitted to recorded notes, with the broad mode and the strings'
+losses not fitted again beside them (README, Known gaps). It does not
+license moving a mode, a shape or a strength by ear.
+
 ## 2026-11-24 — the Strat's coils lose 1.0 MΩ, and the Telecaster's pickups are its own (B)
 
 Decided: whether each Strat coil's loss is re-pinned from 220 kΩ to the
