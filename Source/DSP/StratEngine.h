@@ -78,6 +78,14 @@ public:
     void setOversampling(int factor) noexcept;
     int oversamplingFactor() const noexcept { return oversampling; }
     static int resolveOversampling(int requested, double hostRate) noexcept;
+    int delaySamples() const noexcept
+    {
+        if (oversampling <= 1)
+            return 0;
+        if (oversampling == 2)
+            return decimator.LatencySamples();
+        return static_cast<int>(decimator.BaseRateDelaySamples() + 0.5 * decimator2.BaseRateDelaySamples() + 0.5);
+    }
     void setControls(const StratCircuit::Controls& controls) noexcept;
     const StratCircuit::Controls& controls() const noexcept { return circuit.controls(); }
 

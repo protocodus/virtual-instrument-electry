@@ -439,19 +439,19 @@ void AmpModelsMicsAndDelaySamples()
         check(bitExact, "sanitized bass amp renders identically to HotRod");
     }
 
-    // Selectable 1x / 2x / 4x oversampling reports 0 / 11 / 15 host samples delay at 48 kHz and finite output.
+    // Selectable 1x / 2x / 4x oversampling reports 0 / 27 / 34 host samples delay at 48 kHz (amp 0/11/15 + engine 0/16/19) and finite output.
     {
-        const std::array<std::pair<int, int>, 3> cases {{ {1, 0}, {2, 11}, {4, 15} }};
+        const std::array<std::pair<int, int>, 3> cases {{ {1, 0}, {2, 27}, {4, 34} }};
         const int baselineLatency = makePerformer(StratControls{})->latencySamples();
-        for (const auto& [reqOs, expectedAmpDelay] : cases)
+        for (const auto& [reqOs, expectedDelay] : cases)
         {
             StratControls c = withAmp();
             c.oversampling = reqOs;
             auto p = makePerformer(c);
             check(p->controls().oversampling == reqOs && p->controls().amp.oversampling == reqOs,
                   "performer preserves requested oversampling");
-            check(p->latencySamples() == baselineLatency + expectedAmpDelay,
-                  "selectable oversampling reports exact expected amp delay");
+            check(p->latencySamples() == baselineLatency + expectedDelay,
+                  "selectable oversampling reports exact expected combined engine+amp delay");
             render(*p, 0.15);
             strum(*p);
             const Stereo out = render(*p, 0.2);

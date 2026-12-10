@@ -355,20 +355,33 @@ void testAudioKeyswitchesAndStratTeleAmp()
     expect (allFinite (chL) && allFinite (chR) && rmsLevel (chL) > 0.01 && rmsDifference (chL, chR) > 1e-3,
             "dual mics on Amp cabinet did not produce distinct finite stereo channels");
 
-    // Verify runtime oversampling switching updates latency cleanly when amp is active.
+    // Verify runtime oversampling switching updates latency cleanly when amp is active (amp 11/15 + engine 16/19).
     const int baseAmpLatency = p->getLatencySamples();
     setParameterValue (*p, electry::parameters::oversampling, 1.0f); // 2x
     renderSeconds (*p, 0.02);
-    expect (p->getLatencySamples() == baseAmpLatency + 11,
-            "2x oversampling did not add 11 host samples of amp latency at 48 kHz");
+    expect (p->getLatencySamples() == baseAmpLatency + 27,
+            "2x oversampling did not add 27 host samples of engine+amp latency at 48 kHz");
     setParameterValue (*p, electry::parameters::oversampling, 2.0f); // 4x
     renderSeconds (*p, 0.02);
-    expect (p->getLatencySamples() == baseAmpLatency + 15,
-            "4x oversampling did not add 15 host samples of amp latency at 48 kHz");
+    expect (p->getLatencySamples() == baseAmpLatency + 34,
+            "4x oversampling did not add 34 host samples of engine+amp latency at 48 kHz");
     setParameterValue (*p, electry::parameters::oversampling, 0.0f); // back to 1x
     renderSeconds (*p, 0.02);
     expect (p->getLatencySamples() == baseAmpLatency,
-            "1x oversampling did not return to zero amp latency");
+            "1x oversampling did not return to zero engine+amp latency");
+
+    // Verify turning amp off drops CaliforniaLead 1x latency immediately without getting stuck.
+    setParameterValue (*p, electry::parameters::ampModel, 2.0f); // California
+    renderSeconds (*p, 0.01);
+    expect (p->getLatencySamples() == baseAmpLatency + 11,
+            "California 1x did not add 11 samples of adaptive preamp latency");
+    setParameterValue (*p, electry::parameters::ampEnabled, 0.0f);
+    renderSeconds (*p, 0.002); // shorter than ampMix fade
+    expect (p->getLatencySamples() == baseAmpLatency,
+            "turning amp off did not drop amp latency immediately");
+    setParameterValue (*p, electry::parameters::ampEnabled, 1.0f);
+    setParameterValue (*p, electry::parameters::ampModel, 0.0f);
+    renderSeconds (*p, 0.02);
 
     // Verify all 3 ampModel choices (American, British, California) produce distinct guitar outputs.
     setParameterValue (*p, electry::parameters::ampChannel, 1.0f);

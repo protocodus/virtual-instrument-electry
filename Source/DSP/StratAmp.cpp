@@ -34,10 +34,15 @@ bool AmpSettings::operator==(const AmpSettings& o) const noexcept
         && spring == o.spring && oversampling == o.oversampling && doubleMode == o.doubleMode;
 }
 
-StratAmp::StratAmp() : stage(std::make_unique<rigs::AmpStage>()) {}
+StratAmp::StratAmp(bool allocateStage)
+    : stage(allocateStage ? std::make_unique<rigs::AmpStage>() : nullptr)
+{
+}
 
 void StratAmp::prepare(double hostRate, bool lowCpuMode)
 {
+    if (!stage)
+        stage = std::make_unique<rigs::AmpStage>();
     useLowCpuMode = lowCpuMode;
     const rigs::AmpStageConfig config {
         kAmpVoltsPerJackVolt,
@@ -64,12 +69,15 @@ void StratAmp::prepare(double hostRate, bool lowCpuMode)
 
 void StratAmp::reset() noexcept
 {
-    stage->Reset();
+    if (stage)
+        stage->Reset();
 }
 
 void StratAmp::setSettings(const AmpSettings& s) noexcept
 {
     current = s;
+    if (!stage)
+        return;
     rigs::AmpStageSettings next;
     next.on = s.on;
     next.cabinetOn = s.cabinetOn;
@@ -102,12 +110,14 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
 
 void StratAmp::process(const float* jack, float* left, float* right, int samples) noexcept
 {
-    stage->Process(jack, left, right, samples);
+    if (stage)
+        stage->Process(jack, left, right, samples);
 }
 
 void StratAmp::processDual(const float* jackL, const float* jackR, float* left, float* right, int samples) noexcept
 {
-    stage->ProcessDual(jackL, jackR, left, right, samples);
+    if (stage)
+        stage->ProcessDual(jackL, jackR, left, right, samples);
 }
 
 } // namespace electry

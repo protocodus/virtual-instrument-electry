@@ -584,7 +584,12 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
 
 } // namespace
 
-StratPerformer::StratPerformer() : guitar(std::make_unique<StratEngine>()) {}
+StratPerformer::StratPerformer(bool doublePartnerMode)
+    : isDoublePartner(doublePartnerMode),
+      guitar(std::make_unique<StratEngine>()),
+      amp(!doublePartnerMode)
+{
+}
 
 void StratPerformer::prepare(double rate)
 {
@@ -595,6 +600,7 @@ void StratPerformer::prepare(double rate)
     const double controlSeconds = static_cast<double>(StratEngine::controlPeriod) / sampleRate;
     pullRise = -math::Expm1(-controlSeconds / 0.014);
     pullRelease = -math::Expm1(-controlSeconds / 0.010);
+    outputGainAlpha = -math::Expm1(-1.0 / (0.005 * sampleRate));
     guitar->prepare(rate);
     if (isDoublePartner)
     {
@@ -607,10 +613,7 @@ void StratPerformer::prepare(double rate)
         limiterSettings.ceiling = static_cast<float>(StratPerformer::outputCeiling / jackToHost);
         limiter.Prepare(rate, {}, limiterSettings);
         if (!doublePartner)
-        {
-            doublePartner = std::make_unique<StratPerformer>();
-            doublePartner->isDoublePartner = true;
-        }
+            doublePartner = std::make_unique<StratPerformer>(true);
         doublePartner->prepare(rate);
     }
     rigHissRateScale = clamp(math::Sqrt(sampleRate / 48000.0), 0.5, 2.5);
@@ -621,6 +624,7 @@ void StratPerformer::prepare(double rate)
     rigHoldTarget = static_cast<int>(math::Lround(0.85 * sampleRate));
     reset();
     setControls(current);
+    outputGainCurrent = outputGain;
 }
 
 void StratPerformer::reset() noexcept
@@ -679,6 +683,7 @@ void StratPerformer::reset() noexcept
     pendingCount = eventCount = 0;
     delayedHead = delayedCount = 0;
     now = 0;
+    outputGainCurrent = outputGain;
     applyPalm();
     if (!isDoublePartner && doublePartner)
         doublePartner->reset();
@@ -2294,7 +2299,6 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
         st.prepared = notes[i].note;
         st.preparedDue = due;
         const double place = nextPlace();
-        std::int64_t pressLen = latest - earliestPress < fullPress ? latest - earliestPress : fullPress;
         std::int64_t shiftLen = 0;
         // A finger already on the string, or about to be, at another fret.
         const bool resting = st.released || st.keyDown;
@@ -2321,7 +2325,7 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
         }
         const std::int64_t pressStart = math::Max(start + shiftLen, muteDone);
         const std::int64_t remPress = latest - pressStart;
-        pressLen = remPress < fullPress ? remPress : fullPress;
+        const std::int64_t pressLen = remPress < fullPress ? remPress : fullPress;
         Event p;
         p.time = pressStart;
         p.kind = EventKind::press;
@@ -2917,7 +2921,17 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
 {
     if (!left || !right || samples <= 0)
         return;
-    const double outGain = outputGain;
+    const double targetGain = outputGain;
+    const double gainAlpha = outputGainAlpha;
+    auto nextGain = [&]() noexcept {
+        if (outputGainCurrent != targetGain)
+        {
+            outputGainCurrent += gainAlpha * (targetGain - outputGainCurrent);
+            if (math::Abs(targetGain - outputGainCurrent) < 1.0e-6)
+                outputGainCurrent = targetGain;
+        }
+        return outputGainCurrent;
+    };
     if (current.doubleMode && doublePartner)
     {
         int offset = 0;
@@ -2941,8 +2955,9 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
             }
             for (int i = 0; i < n; ++i)
             {
-                std::array<float, 2> frame {static_cast<float>(lPtr[i] * outGain),
-                                            static_cast<float>(rPtr[i] * outGain)};
+                const double g = nextGain();
+                std::array<float, 2> frame {static_cast<float>(lPtr[i] * g),
+                                            static_cast<float>(rPtr[i] * g)};
                 limiter.Process(frame);
                 lPtr[i] = frame[0];
                 rPtr[i] = frame[1];
@@ -2957,8 +2972,9 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
     {
         // The limiter runs on every sample, silence included, so its
         // delay line stays one look-ahead long.
-        std::array<float, 2> frame {static_cast<float>(left[i] * outGain),
-                                    static_cast<float>(right[i] * outGain)};
+        const double g = nextGain();
+        std::array<float, 2> frame {static_cast<float>(left[i] * g),
+                                    static_cast<float>(right[i] * g)};
         limiter.Process(frame);
         left[i] = frame[0];
         right[i] = frame[1];

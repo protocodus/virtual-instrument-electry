@@ -38,7 +38,7 @@ public:
     // and uniform oversampling across preamp and power amp.
     static constexpr bool kLowCpuAmpMode = true;
 
-    StratAmp();
+    explicit StratAmp(bool allocateStage = true);
     void prepare(double hostRate, bool lowCpuMode = kLowCpuAmpMode);
     void reset() noexcept;
     void setSettings(const AmpSettings& settings) noexcept;

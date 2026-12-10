@@ -29,7 +29,7 @@ struct StratControls
     bool fingerBendWheel = false; // positive wheel pulls the most recently played string
     double playerNoise = 0.0;     // extra pick and fretting-hand movement, 0 to 1
     bool timingSync = false;      // false: Free (0.5x..2.0x), true: Tempo Sync (1/32..1/4)
-    double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8 Sync)
+    double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8T Sync, 0.75 = 1/8 Sync)
     int oversampling = 1;         // 1 = 1x (default), 2 = 2x, 4 = 4x
     bool doubleMode = false;      // true: independent dual guitars & opposite cabinets/mics
 
@@ -135,7 +135,7 @@ public:
     // highestNote fretted, and above them a bend or a harmonic.
     bool plays(int note) const noexcept;
 
-    StratPerformer();
+    explicit StratPerformer(bool doublePartnerMode = false);
     void prepare(double sampleRate);
     void reset() noexcept;
     void setControls(const StratControls& controls) noexcept;
@@ -162,11 +162,11 @@ public:
     void render(float* left, float* right, int samples) noexcept;
     // Both sides' mean; with the amp off, the jack.
     void render(float* out, int samples) noexcept;
-    // What the output is delayed by: the lookahead's, when on, the output
-    // limiter's 2 ms, and the amp's oversampling latency when engaged.
+    // What the output is delayed by: lookahead (when on), string-engine
+    // oversampling decimation, output limiter (2 ms), and amp oversampling.
     int latencySamples() const noexcept
     {
-        return latency + limiter.DelaySamples() + amp.delaySamples();
+        return latency + (guitar ? guitar->delaySamples() : 0) + limiter.DelaySamples() + amp.delaySamples();
     }
     // The highest sample the output limiter lets through, of the host's
     // full scale: -0.5 dBFS.
@@ -366,6 +366,8 @@ private:
     }
     double sampleRate = 48000.0;
     double outputGain = 1.0;
+    double outputGainCurrent = 1.0;
+    double outputGainAlpha = 1.0;
     StratAmp amp;
     protocodus::OutputStage<2> limiter;
     Articulation latched = Articulation::sustain;

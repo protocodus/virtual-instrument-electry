@@ -1033,10 +1033,7 @@ double StratString::damperPhaseDelay(double omega) const noexcept
             break;
         const double nextSigma = clamp(-protocodus::dsp::math::Log(mag) / loopSamples, 0.0, maxSigma);
         if (protocodus::dsp::math::Abs(nextSigma - sigma) < 1e-11)
-        {
-            sigma = nextSigma;
             break;
-        }
         sigma = nextSigma;
     }
     return clamp(-phase / omega, -2.0 * static_cast<double>(last), 0.0);
