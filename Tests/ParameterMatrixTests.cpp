@@ -41,6 +41,7 @@ public:
         output = find("Output level");
         ampMix = find("Amp mix");
         cabinetMix = find("Cabinet mix");
+        stringMicMix = find("String mic mix");
     }
 
     Limits LimitsFor(const Case& c) const override
@@ -110,6 +111,9 @@ public:
             return { Reach::Held, "", { { ampEnabled, 1.0f }, { ampMix, 0.5f } } };
         if (name == "Cabinet dry phase")
             return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { cabinetMix, 0.5f } } };
+        // The string mic's phase turns over only the microphone its mix lets in.
+        if (name == "String mic phase")
+            return { Reach::Held, "", { { stringMicMix, 0.5f } } };
         if (name == "Mic L enabled" || name == "Mic R enabled")
             return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { micRightType, 2.0f / 5.0f } } };
 
@@ -137,7 +141,7 @@ public:
 private:
     std::size_t guitar = 0, stratPickup = 0, volume = 0, ampEnabled = 0, cabinetEnabled = 0, ampChannel = 0,
                 ampGain = 0, micLeftEnabled = 0, micRightEnabled = 0, micRightType = 0, output = 0,
-                ampMix = 0, cabinetMix = 0;
+                ampMix = 0, cabinetMix = 0, stringMicMix = 0;
 };
 } // namespace
 

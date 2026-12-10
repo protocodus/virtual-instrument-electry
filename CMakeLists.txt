@@ -23,7 +23,7 @@ endif()
 # C is required in addition to C++: JUCE's macOS plug-in wrappers (AU, Standalone)
 # compile C/Objective-C sources. Restricting this to CXX breaks non-Xcode
 # generators (Ninja/Makefiles) with a missing CMAKE_C_COMPILE_OBJECT error.
-project(Electry VERSION 3.4.0 LANGUAGES C CXX)
+project(Electry VERSION 3.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -164,6 +164,10 @@ if(BUILD_TESTING)
     target_link_libraries(ElectryStratPerformerTests PRIVATE ElectryDSP)
     add_test(NAME Electry.StratPerformer COMMAND ElectryStratPerformerTests)
     set_tests_properties(Electry.StratPerformer PROPERTIES TIMEOUT 300)
+
+    add_executable(ElectryStringMicTests Tests/StringMicTests.cpp)
+    target_link_libraries(ElectryStringMicTests PRIVATE ElectryDSP)
+    add_test(NAME Electry.StringMic COMMAND ElectryStringMicTests)
 
     add_executable(ElectryStratAmpTests Tests/StratAmpTests.cpp)
     target_link_libraries(ElectryStratAmpTests PRIVATE ElectryDSP)

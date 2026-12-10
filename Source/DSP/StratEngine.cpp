@@ -396,6 +396,9 @@ void StratEngine::prepare(double sampleRate) noexcept
     bodyVoicingTrim = 0.92;
     designKaiserDecimator<16>(decimator, halfbandBeta);
     designKaiserDecimator<8>(decimator2, halfbandBeta);
+    designKaiserDecimator<16>(micDecimator, halfbandBeta);
+    designKaiserDecimator<8>(micDecimator2, halfbandBeta);
+    mic.prepare(stringRate);
     reset();
 }
 
@@ -419,7 +422,22 @@ void StratEngine::reset() noexcept
     topSmooth.Clear();
     decimator.Reset();
     decimator2.Reset();
+    micRunning = false;
     phase = 0;
+}
+
+void StratEngine::startMic() noexcept
+{
+    mic.reset();
+    micDecimator.Reset();
+    micDecimator2.Reset();
+    micRunning = true;
+}
+
+float StratEngine::micSample() noexcept
+{
+    const float p = static_cast<float>(mic.next());
+    return math::IsFinite(p) ? p : 0.0f;
 }
 
 void StratEngine::setControls(const StratCircuit::Controls& controls) noexcept
@@ -826,6 +844,12 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
             continue;
         const bool wasJoiningOpen = strings[k].isJoiningOpen();
         strings[k].leave(body.velocityAt(strings[k].fretPort()), taps, alongTop, includeMiddle);
+        if (micRunning)
+        {
+            const int points = strings[k].velocities(micTowardPoles.data(), micAlongTop.data(),
+                                                     mic.pointStride(s), StringMic::maxPoints);
+            mic.add(s, micTowardPoles.data(), micAlongTop.data(), points, strings[k].metresPerSample());
+        }
         if (wasJoiningOpen && !strings[k].isJoiningOpen())
         {
             tremolo.setPress(s, 0.0);
@@ -886,11 +910,15 @@ double StratEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
     return bodyVoicingTrim * topSmooth.Process(bodyWarmth.Process(raw));
 }
 
-void StratEngine::process(float* jackVolts, int samples) noexcept
+void StratEngine::process(float* jackVolts, float* micPascals, int samples) noexcept
 {
     if (!jackVolts || samples <= 0)
         return;
     static_assert((controlPeriod & (controlPeriod - 1)) == 0, "controlPeriod must be power of 2");
+    if (!micPascals)
+        micRunning = false;
+    else if (!micRunning)
+        startMic();
     if (oversampling == 1)
     {
         for (int i = 0; i < samples; ++i)
@@ -902,6 +930,8 @@ void StratEngine::process(float* jackVolts, int samples) noexcept
             stepStrings(emf);
             const float out = static_cast<float>(stepCircuit(emf));
             jackVolts[i] = math::IsFinite(out) ? out : 0.0f;
+            if (micRunning)
+                micPascals[i] = micSample();
         }
         return;
     }
@@ -913,11 +943,20 @@ void StratEngine::process(float* jackVolts, int samples) noexcept
                 applyPending();
             phase = (phase + 1) & (controlPeriod - 1);
             float sub[4] {};
+            float air[4] {};
             for (int k = 0; k < 4; ++k)
             {
                 float emf[coilCount] {0.0f, 0.0f, 0.0f};
                 stepStrings(emf);
                 sub[k] = static_cast<float>(stepCircuit(emf));
+                if (micRunning)
+                    air[k] = micSample();
+            }
+            if (micRunning)
+            {
+                const float a0 = micDecimator2.Decimate(air[0], air[1]);
+                const float a1 = micDecimator2.Decimate(air[2], air[3]);
+                micPascals[i] = micDecimator.Decimate(a0, a1);
             }
             if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1])
                 || !math::IsFinite(sub[2]) || !math::IsFinite(sub[3]))
@@ -939,12 +978,17 @@ void StratEngine::process(float* jackVolts, int samples) noexcept
             applyPending();
         phase = (phase + 1) & (controlPeriod - 1);
         float sub[2] {};
+        float air[2] {};
         for (int k = 0; k < 2; ++k)
         {
             float emf[coilCount] {0.0f, 0.0f, 0.0f};
             stepStrings(emf);
             sub[k] = static_cast<float>(stepCircuit(emf));
+            if (micRunning)
+                air[k] = micSample();
         }
+        if (micRunning)
+            micPascals[i] = micDecimator.Decimate(air[0], air[1]);
         if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1]))
         {
             decimator.Reset();

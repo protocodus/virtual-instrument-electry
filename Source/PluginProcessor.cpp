@@ -49,7 +49,7 @@ constexpr std::array<FactoryParameterValue, 41> sCleanStudioValues {{
     { electry::parameters::pickPosition, 125.0f },
     { electry::parameters::pick, 0.52f },
     { electry::parameters::strum, 10.0f },
-    { electry::parameters::output, 4.60f },
+    { electry::parameters::output, 2.80f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -93,7 +93,7 @@ constexpr std::array<FactoryParameterValue, 41> tCleanStudioValues {{
     { electry::parameters::pickPosition, 118.0f },
     { electry::parameters::pick, 0.54f },
     { electry::parameters::strum, 15.0f },
-    { electry::parameters::output, 8.40f },
+    { electry::parameters::output, 6.60f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -137,7 +137,7 @@ constexpr std::array<FactoryParameterValue, 41> sGlassyChimeValues {{
     { electry::parameters::pickPosition, 105.0f },
     { electry::parameters::pick, 0.42f },
     { electry::parameters::strum, 9.0f },
-    { electry::parameters::output, 4.90f },
+    { electry::parameters::output, 2.90f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -181,7 +181,7 @@ constexpr std::array<FactoryParameterValue, 41> tGlassyChimeValues {{
     { electry::parameters::pickPosition, 98.0f },
     { electry::parameters::pick, 0.46f },
     { electry::parameters::strum, 10.0f },
-    { electry::parameters::output, 3.70f },
+    { electry::parameters::output, 1.80f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -225,7 +225,7 @@ constexpr std::array<FactoryParameterValue, 41> sFunkQuackValues {{
     { electry::parameters::pickPosition, 82.0f },
     { electry::parameters::pick, 0.62f },
     { electry::parameters::strum, 6.0f },
-    { electry::parameters::output, 7.70f },
+    { electry::parameters::output, 5.70f },
     { electry::parameters::timingSync, 1.0f },
     { electry::parameters::articulationTiming, 0.25f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -269,7 +269,7 @@ constexpr std::array<FactoryParameterValue, 41> tFunkQuackValues {{
     { electry::parameters::pickPosition, 76.0f },
     { electry::parameters::pick, 0.64f },
     { electry::parameters::strum, 9.0f },
-    { electry::parameters::output, 4.90f },
+    { electry::parameters::output, 3.00f },
     { electry::parameters::timingSync, 1.0f },
     { electry::parameters::articulationTiming, 0.25f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -313,7 +313,7 @@ constexpr std::array<FactoryParameterValue, 41> sWarmBluesValues {{
     { electry::parameters::pickPosition, 135.0f },
     { electry::parameters::pick, 0.58f },
     { electry::parameters::strum, 9.0f },
-    { electry::parameters::output, 6.80f },
+    { electry::parameters::output, 5.50f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -357,7 +357,7 @@ constexpr std::array<FactoryParameterValue, 41> tWarmBluesValues {{
     { electry::parameters::pickPosition, 128.0f },
     { electry::parameters::pick, 0.60f },
     { electry::parameters::strum, 9.0f },
-    { electry::parameters::output, 8.20f },
+    { electry::parameters::output, 6.60f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -401,7 +401,7 @@ constexpr std::array<FactoryParameterValue, 40> sBritishCrunchValues {{
     { electry::parameters::pickPosition, 72.0f },
     { electry::parameters::pick, 0.68f },
     { electry::parameters::strum, 7.0f },
-    { electry::parameters::output, 7.90f },
+    { electry::parameters::output, 2.10f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.45f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -444,7 +444,7 @@ constexpr std::array<FactoryParameterValue, 40> tBritishCrunchValues {{
     { electry::parameters::pickPosition, 68.0f },
     { electry::parameters::pick, 0.70f },
     { electry::parameters::strum, 7.0f },
-    { electry::parameters::output, 8.20f },
+    { electry::parameters::output, 2.50f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.45f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -487,7 +487,7 @@ constexpr std::array<FactoryParameterValue, 40> sVintageDriveValues {{
     { electry::parameters::pickPosition, 92.0f },
     { electry::parameters::pick, 0.64f },
     { electry::parameters::strum, 8.0f },
-    { electry::parameters::output, 6.20f },
+    { electry::parameters::output, 0.20f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -530,7 +530,7 @@ constexpr std::array<FactoryParameterValue, 40> tVintageDriveValues {{
     { electry::parameters::pickPosition, 86.0f },
     { electry::parameters::pick, 0.66f },
     { electry::parameters::strum, 8.0f },
-    { electry::parameters::output, 6.40f },
+    { electry::parameters::output, 0.60f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -573,7 +573,7 @@ constexpr std::array<FactoryParameterValue, 40> sHotRodLeadValues {{
     { electry::parameters::pickPosition, 98.0f },
     { electry::parameters::pick, 0.74f },
     { electry::parameters::strum, 6.0f },
-    { electry::parameters::output, 7.80f },
+    { electry::parameters::output, 2.70f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.60f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -616,7 +616,7 @@ constexpr std::array<FactoryParameterValue, 40> tHotRodLeadValues {{
     { electry::parameters::pickPosition, 92.0f },
     { electry::parameters::pick, 0.76f },
     { electry::parameters::strum, 6.0f },
-    { electry::parameters::output, 8.10f },
+    { electry::parameters::output, 2.90f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.60f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -659,7 +659,7 @@ constexpr std::array<FactoryParameterValue, 40> sBritishRockValues {{
     { electry::parameters::pickPosition, 62.0f },
     { electry::parameters::pick, 0.78f },
     { electry::parameters::strum, 5.0f },
-    { electry::parameters::output, 7.60f },
+    { electry::parameters::output, 1.60f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -702,7 +702,7 @@ constexpr std::array<FactoryParameterValue, 40> tBritishRockValues {{
     { electry::parameters::pickPosition, 58.0f },
     { electry::parameters::pick, 0.80f },
     { electry::parameters::strum, 5.0f },
-    { electry::parameters::output, 7.90f },
+    { electry::parameters::output, 2.00f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -745,7 +745,7 @@ constexpr std::array<FactoryParameterValue, 40> sModernMetalValues {{
     { electry::parameters::pickPosition, 52.0f },
     { electry::parameters::pick, 0.86f },
     { electry::parameters::strum, 4.0f },
-    { electry::parameters::output, 5.40f },
+    { electry::parameters::output, 0.30f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -788,7 +788,7 @@ constexpr std::array<FactoryParameterValue, 40> tModernMetalValues {{
     { electry::parameters::pickPosition, 50.0f },
     { electry::parameters::pick, 0.88f },
     { electry::parameters::strum, 4.0f },
-    { electry::parameters::output, 5.60f },
+    { electry::parameters::output, 0.30f },
     { electry::parameters::timingSync, 0.0f },
     { electry::parameters::articulationTiming, 0.50f },
     { electry::parameters::ampEnabled, 1.0f },
@@ -1064,6 +1064,8 @@ ElectryAudioProcessor::ElectryAudioProcessor()
     parameterPointers.ampDryPhase      = parameters.getRawParameterValue (ampDryPhase);
     parameterPointers.cabinetMix       = parameters.getRawParameterValue (cabinetMix);
     parameterPointers.cabinetDryPhase  = parameters.getRawParameterValue (cabinetDryPhase);
+    parameterPointers.stringMicMix     = parameters.getRawParameterValue (stringMicMix);
+    parameterPointers.stringMicPhase   = parameters.getRawParameterValue (stringMicPhase);
 
     parameters.addParameterListener (timingSync, this);
     keyboardState.addListener (this);
@@ -1130,7 +1132,7 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
     using namespace electry::parameters;
     const electry::StratControls defaults {};
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> result;
-    result.reserve (52);
+    result.reserve (54);
 
     const auto addFloat = [&result] (const char* id, const char* name,
                                      juce::NormalisableRange<float> range,
@@ -1382,6 +1384,12 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
     addPercent (cabinetMix, "Cabinet mix", static_cast<float> (defaults.amp.cabBlend));
     result.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { cabinetDryPhase, 1 }, "Cabinet dry phase", defaults.amp.cabDryInvert));
+
+    // 3.5.0: the microphone over the strings, off by default, so a session
+    // from before it sounds as it did.
+    addPercent (stringMicMix, "String mic mix", static_cast<float> (defaults.micMix));
+    result.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { stringMicPhase, 1 }, "String mic phase", defaults.micInvert));
 
     return { result.begin(), result.end() };
 }
@@ -1799,6 +1807,8 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.ampDryInvert = valueOf (parameterPointers.ampDryPhase) >= 0.5f;
     next.amp.cabBlend = valueOf (parameterPointers.cabinetMix, 0.0f, 1.0f, 1.0f);
     next.amp.cabDryInvert = valueOf (parameterPointers.cabinetDryPhase) >= 0.5f;
+    next.micMix = valueOf (parameterPointers.stringMicMix, 0.0f, 1.0f, 0.0f);
+    next.micInvert = valueOf (parameterPointers.stringMicPhase) >= 0.5f;
 
     static constexpr std::array<int, 3> kOversamplingFactors { 1, 2, 4 };
     const int osIdx = juce::jlimit (0, 2,

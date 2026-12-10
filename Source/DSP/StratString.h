@@ -205,6 +205,26 @@ public:
 
     // Waveguide characteristic impedance sqrt(T mu) at the current tension.
     double impedance() const noexcept { return characteristicImpedance; }
+    // For a microphone over the strings (StringMic), after leave(): metres
+    // along the string a rail sample, and each plane's velocity (m/s) every
+    // `stride` rail samples from the saddle to the fret end, at most
+    // `maxPoints` of them; returns how many it wrote.
+    double metresPerSample() const noexcept { return 1.0 / samplesPerMetre; }
+    int velocities(float* towardPoles, float* alongTop, int stride, int maxPoints) const noexcept
+    {
+        const int count = leftLength / stride + 1;
+        const int points = count < maxPoints ? count : maxPoints;
+        const int w = write - 1;
+        for (int i = 0; i < points; ++i)
+        {
+            const int p = i * stride;
+            const size_t r = static_cast<size_t>((w - p) & railMask);
+            const size_t l = static_cast<size_t>((w + leftOffset + p) & railMask);
+            towardPoles[i] = arrestGain * (poles.right[r] + poles.left[l]);
+            alongTop[i] = arrestGain * (top.right[r] + top.left[l]);
+        }
+        return points;
+    }
     // How far a force held at the latest pluck's point bends the speaking
     // length aside at a point (metres from the bridge), at rest: the
     // deflected rest that a pluck's held force leaves out of the rails.

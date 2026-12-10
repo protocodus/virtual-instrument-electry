@@ -57,10 +57,20 @@ public:
     int delaySamples() const noexcept { return stage ? stage->DelaySamples() : 0; }
     bool lowCpuAmpMode() const noexcept { return useLowCpuMode; }
 
-    static constexpr double kJackVoltsPerPascal = 0.0216;
+    // The output's levels on Reason's meter (ElectryStratLevels, typical
+    // playing; owner, 2026-12-10: switching the cabinet on must not lose
+    // level, nor push the playing into the limiter). The cabinet reads -11.0
+    // VU at the defaults, the highest whole half dB at which the loudest
+    // chords stay out of the red (-1 VU, here -1.1); each cabinet is levelled
+    // to the open 1x12 by the library's cabinet normalisation (the 4x12s read
+    // +0.05 and -0.09 dB from it, the median over the nine). The amp's direct
+    // out reads as the cabinet does, the median over the three amps' three
+    // channels (the cabinet then reads -1.2 to +0.6 dB from it), and the
+    // cabinet alone reads as the jack alone does (-15.5 VU).
+    static constexpr double kJackVoltsPerPascal = 0.0252;
     static constexpr double kAmpVoltsPerJackVolt = 0.248;
-    static constexpr double kDirectOutPerSpeakerVolt = 0.04;
-    static constexpr double kDirectCabinetVoltsPerInput = 40.0;
+    static constexpr double kDirectOutPerSpeakerVolt = 0.0293;
+    static constexpr double kDirectCabinetVoltsPerInput = 44.6;
     static constexpr double kWarmSeconds = 0.08;
     static constexpr double kFadeSeconds = 0.01;
     static constexpr double kControlSmoothSeconds = 0.010;

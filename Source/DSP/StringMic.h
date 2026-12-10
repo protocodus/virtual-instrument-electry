@@ -1,0 +1,365 @@
+#pragma once
+
+#include "DspCompatibility.h"
+#include "StratString.h"
+
+#include <array>
+#include <cstdint>
+
+namespace electry
+{
+// A microphone over the strings: the air the strings themselves push, as a
+// studio's close microphone hears it, apart from the coils. It stands 8 cm
+// above the strings over the middle pickup, 0.10 m from the saddles, on the
+// strings' centre line: the owner chose that place by ear from three
+// (2026-12-10, Docs/decisions.md).
+//
+// Each string is a line of dipoles. A cylinder of radius a moving across its
+// axis at velocity v moves the air round it as the potential
+// phi = -v a^2 cos(theta) / r, a line of dipoles of moment 2 pi a^2 v per
+// metre, so a length dl of it gives at distance R
+//   p = rho a^2 / 2 cos(T) [ v'(t - R/c) / R^2 + v''(t - R/c) / (c R) ] dl,
+// T between its motion and the line to the microphone: the near term's
+// incompressible flow and the far term's sound. The guitar's top under the
+// strings is a rigid plane, so each string has an image as far below it,
+// moving the same way along the top and the other way toward the poles.
+//
+// Every point of every string is a source carried to the microphone by its
+// own delay, R / c: the supersonic high E (427 m/s) radiates as a line, and
+// the subsonic strings cancel along their length but at their ends, as
+// strings do. The neck and the body do not radiate here (README, Known gaps).
+//
+// v' and v'' are backward differences, so the near term lags half a sample
+// and the far term a whole one; the delays are linearly interpolated. With
+// those two lags, a standing wave's pressure matches the exact retarded
+// integral within 0.64 dB and 0.2 degrees up to 5 kHz at 48 kHz
+// (Electry.StringMic): the differences' and the interpolation's droop.
+class StringMic
+{
+public:
+    static constexpr int stringCount = 6;
+    // Points a string can have. pointStride leaves fewer than
+    // 56 kHz (1 + v / c) rail samples a second a point, v the open string's
+    // speed; over the string slackened to a quarter of its tension, the
+    // longest the engine sounds, that is 56000 (1 + v / c) 0.648 / (v / 2)
+    // points: 891 for the low E, the most.
+    static constexpr int maxPoints = 1152;
+
+    // The rate the strings run at (StratEngine's string rate). The
+    // microphone runs at it too: taken at the host's rate instead, the
+    // strings' ultrasound would fold back, and the far term's v'' lifts it
+    // by 12 dB an octave (5 dB louder at 2x, 2026-12-10).
+    void prepare(double stringRate) noexcept;
+    // Clears the air; the strings' last velocities are taken again on the
+    // next sample, so a microphone switched on mid-note starts clean.
+    void reset() noexcept;
+    // Rail samples between two of a string's points. A point's sound reaches
+    // the microphone (1 + c_string / c) times its spacing in rail samples
+    // after its neighbour's at most, toward either end, so the points also
+    // hear, all together, what the string carries at the rate of that
+    // spacing: at the open string's speed it is kept at or above 28 kHz,
+    // past the 2x and 4x decimators. At 44.1 or 48 kHz every rail sample is a
+    // point, and the high E's 21.4 kHz is in the band (README, Known gaps).
+    int pointStride(int string) const noexcept { return stride[static_cast<size_t>(string)]; }
+
+    // One sample of one string's points, after its leave(): `points` of each
+    // plane's velocity (m/s, toward the poles and along the top), every
+    // pointStride() rail samples from the saddle, metresPerSample along the
+    // string a rail sample.
+    void add(int string, const float* towardPoles, const float* alongTop, int points,
+             double metresPerSample) noexcept;
+    // The sound pressure at the microphone this sample, pascals; call once a
+    // sample after every string's add().
+    double next() noexcept;
+
+    // Where the microphone stands, metres: from the saddles along the
+    // strings, across them from their centre line toward the high E, and
+    // above them.
+    static constexpr double alongMetres = 0.10;
+    static constexpr double acrossMetres = 0.0;
+    static constexpr double heightMetres = 0.08;
+
+private:
+    // Four samples' sources go to the air together, each entry a four-lane
+    // multiply-add. A source reaches the microphone 8 cm away at the
+    // earliest, 10 samples at 44.1 kHz, so a block is in the ring before
+    // the first of its samples is due (design() holds every delay to a
+    // block at rates under 17 kHz, where 8 cm is less).
+    static constexpr int block = 4;
+    static constexpr int ringSize = 2048; // over 0.8 m at 384 kHz
+    static constexpr int ringMask = ringSize - 1;
+    static constexpr int images = 2;      // the string and its image in the top
+    static constexpr int sources = images * maxPoints;
+    // Each source reaches the two samples either side of its delay.
+    static constexpr int entries = 2 * sources;
+
+    void design(int string, double metresPerPoint, int points) noexcept;
+    // Sends a string's staged samples to the air, `head` being the ring's
+    // place for the block's first sample.
+    void scatter(int string, int head) noexcept;
+
+    // One string's sources: each point and its image. A source's sample is
+    // its velocities and their derivatives weighted (n near, f far; z toward
+    // the poles, y along the top); the air takes it at its delay, split
+    // between two samples. Entries are kept in the order of the samples
+    // they reach: each of a run of samples (`bins` of them from firstSlot)
+    // sums its own.
+    struct Entry
+    {
+        std::uint32_t staged = 0; // the source's first lane in `staged`
+        float weight = 0.0f;
+    };
+    struct Line
+    {
+        std::array<float, sources> nz {}, ny {}, fz {}, fy {};
+        // A block's samples of each source, its four lanes together.
+        std::array<float, sources * block> staged {};
+        std::array<Entry, entries> entry {};
+        std::array<int, ringSize + 1> binStart {};
+        int firstSlot = 0;
+        int bins = 0;
+        std::array<float, maxPoints> lastZ {}, lastY {};
+        double designedMetres = 0.0; // metres a point the weights were made for
+        int designedPoints = 0;
+        unsigned staging = 0;        // the block's lanes add() has written
+        bool primed = false;         // lastZ and lastY hold the previous sample
+    };
+
+    std::array<Line, stringCount> lines {};
+    // design()'s working space, kept here rather than on the audio thread's stack.
+    std::array<int, sources> slot {};
+    std::array<float, sources> split {};
+    std::array<int, ringSize> fill {};
+    // The air: block - 1 more slots past the end take a block's last lanes
+    // where it runs over, and are folded back onto the start.
+    std::array<float, ringSize + block - 1> ring {};
+    int head = 0;
+    int lane = 0; // the sample within the block
+    double rate = 48000.0;
+    std::array<int, stringCount> stride {};
+    double lastRing = 0.0;
+    bool primedOut = false;
+};
+
+inline void StringMic::prepare(double stringRate) noexcept
+{
+    rate = stringRate;
+    constexpr double c = 343.2; // air at 20 C, m/s (spec)
+    for (int s = 0; s < stringCount; ++s)
+    {
+        // The open string's wave speed: twice its length a period.
+        const double speed = 2.0 * StratString::scaleMetres * StratString::construction(s).openHz;
+        int& points = stride[static_cast<size_t>(s)];
+        points = 1;
+        while (points < 8 && rate / (2 * points * (1.0 + speed / c)) >= 28000.0)
+            points *= 2;
+    }
+    for (Line& line : lines)
+        line.designedPoints = 0;
+    reset();
+}
+
+inline void StringMic::reset() noexcept
+{
+    ring.fill(0.0f);
+    head = 0;
+    lane = 0;
+    lastRing = 0.0;
+    primedOut = false;
+    for (Line& line : lines)
+    {
+        line.primed = false;
+        line.staging = 0;
+    }
+}
+
+inline void StringMic::design(int string, double metresPerPoint, int points) noexcept
+{
+    Line& line = lines[static_cast<size_t>(string)];
+    // Air at 20 C (spec): density, kg/m^3, and the speed of sound, m/s.
+    constexpr double rho = 1.204, c = 343.2;
+    // Fender's 10-46 set (StratString.cpp): the outer diameter pushes the
+    // air, wraps and all (spec).
+    constexpr double inch = 0.0254;
+    constexpr double gauge[stringCount] = {0.046 * inch, 0.036 * inch, 0.026 * inch,
+                                           0.017 * inch, 0.013 * inch, 0.010 * inch};
+    // E to E across the saddles, 2-1/16 in (spec, Fender's American
+    // Standard), and across the nut, 35 mm (estimate: a 1.650 in nut less
+    // its edges).
+    constexpr double saddleSpread = 0.0524, nutSpread = 0.035;
+    // The strings stand 9 mm over the pickguard (estimate: the pickups'
+    // poles sit 2 to 3 mm under them and the guard 6 to 7 mm under those);
+    // over the neck the same plane stands in for the fingerboard.
+    constexpr double topDepth = 0.009;
+    const double a = 0.5 * gauge[string];
+    const double k = rho * a * a / 2.0 * metresPerPoint;
+    int lowest = ringSize, highest = 0;
+    for (int p = 0; p < points; ++p)
+    {
+        const double x = p * metresPerPoint;
+        const double spread = saddleSpread + (nutSpread - saddleSpread) * (x / StratString::scaleMetres);
+        const double y = (string - 2.5) / 5.0 * spread;
+        const double dx = alongMetres - x, dy = acrossMetres - y;
+        for (int i = 0; i < images; ++i)
+        {
+            const double dz = i == 0 ? heightMetres : heightMetres + 2.0 * topDepth;
+            const double r = protocodus::dsp::math::Sqrt(dx * dx + dy * dy + dz * dz);
+            // Toward the poles is down, away from the microphone; the
+            // image moves up.
+            const double cosZ = i == 0 ? -dz / r : dz / r;
+            const double cosY = dy / r;
+            double delay = r / c * rate;
+            delay = delay < block ? block : delay;
+            const int whole = static_cast<int>(delay);
+            const size_t q = static_cast<size_t>(i * maxPoints + p);
+            slot[q] = whole;
+            split[q] = static_cast<float>(delay - whole);
+            line.nz[q] = static_cast<float>(k * cosZ / (r * r));
+            line.ny[q] = static_cast<float>(k * cosY / (r * r));
+            line.fz[q] = static_cast<float>(k * cosZ / (c * r));
+            line.fy[q] = static_cast<float>(k * cosY / (c * r));
+            lowest = whole < lowest ? whole : lowest;
+            highest = whole + 1 > highest ? whole + 1 : highest;
+        }
+    }
+    // Every source's two entries, bin by bin.
+    line.firstSlot = lowest;
+    line.bins = highest - lowest + 1;
+    for (int b = 0; b <= line.bins; ++b)
+        line.binStart[static_cast<size_t>(b)] = 0;
+    for (int i = 0; i < images; ++i)
+        for (int p = 0; p < points; ++p)
+        {
+            const int b = slot[static_cast<size_t>(i * maxPoints + p)] - lowest;
+            ++line.binStart[static_cast<size_t>(b + 1)];
+            ++line.binStart[static_cast<size_t>(b + 2)];
+        }
+    for (int b = 0; b < line.bins; ++b)
+        line.binStart[static_cast<size_t>(b + 1)] += line.binStart[static_cast<size_t>(b)];
+    for (int b = 0; b < line.bins; ++b)
+        fill[static_cast<size_t>(b)] = line.binStart[static_cast<size_t>(b)];
+    for (int i = 0; i < images; ++i)
+        for (int p = 0; p < points; ++p)
+        {
+            const size_t q = static_cast<size_t>(i * maxPoints + p);
+            const int b = slot[q] - lowest;
+            Entry& now = line.entry[static_cast<size_t>(fill[static_cast<size_t>(b)]++)];
+            Entry& later = line.entry[static_cast<size_t>(fill[static_cast<size_t>(b + 1)]++)];
+            now = {static_cast<std::uint32_t>(q * block), 1.0f - split[q]};
+            later = {static_cast<std::uint32_t>(q * block), split[q]};
+        }
+    line.designedMetres = metresPerPoint;
+    line.designedPoints = points;
+}
+
+inline void StringMic::scatter(int string, int at) noexcept
+{
+    using protocodus::dsp::math::Float4;
+    Line& line = lines[static_cast<size_t>(string)];
+    if (line.staging == 0)
+        return;
+    // A lane add() did not write (the string came to rest within the
+    // block) holds an earlier block's sample: silence it.
+    for (int l = 0; l < block; ++l)
+        if ((line.staging & (1u << l)) == 0)
+            for (int q = 0; q < line.designedPoints; ++q)
+            {
+                line.staged[static_cast<size_t>(q * block + l)] = 0.0f;
+                line.staged[static_cast<size_t>((maxPoints + q) * block + l)] = 0.0f;
+            }
+    line.staging = 0;
+    const float* staged = line.staged.data();
+    const Entry* entry = line.entry.data();
+    const int* start = line.binStart.data();
+    float* air = ring.data();
+    for (int b = 0; b < line.bins; ++b)
+    {
+        Float4 sum = Float4::Splat(0.0f);
+        for (int e = start[b]; e < start[b + 1]; ++e)
+            sum += Float4::Splat(entry[e].weight) * Float4::Load(staged + entry[e].staged);
+        float* to = air + ((at + line.firstSlot + b) & ringMask);
+        (Float4::Load(to) + sum).Store(to);
+    }
+    for (int j = 0; j < block - 1; ++j)
+    {
+        ring[static_cast<size_t>(j)] += ring[static_cast<size_t>(ringSize + j)];
+        ring[static_cast<size_t>(ringSize + j)] = 0.0f;
+    }
+}
+
+inline void StringMic::add(int string, const float* towardPoles, const float* alongTop, int points,
+                           double metresPerSample) noexcept
+{
+    Line& line = lines[static_cast<size_t>(string)];
+    points = points < maxPoints ? points : maxPoints;
+    const double metresPerPoint = metresPerSample * stride[static_cast<size_t>(string)];
+    // A bend or the arm moves each point along the string as the wave speed
+    // changes; the weights follow once a point at the nut has moved 0.6 mm.
+    // The block's earlier samples leave with the weights they were made for.
+    if (points > line.designedPoints
+        || protocodus::dsp::math::Abs(metresPerPoint - line.designedMetres) > 1.0e-3 * line.designedMetres)
+    {
+        scatter(string, (head - lane) & ringMask);
+        design(string, metresPerPoint, points);
+    }
+    float* lastZ = line.lastZ.data();
+    float* lastY = line.lastY.data();
+    if (!line.primed)
+    {
+        for (int p = 0; p < points; ++p)
+        {
+            lastZ[p] = towardPoles[p];
+            lastY[p] = alongTop[p];
+        }
+        line.primed = true;
+    }
+    const float perSecond = static_cast<float>(rate);
+    const float* nz = line.nz.data();
+    const float* ny = line.ny.data();
+    const float* fz = line.fz.data();
+    const float* fy = line.fy.data();
+    float* staged = line.staged.data() + lane;
+    for (int p = 0; p < points; ++p)
+    {
+        const float vz = towardPoles[p], vy = alongTop[p];
+        const float az = (vz - lastZ[p]) * perSecond;
+        const float ay = (vy - lastY[p]) * perSecond;
+        const int q = maxPoints + p;
+        staged[p * block] = nz[p] * vz + ny[p] * vy + fz[p] * az + fy[p] * ay;
+        staged[q * block] = nz[q] * vz + ny[q] * vy + fz[q] * az + fy[q] * ay;
+        lastZ[p] = vz;
+        lastY[p] = vy;
+    }
+    // Past a fret the string is still: its points are silent and start
+    // again from rest.
+    for (int p = points; p < line.designedPoints; ++p)
+    {
+        staged[p * block] = 0.0f;
+        staged[(maxPoints + p) * block] = 0.0f;
+        lastZ[p] = 0.0f;
+        lastY[p] = 0.0f;
+    }
+    line.staging |= 1u << lane;
+}
+
+inline double StringMic::next() noexcept
+{
+    const double arrived = ring[static_cast<size_t>(head)];
+    ring[static_cast<size_t>(head)] = 0.0f;
+    head = (head + 1) & ringMask;
+    if (++lane == block)
+    {
+        lane = 0;
+        const int at = (head - block) & ringMask;
+        for (int s = 0; s < stringCount; ++s)
+            scatter(s, at);
+    }
+    // The ring holds v and v' weighted; one more difference makes the
+    // pressure's v' and v''.
+    const double p = primedOut ? (arrived - lastRing) * rate : 0.0;
+    lastRing = arrived;
+    primedOut = true;
+    return p;
+}
+
+} // namespace electry

@@ -1,0 +1,162 @@
+// The microphone over the strings (StringMic) against the exact retarded
+// integral, worked out here independently in complex amplitudes: a string
+// held in one standing wave, sin(n pi x / L) cos(w t), toward the poles or
+// along the top, and the pressure it makes at the microphone, string and
+// image, near and far terms, every point's own delay R / c,
+//   P = sum over string and image of the integral over x of
+//       rho a^2 / 2 cos(T) V sin(n pi x / L) e^(-i w R / c)
+//       [ i w e^(-i w / 2 fs) / R^2  -  w^2 e^(-i w / fs) / (c R) ] dx,
+// by the trapezoid rule on 20000 intervals. The two factors e^(-i w / 2 fs)
+// and e^(-i w / fs) are the half sample and the sample the microphone's
+// backward differences lag its near and far terms by, as its header says;
+// everything else it must get right: the geometry, the delays, the image,
+// the weights and the sum over its points.
+#include "DSP/StringMic.h"
+
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <memory>
+#include <vector>
+
+namespace
+{
+int failures = 0;
+
+void check(bool condition, const char* what)
+{
+    if (!condition)
+    {
+        ++failures;
+        std::printf("FAIL: %s\n", what);
+    }
+}
+
+constexpr double pi = 3.14159265358979323846;
+constexpr double rho = 1.204, c = 343.2;
+constexpr double inch = 0.0254;
+constexpr double gauge[6] = {0.046 * inch, 0.036 * inch, 0.026 * inch, 0.017 * inch, 0.013 * inch, 0.010 * inch};
+constexpr double micAlong = 0.10, micHeight = 0.08, topDepth = 0.009;
+constexpr double saddleSpread = 0.0524, nutSpread = 0.035, scale = 0.6477;
+
+struct Case
+{
+    const char* name;
+    int string;
+    double rate;
+    double metresPerSample; // along the string a rail sample
+    int mode;
+    double hz;
+    bool towardPoles;
+};
+
+std::complex<double> exact(const Case& k, double length)
+{
+    using C = std::complex<double>;
+    const double w = 2.0 * pi * k.hz;
+    const double a = 0.5 * gauge[k.string];
+    const int intervals = 20000;
+    C sum = 0.0;
+    for (int j = 0; j <= intervals; ++j)
+    {
+        const double x = length * j / intervals;
+        const double y = (k.string - 2.5) / 5.0 * (saddleSpread + (nutSpread - saddleSpread) * x / scale);
+        const double shape = std::sin(k.mode * pi * x / length);
+        C here = 0.0;
+        for (int image = 0; image < 2; ++image)
+        {
+            const double dz = image == 0 ? micHeight : micHeight + 2.0 * topDepth;
+            const double dx = micAlong - x, dy = -y;
+            const double r = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const double cosT = k.towardPoles ? (image == 0 ? -dz / r : dz / r) : dy / r;
+            const C near = C(0.0, w) * std::exp(C(0.0, -w / (2.0 * k.rate))) / (r * r);
+            const C far = -w * w * std::exp(C(0.0, -w / k.rate)) / (c * r);
+            here += rho * a * a / 2.0 * cosT * shape * std::exp(C(0.0, -w * r / c)) * (near + far);
+        }
+        sum += (j == 0 || j == intervals ? 0.5 : 1.0) * here;
+    }
+    return sum * (length / intervals);
+}
+
+// Drives the microphone with the standing wave and fits the pressure's
+// steady state at the drive's frequency.
+std::complex<double> measured(const Case& k, double& length)
+{
+    auto mic = std::make_unique<electry::StringMic>();
+    mic->prepare(k.rate);
+    const int stride = mic->pointStride(k.string);
+    const double spacing = k.metresPerSample * stride;
+    const int points = static_cast<int>(scale / spacing) + 1;
+    length = (points - 1) * spacing;
+    std::vector<float> wave(static_cast<size_t>(points)), still(static_cast<size_t>(points), 0.0f);
+    std::vector<double> shape(static_cast<size_t>(points));
+    for (int p = 0; p < points; ++p)
+        shape[static_cast<size_t>(p)] = std::sin(k.mode * pi * p * spacing / length);
+    const double w = 2.0 * pi * k.hz / k.rate;
+    const int settle = static_cast<int>(0.05 * k.rate), total = settle + static_cast<int>(0.2 * k.rate);
+    double cc = 0.0, ss = 0.0, cs = 0.0, pc = 0.0, ps = 0.0;
+    for (int t = 0; t < total; ++t)
+    {
+        const double drive = std::cos(w * t);
+        for (int p = 0; p < points; ++p)
+            wave[static_cast<size_t>(p)] = static_cast<float>(shape[static_cast<size_t>(p)] * drive);
+        if (k.towardPoles)
+            mic->add(k.string, wave.data(), still.data(), points, k.metresPerSample);
+        else
+            mic->add(k.string, still.data(), wave.data(), points, k.metresPerSample);
+        const double pressure = mic->next();
+        if (t < settle)
+            continue;
+        const double co = std::cos(w * t), si = std::sin(w * t);
+        cc += co * co;
+        ss += si * si;
+        cs += co * si;
+        pc += pressure * co;
+        ps += pressure * si;
+    }
+    // pressure = A cos + B sin = Re((A - iB) e^(iwt)).
+    const double det = cc * ss - cs * cs;
+    const double A = (pc * ss - ps * cs) / det, B = (ps * cc - pc * cs) / det;
+    return {A, -B};
+}
+
+void run(const Case& k)
+{
+    double length = 0.0;
+    const std::complex<double> got = measured(k, length);
+    const std::complex<double> want = exact(k, length);
+    const double db = 20.0 * std::log10(std::abs(got) / std::abs(want));
+    const double degrees = std::arg(got / want) * 180.0 / pi;
+    std::printf("%-34s %+.3f dB %+.2f deg (%.3g Pa per m/s)\n", k.name, db, degrees, std::abs(want));
+    // What the microphone's header allows besides the two lags: its linear
+    // interpolation of each delay loses cos(w / 2) at worst (0.47 dB at
+    // 5 kHz at 48 kHz) and its two differences sin(w / 2) / (w / 2) each
+    // (0.16 dB each there), 0.78 dB together; the phase of the
+    // interpolation is within 0.3 degrees of the delay's at 5 kHz.
+    char what[160];
+    std::snprintf(what, sizeof what, "%s: level within 0.8 dB of the exact integral", k.name);
+    check(std::fabs(db) <= 0.8, what);
+    std::snprintf(what, sizeof what, "%s: phase within 1 degree of the exact integral", k.name);
+    check(std::fabs(degrees) <= 1.0, what);
+}
+} // namespace
+
+int main()
+{
+    // The strings' rail spacing at their open pitches: twice the scale a
+    // period, over the rate.
+    const double lowE = 2.0 * scale * 82.41, a = 2.0 * scale * 110.0, highE = 2.0 * scale * 329.63;
+    const Case cases[] = {
+        {"low E, mode 1, 200 Hz, toward poles", 0, 48000.0, lowE / 48000.0, 1, 200.0, true},
+        {"low E, mode 3, 1 kHz, toward poles", 0, 48000.0, lowE / 48000.0, 3, 1000.0, true},
+        {"low E, mode 2, 700 Hz, along top", 0, 48000.0, lowE / 48000.0, 2, 700.0, false},
+        {"high E, mode 2, 2 kHz, along top", 5, 48000.0, highE / 48000.0, 2, 2000.0, false},
+        {"high E, mode 10, 5 kHz, toward poles", 5, 48000.0, highE / 48000.0, 10, 5000.0, true},
+        {"A at 96 kHz, mode 2, 3 kHz, poles", 1, 96000.0, a / 96000.0, 2, 3000.0, true},
+    };
+    for (const Case& k : cases)
+        run(k);
+    if (failures == 0)
+        std::printf("PASS: the microphone hears the exact retarded integral\n");
+    return failures == 0 ? 0 : 1;
+}

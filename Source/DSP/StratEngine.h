@@ -6,6 +6,7 @@
 #include "StratBridge.h"
 #include "StratCircuit.h"
 #include "StratString.h"
+#include "StringMic.h"
 
 #include <array>
 #include <utility>
@@ -160,7 +161,11 @@ public:
     bool planesOpposed(int stringIndex) const noexcept;
 
     // Writes `samples` of the voltage at the jack.
-    void process(float* jackVolts, int samples) noexcept;
+    void process(float* jackVolts, int samples) noexcept { process(jackVolts, nullptr, samples); }
+    // And, where micPascals is given, of the sound at the microphone over the
+    // strings (StringMic), on the jack's latency. The microphone runs only
+    // while it is asked for, and starts clean when it is asked again.
+    void process(float* jackVolts, float* micPascals, int samples) noexcept;
 
 private:
     struct Pending
@@ -218,6 +223,17 @@ private:
     int oversampling = 1;
     protocodus::dsp::oversampling::KaiserHalfband2xN<16, float, 1> decimator {};
     protocodus::dsp::oversampling::KaiserHalfband2xN<8, float, 1> decimator2 {};
+
+    // The microphone over the strings, its points' velocities this sample,
+    // and its own decimators, made as the jack's so it keeps their latency.
+    StringMic mic;
+    bool micRunning = false;
+    std::array<float, StringMic::maxPoints> micTowardPoles {};
+    std::array<float, StringMic::maxPoints> micAlongTop {};
+    protocodus::dsp::oversampling::KaiserHalfband2xN<16, float, 1> micDecimator {};
+    protocodus::dsp::oversampling::KaiserHalfband2xN<8, float, 1> micDecimator2 {};
+    void startMic() noexcept;
+    float micSample() noexcept;
 };
 
 } // namespace electry

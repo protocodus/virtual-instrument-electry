@@ -38,6 +38,35 @@ neck that was fitted to recorded notes, with the broad mode and the strings'
 losses not fitted again beside them (README, Known gaps). It does not
 license moving a mode, a shape or a strength by ear.
 
+## 2026-12-10 — the string mic stands over the middle pickup (C)
+
+Decided: where the microphone over the strings stands, which the owner asked
+for ("a signal of the strings as sensed or recorded by a mic acoustically, not
+from the coils"). The physics fixes how a string radiates, not where a
+recording engineer puts the microphone.
+
+- A: the shipping 3.3.0 engine, pickups through the amp and cabinet, no
+  string mic.
+- B: A with the string mic 8 cm above the strings over the 20th fret, where
+  the neck meets the body, centred across them.
+- C: A with it 8 cm above the strings over the middle pickup, centred across
+  them. B and C also came as the microphone alone.
+
+Material: `Docs/audio/midi/more/01-full-range.mid` (each open string, a run up
+the high E, vibrato, a full E chord), default Strat with the amp and cabinet on
+at their defaults, 48 kHz, 256-sample blocks, through `StratPerformer` and its
+limiter; the microphone 6 dB under A's RMS. Every file trimmed to A's whole-file
+RMS (A −5.1, B −5.3, C −5.7, B alone −3.6, C alone −4.7 dB, a common −5.1 dB
+of it keeping the loudest peak under 0 dBFS).
+
+**The owner chose C** ("C is closest, but i think we should first model the
+wood body and neck"). The choice places the microphone; the radiation is the
+model's. The body and the neck do not radiate into it yet (README, Known
+gaps), and the owner asked for them to be modelled in their own work, for the
+whole guitar's sound and not for the microphone alone. The letters were heard
+on 3.3.0, before the neck and body (3.4.0, above); the microphone ships over
+them in 3.5.0.
+
 ## 2026-11-24 — the Strat's coils lose 1.0 MΩ, and the Telecaster's pickups are its own (B)
 
 Decided: whether each Strat coil's loss is re-pinned from 220 kΩ to the

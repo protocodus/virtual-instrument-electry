@@ -61,6 +61,26 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.5.0 — 2026-12-10 — A microphone over the strings, and the cabinet's level
+
+- **String Mic** mixes in a microphone 8 cm above the strings over the middle
+  pickup, hearing the air the strings themselves push rather than the coils
+  (`Source/DSP/StringMic.h`). Its **Mix** (0–100%, default 0%) crossfades the
+  rig with it at the output; **Ø** inverts it. At 100% it plays typical
+  phrases at the level the jack alone does, and it is delayed to line up with
+  an oversampled amp. Its place was chosen by ear from three (`Docs/decisions.md`).
+- **Switching the cabinet on no longer drops the level.** The amp's direct out
+  is 2.7 dB quieter and the cabinet 1.3 dB louder: at the defaults typical
+  playing reads −11.0 VU with the cabinet and −9.8 VU without (−12.3 and −7.1
+  before), and the loudest chords stay out of the red. Over the three amps'
+  three channels the cabinet reads −1.2 to +0.6 dB from the direct out, and
+  every cabinet as the open 1x12 does (`ProtocodusDSP` 0.28.1). Presets with an
+  amp are re-levelled to the new output.
+- A clean channel's Master at 0 now silences the amp at any Amp Mix: under
+  100% it broke the output before, and raising Master from there burst.
+- Old sessions and presets load with the string mic off. With the amp off they
+  render as before.
+
 ### 3.4.0 — 2026-12-10 — The neck and body as measured, with dead and live frets
 
 - The strings now feel the guitar's wood where a Stratocaster's was measured:
@@ -772,6 +792,17 @@ without amp coloration. **Amp Mix** and **Cab Mix** blend each section with its
 dry signal (the jack past the amp, the cabinet's feed past the cabinet), each
 with a **Ø** switch that inverts that dry signal.
 
+**String Mic** is a microphone 8 cm above the strings over the middle pickup,
+hearing the air the strings push (`Source/DSP/StringMic.h`). Each string is a
+line of dipoles: every point of its waveguide, in both planes, reaches the
+microphone by its own delay with the near field's flow (`v'/R²`) and the far
+field's sound (`v''/(cR)`), and the guitar's top 9 mm under the strings
+reflects it as an image string. So the strings cancel along their length but
+at their ends, as strings do, and the high E, faster than sound, radiates as a
+line. It runs at the strings' rate and leaves through the same decimators as
+the jack; its **Mix** crossfades the rig with it at the output, delayed to
+line up with the amp, and **Ø** inverts it.
+
 ### Factory presets and quick start
 
 Fourteen factory presets configure the Stratocaster, Telecaster, and Amp/Cabinet/Mic
@@ -899,6 +930,7 @@ the declared RPN 0 bend range.
 | Floating bridge & dead spots | Fender synchronized tremolo mechanics; Fleischer, *Schwingungen elektrischer Gitarren* (2001, mode shapes and nut conductances of a Stratocaster); Fleischer and Zwicker, *Dead Spots* (1996) | Shared string-tension bridge solve (`StratBridge`); three measured modes of neck and body with their shapes under every fret and string, and one broad fitted mode, solved with the strings each sample (`StratBody`) | One measured guitar's three lowest neck modes read from published plots; not a modal survey of the whole instrument, and other guitars' dead spots sit elsewhere |
 | Pickups & wiring | Zollner (*Physics of the Electric Guitar*) coil bench measurements; Down's/Hawley's Strat & Tele coil geometry | Strat 5-way and Tele 3-way coil inductance/capacitance/loss with continuous matrix-exponential pot/cable integration (`StratCircuit` / `ProtocodusDSP::circuits::StateSpaceCircuit`) | Bench-informed lumped pickup circuit plus nonlinear string flux; not a 3D magnetic finite-element model |
 | Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, commit `8fb96c4`, `0.25.0`) | 2x oversampled 3-channel tube amplifier, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
+| String mic | A cylinder moving across its axis as a line of dipoles (its potential flow, derived in `StringMic.h`), with the top as a rigid plane | Every waveguide point of both planes as a retarded near- and far-field dipole, with its image; checked against the exact retarded integral within 0.64 dB up to 5 kHz (`Electry.StringMic`) | The strings' own air, 8 cm over the middle pickup; not the body's or the neck's radiation, nor a measured guitar's directivity |
 | Output stage | `ProtocodusDSP/Dynamics/OutputStage.h` shared look-ahead limiter | 2 ms look-ahead peak ceiling at `-0.5 dBFS` (`LimiterSettings::ceiling` at 10 V nominal full scale; `0.1x` DAW scaling in the JUCE plug-in) | Clean transient peak protection below full scale without soft-clip saturation |
 
 ## Known gaps
@@ -925,6 +957,20 @@ the declared RPN 0 bend range.
 - **Amplifier calibration:** `AmpStage` gain staging rests on nominal single-coil
   jack voltages (`0.248 V/V` scaling from jack to amp input) and matched studio
   microphone radiation rather than a side-by-side re-amp capture of a single physical combo.
+- **String mic, body and neck:** Only the strings radiate into it. The neck
+  and body's modes (`StratBody`) move the strings at the frets, but they do
+  not radiate into it, though a real microphone there also hears them.
+- **String mic at 2x and 4x:** It reads 8 dB louder at 2x and 11 dB at 4x
+  (−7.2 and −4.6 VU at 100% Mix, against −15.5 VU at 1x) and brighter. At 1x
+  the strings carry almost nothing above 12.8 kHz, at 4x they keep their top
+  octave, and the far field lifts it 12 dB an octave: the microphone is right,
+  the strings differ between rates (the coils' circuit hides it in the jack).
+- **String mic CPU:** It costs about 16% of one development-machine core at
+  1x (3% with it off), and more at 2x and 4x, above the 10% budget (U12). It is
+  off by default, and costs nothing at 0% Mix.
+- **String mic aliasing and droop:** At 44.1 and 48 kHz every rail sample is a
+  point, so the high E's line also carries its 21.4 kHz grating lobe; the
+  backward differences and interpolated delays droop 0.64 dB by 5 kHz.
 
 ## Build
 

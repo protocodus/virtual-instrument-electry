@@ -601,6 +601,7 @@ void StratPerformer::prepare(double rate)
     pullRise = -math::Expm1(-controlSeconds / 0.014);
     pullRelease = -math::Expm1(-controlSeconds / 0.010);
     outputGainAlpha = -math::Expm1(-1.0 / (0.005 * sampleRate));
+    micStep = 1.0 / (0.010 * sampleRate);
     guitar->prepare(rate);
     if (isDoublePartner)
     {
@@ -684,6 +685,12 @@ void StratPerformer::reset() noexcept
     delayedHead = delayedCount = 0;
     now = 0;
     outputGainCurrent = outputGain;
+    micMixNow = current.micMix;
+    micSignNow = current.micInvert ? -1.0 : 1.0;
+    for (auto& side : micDelay)
+        side.fill(0.0f);
+    micDelayHead = 0;
+    micRan = false;
     applyPalm();
     if (!isDoublePartner && doublePartner)
         doublePartner->reset();
@@ -745,6 +752,7 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.playerNoise = sanitizeClamped(controls.playerNoise, 0.0, 1.0, 0.5);
     current.outputDecibels = sanitizeClamped(controls.outputDecibels, -24.0, 12.0, 0.0);
     current.articulationTiming = sanitizeClamped(controls.articulationTiming, 0.0, 1.0, 0.5);
+    current.micMix = sanitizeClamped(controls.micMix, 0.0, 1.0, 0.0);
     current.oversampling = controls.oversampling >= 4 ? 4 : (controls.oversampling == 2 ? 2 : 1);
     current.doubleMode = isDoublePartner ? false : (controls.doubleMode || controls.amp.doubleMode);
     current.amp.oversampling = current.oversampling;
@@ -2818,7 +2826,7 @@ void StratPerformer::controlUpdate() noexcept
     }
 }
 
-void StratPerformer::renderRawJack(float* jackOut, int samples, bool includeRigFloor) noexcept
+void StratPerformer::renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut) noexcept
 {
     if (pendingCount > 0)
         startStroke();
@@ -2854,7 +2862,7 @@ void StratPerformer::renderRawJack(float* jackOut, int samples, bool includeRigF
             chunk = events[0].time - now;
         if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
             chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
-        guitar->process(jackOut + done, static_cast<int>(chunk));
+        guitar->process(jackOut + done, micOut ? micOut + done : nullptr, static_cast<int>(chunk));
         done += static_cast<int>(chunk);
         now += chunk;
     }
@@ -2932,6 +2940,15 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
         }
         return outputGainCurrent;
     };
+    // The microphone runs while it is heard or fading out; when it starts
+    // again it starts clean.
+    const bool micOn = current.micMix > 0.0 || micMixNow > 0.0;
+    if (micOn && !micRan)
+    {
+        for (auto& side : micDelay)
+            side.fill(0.0f);
+    }
+    micRan = micOn;
     if (current.doubleMode && doublePartner)
     {
         int offset = 0;
@@ -2942,11 +2959,14 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
                               : static_cast<int>(partnerBuf.size());
             float* lPtr = left + offset;
             float* rPtr = right + offset;
-            renderRawJack(lPtr, n, current.amp.on);
-            doublePartner->renderRawJack(partnerBuf.data(), n, current.amp.on);
+            renderRawJack(lPtr, n, current.amp.on, micOn ? micBuf.data() : nullptr);
+            doublePartner->renderRawJack(partnerBuf.data(), n, current.amp.on,
+                                         micOn ? partnerMicBuf.data() : nullptr);
             // Bypassed, the stage passes both guitars through and keeps the
             // dry signal's history for its mix to line up with when it wakes.
             amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n);
+            if (micOn)
+                mixMic(lPtr, rPtr, micBuf.data(), partnerMicBuf.data(), n);
             for (int i = 0; i < n; ++i)
             {
                 const double g = nextGain();
@@ -2960,18 +2980,61 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
         }
         return;
     }
-    renderRawJack(left, samples, current.amp.on);
-    amp.process(left, left, right, samples);
+    const auto limit = [&](float* l, float* r, int n) noexcept {
+        for (int i = 0; i < n; ++i)
+        {
+            // The limiter runs on every sample, silence included, so its
+            // delay line stays one look-ahead long.
+            const double g = nextGain();
+            std::array<float, 2> frame {static_cast<float>(l[i] * g), static_cast<float>(r[i] * g)};
+            limiter.Process(frame);
+            l[i] = frame[0];
+            r[i] = frame[1];
+        }
+    };
+    if (!micOn)
+    {
+        renderRawJack(left, samples, current.amp.on);
+        amp.process(left, left, right, samples);
+        limit(left, right, samples);
+        return;
+    }
+    for (int offset = 0; offset < samples;)
+    {
+        const int n = samples - offset < static_cast<int>(micBuf.size()) ? samples - offset
+                                                                          : static_cast<int>(micBuf.size());
+        float* l = left + offset;
+        float* r = right + offset;
+        renderRawJack(l, n, current.amp.on, micBuf.data());
+        amp.process(l, l, r, n);
+        mixMic(l, r, micBuf.data(), micBuf.data(), n);
+        limit(l, r, n);
+        offset += n;
+    }
+}
+
+void StratPerformer::mixMic(float* left, float* right, const float* micLeft, const float* micRight,
+                            int samples) noexcept
+{
+    const double target = current.micMix;
+    const double sign = current.micInvert ? -1.0 : 1.0;
+    const int delay = amp.delaySamples() < micDelaySize ? amp.delaySamples() : micDelaySize - 1;
     for (int i = 0; i < samples; ++i)
     {
-        // The limiter runs on every sample, silence included, so its
-        // delay line stays one look-ahead long.
-        const double g = nextGain();
-        std::array<float, 2> frame {static_cast<float>(left[i] * g),
-                                    static_cast<float>(right[i] * g)};
-        limiter.Process(frame);
-        left[i] = frame[0];
-        right[i] = frame[1];
+        if (micMixNow != target)
+            micMixNow = micMixNow < target ? math::Min(micMixNow + micStep, target)
+                                           : math::Max(micMixNow - micStep, target);
+        if (micSignNow != sign)
+            micSignNow = micSignNow < sign ? math::Min(micSignNow + 2.0 * micStep, sign)
+                                           : math::Max(micSignNow - 2.0 * micStep, sign);
+        micDelay[0][static_cast<size_t>(micDelayHead)] = micLeft[i];
+        micDelay[1][static_cast<size_t>(micDelayHead)] = micRight[i];
+        const size_t heard = static_cast<size_t>((micDelayHead - delay) & (micDelaySize - 1));
+        micDelayHead = (micDelayHead + 1) & (micDelaySize - 1);
+        const double air = micVoltsPerPascal * micSignNow * micMixNow;
+        const double rig = 1.0 - micMixNow;
+        left[i] = static_cast<float>(rig * left[i] + air * micDelay[0][heard]);
+        right[i] = static_cast<float>(rig * right[i] + air * micDelay[1][heard]);
     }
 }
 

@@ -34,7 +34,7 @@ struct ParameterExpectation
     float tolerance;
 };
 
-constexpr std::array<ParameterExpectation, 51> expectedParameters {{
+constexpr std::array<ParameterExpectation, 53> expectedParameters {{
     { electry::parameters::guitar,           0.0f,   1.0e-5f },
     { electry::parameters::pickupSelector,   4.0f,   1.0e-5f },
     { electry::parameters::telePickup,       0.0f,   1.0e-5f },
@@ -86,6 +86,8 @@ constexpr std::array<ParameterExpectation, 51> expectedParameters {{
     { electry::parameters::ampDryPhase,      0.0f,   1.0e-5f },
     { electry::parameters::cabinetMix,       1.0f,   1.0e-5f },
     { electry::parameters::cabinetDryPhase,  0.0f,   1.0e-5f },
+    { electry::parameters::stringMicMix,     0.0f,   1.0e-5f },
+    { electry::parameters::stringMicPhase,   0.0f,   1.0e-5f },
 }};
 
 float parameterValue (const ElectryAudioProcessor& processor, const char* id)
@@ -172,7 +174,7 @@ void testParameterLayoutAndDefaults()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
     expect (p->getParameters().size() == static_cast<int> (expectedParameters.size()),
-            "processor does not expose exact 51 APVTS parameters");
+            "processor does not expose exact 53 APVTS parameters");
     auto* const osParam = p->parameters.getParameter (electry::parameters::oversampling);
     expect (osParam != nullptr && ! osParam->isAutomatable(),
             "Oversampling parameter must exist and be non-automatable");
@@ -478,7 +480,7 @@ void testEditorRenderingAndSnapshot()
             expect (editor->getLocalBounds().contains (child->getBounds()),
                     "child escaped editor bounds: " + child->getName().toStdString());
     }
-    expect (knobs.size() == 30u, "expected 30 knob controls, got " + std::to_string (knobs.size()));
+    expect (knobs.size() == 31u, "expected 31 knob controls, got " + std::to_string (knobs.size()));
 
     const auto checkTabKnobs = [&] (const char* tabName)
     {
@@ -575,6 +577,6 @@ int main()
         std::cerr << failureCount << " Electry processor contract test(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "All Electry 3.4.0 processor contract tests passed\n";
+    std::cout << "All Electry 3.5.0 processor contract tests passed\n";
     return EXIT_SUCCESS;
 }

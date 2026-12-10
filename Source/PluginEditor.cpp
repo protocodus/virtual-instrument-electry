@@ -1571,6 +1571,18 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     attachSlider (roomKnob, electry::parameters::room, 0.88f);
     attachSlider (springKnob, electry::parameters::spring, 0.82f);
 
+    // The microphone over the strings, blended against the rig; its Ø
+    // turns it over to line it up with the rig by ear.
+    attachSlider (stringMicKnob, electry::parameters::stringMicMix, 0.82f);
+    stringMicPhaseButton.setComponentID (electry::parameters::stringMicPhase);
+    stringMicPhaseButton.setClickingTogglesState (true);
+    stringMicPhaseButton.setWantsKeyboardFocus (true);
+    stringMicPhaseButton.setTitle ("String mic phase");
+    stringMicPhaseButton.setTooltip ("Invert the string microphone (180 deg)");
+    addAndMakeVisible (stringMicPhaseButton);
+    stringMicPhaseAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::stringMicPhase, stringMicPhaseButton);
+
     doubleModeButton.setComponentID (electry::parameters::doubleMode);
     doubleModeButton.setClickingTogglesState (true);
     doubleModeButton.setWantsKeyboardFocus (true);
@@ -1636,7 +1648,7 @@ void ElectryAudioProcessorEditor::updateTabVisibility()
             &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob, &micLeftPanKnob, &micLeftVolKnob,
             &micRightButton, &micRightPhaseButton, &micRightTypeBox,
             &micRightPosKnob, &micRightDistKnob, &micRightAngleKnob, &micRightPanKnob, &micRightVolKnob,
-            &roomKnob, &springKnob })
+            &roomKnob, &springKnob, &stringMicKnob, &stringMicPhaseButton })
         c->setVisible (! playVisible);
 }
 
@@ -1723,6 +1735,9 @@ void ElectryAudioProcessorEditor::syncUiState()
 
     roomKnob.setEnabled (cabOn);
     springKnob.setEnabled (ampOn || cabOn);
+    // At 0 % the microphone is not heard, so its Ø would do nothing.
+    stringMicPhaseButton.setEnabled (electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::stringMicMix)->load (std::memory_order_relaxed) > 0.0f);
 
     const int cabIdx = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
         electry::parameters::cabinet)->load (std::memory_order_relaxed));
@@ -1801,6 +1816,7 @@ void ElectryAudioProcessorEditor::paint (juce::Graphics& graphics)
         drawPanelBox (graphics, ampBounds, "AMPLIFIER & CABINET");
         drawPanelBox (graphics, micViewBounds, "STAGE & MICROPHONES");
         drawPanelBox (graphics, roomBounds, "SPRING & ROOM");
+        drawPanelBox (graphics, stringMicBounds, "STRING MIC");
         drawPanelBox (graphics, micLeftBounds, "LEFT MICROPHONE");
         drawPanelBox (graphics, micRightBounds, "RIGHT MICROPHONE");
     }
@@ -1943,7 +1959,17 @@ void ElectryAudioProcessorEditor::resized()
     auto midRow = ampArea.removeFromTop (216);
     roomBounds = midRow.removeFromRight (224);
     midRow.removeFromRight (10);
+    stringMicBounds = midRow.removeFromRight (112);
+    midRow.removeFromRight (10);
     micViewBounds = midRow;
+    {
+        auto inner = stringMicBounds.reduced (10, 6);
+        inner.removeFromTop (24);
+        auto top = inner.removeFromTop (26);
+        stringMicPhaseButton.setBounds (top.withSizeKeepingCentre (42, 26));
+        inner.removeFromTop (8);
+        layoutKnobRow (inner, { &stringMicKnob }, 0, 76, 92);
+    }
     {
         auto inner = micViewBounds.reduced (10, 6);
         inner.removeFromTop (24);

@@ -4,11 +4,16 @@
 //   ElectryStratLevels [--tele] [--pickup 1-5] [--volume 0-1] [--tone-neck 0-1]
 //                      [--tone-middle 0-1] [--pick-position METRES] [--pick 0-1]
 //                      [--strum SECONDS] [--output DB]
-//                      [--amp [--channel 0-2] [--gain 0-1] [--master 0-1]
-//                       [--cabinet 0-2]] [--typical VU --tolerance DB]
+//                      [--amp [--no-cabinet] [--model 0-2] [--channel 0-2]
+//                       [--gain 0-1] [--master 0-1] [--cabinet 0-2]] [--cabinet-only]
+//                      [--mic-mix 0-1] [--oversampling 1|2|4]
+//                      [--typical VU --tolerance DB]
 //
 // With --amp the jack goes through the amp at its defaults but for what is
-// asked, and the reading is of both microphones' mean.
+// asked, and the reading is of both microphones' mean; --no-cabinet reads the
+// amp's direct out instead, and --cabinet-only the jack through the cabinet
+// without the amp. --mic-mix blends in the microphone over the strings, and
+// at 1 reads it alone.
 //
 // The meter: the Main Mixer's channel meter is a VU meter, RMS with 300 ms
 // ballistics read against the Big Meter's VU Offset (Reason 13 manual, "The
@@ -193,6 +198,19 @@ int main(int argc, char** argv)
             controls.amp.on = true;
             controls.amp.cabinetOn = true;
         }
+        else if (a == "--no-cabinet")
+            controls.amp.cabinetOn = false;
+        else if (a == "--cabinet-only")
+        {
+            controls.amp.on = false;
+            controls.amp.cabinetOn = true;
+        }
+        else if (a == "--model")
+        {
+            using protocodus::dsp::rigs::Amp;
+            constexpr Amp models[] = {Amp::HotRod, Amp::BritishCrunch, Amp::CaliforniaLead};
+            controls.amp.amp = models[std::clamp(static_cast<int>(value()), 0, 2)];
+        }
         else if (a == "--channel")
             controls.amp.controls.channel = static_cast<int>(value());
         else if (a == "--gain")
@@ -201,6 +219,10 @@ int main(int argc, char** argv)
             controls.amp.controls.master = value();
         else if (a == "--cabinet")
             controls.amp.cabinet = static_cast<protocodus::dsp::rigs::Cabinet>(static_cast<int>(value()));
+        else if (a == "--mic-mix")
+            controls.micMix = value();
+        else if (a == "--oversampling")
+            controls.oversampling = static_cast<int>(value());
         else if (a == "--output")
             controls.outputDecibels = value();
         else if (a == "--typical")

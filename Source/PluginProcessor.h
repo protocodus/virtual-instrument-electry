@@ -65,6 +65,8 @@ inline constexpr auto ampMix           = "ampMix";
 inline constexpr auto ampDryPhase      = "ampDryPhase";
 inline constexpr auto cabinetMix       = "cabinetMix";
 inline constexpr auto cabinetDryPhase  = "cabinetDryPhase";
+inline constexpr auto stringMicMix     = "stringMicMix";
+inline constexpr auto stringMicPhase   = "stringMicPhase";
 } // namespace electry::parameters
 
 struct StringDisplaySnapshot
@@ -230,6 +232,8 @@ private:
         std::atomic<float>* ampDryPhase = nullptr;
         std::atomic<float>* cabinetMix = nullptr;
         std::atomic<float>* cabinetDryPhase = nullptr;
+        std::atomic<float>* stringMicMix = nullptr;
+        std::atomic<float>* stringMicPhase = nullptr;
     } parameterPointers;
 
     struct UiMidiEvent

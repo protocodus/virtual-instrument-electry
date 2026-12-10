@@ -309,6 +309,8 @@ private:
     ElectryKnob micRightVolKnob { "VOL" };
 
     ElectryKnob roomKnob { "ROOM" };
+    ElectryKnob stringMicKnob { "MIX" };
+    ElectryTextButton stringMicPhaseButton { juce::CharPointer_UTF8 ("\xc3\x98") };
     ElectryKnob springKnob { "SPRING" };
     ElectryTextButton doubleModeButton { "DOUBLE" };
 
@@ -328,6 +330,7 @@ private:
     std::unique_ptr<ButtonAttachment> cabinetEnableAttachment;
     std::unique_ptr<ButtonAttachment> ampDryPhaseAttachment;
     std::unique_ptr<ButtonAttachment> cabinetDryPhaseAttachment;
+    std::unique_ptr<ButtonAttachment> stringMicPhaseAttachment;
     std::unique_ptr<ButtonAttachment> doubleModeAttachment;
     std::unique_ptr<ButtonAttachment> micLeftEnableAttachment;
     std::unique_ptr<ButtonAttachment> micLeftPhaseAttachment;
@@ -337,7 +340,8 @@ private:
     std::unique_ptr<ComboBoxAttachment> micRightTypeAttachment;
     std::vector<std::unique_ptr<SliderAttachment>> sliderAttachments;
 
-    juce::Rectangle<int> articulationBounds, guitarBounds, ampBounds, micViewBounds, micLeftBounds, micRightBounds, roomBounds;
+    juce::Rectangle<int> articulationBounds, guitarBounds, ampBounds, micViewBounds, micLeftBounds, micRightBounds, roomBounds,
+                          stringMicBounds;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ElectryAudioProcessorEditor)
 };

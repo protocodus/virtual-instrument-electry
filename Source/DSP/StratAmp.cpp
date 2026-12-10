@@ -49,7 +49,7 @@ void StratAmp::prepare(double hostRate, bool lowCpuMode)
     const rigs::AmpStageConfig config {
         kAmpVoltsPerJackVolt,
         kJackVoltsPerPascal,
-        false,
+        true,
         kWarmSeconds,
         kFadeSeconds,
         kControlSmoothSeconds,

@@ -32,6 +32,11 @@ struct StratControls
     double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8T Sync, 0.75 = 1/8 Sync)
     int oversampling = 1;         // 1 = 1x (default), 2 = 2x, 4 = 4x
     bool doubleMode = false;      // true: independent dual guitars & opposite cabinets/mics
+    // The microphone over the strings (StringMic): its share of the output,
+    // 0 to 1, the rest the guitar's own sound (the jack, or the amp), and
+    // its polarity.
+    double micMix = 0.0;
+    bool micInvert = false;
 
     bool operator==(const StratControls& o) const noexcept
     {
@@ -41,7 +46,8 @@ struct StratControls
             && amp == o.amp && outputDecibels == o.outputDecibels
             && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead
             && timingSync == o.timingSync && articulationTiming == o.articulationTiming
-            && oversampling == o.oversampling && doubleMode == o.doubleMode;
+            && oversampling == o.oversampling && doubleMode == o.doubleMode
+            && micMix == o.micMix && micInvert == o.micInvert;
     }
 };
 
@@ -350,12 +356,32 @@ private:
     double effectiveStrumSeconds(double baseSeconds, double velocity) const noexcept;
     void applyPalm() noexcept;
     void controlUpdate() noexcept;
-    void renderRawJack(float* jackOut, int samples, bool includeRigFloor) noexcept;
+    // micOut, where given, takes the microphone over the strings, pascals.
+    void renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut = nullptr) noexcept;
     void syncDoublePartnerState() noexcept;
+    // Mixes each side's microphone into the rig's output by Mic Mix.
+    void mixMic(float* left, float* right, const float* micLeft, const float* micRight, int samples) noexcept;
 
     bool isDoublePartner = false;
     std::unique_ptr<StratPerformer> doublePartner;
     std::array<float, 64> partnerBuf {};
+    // The microphone over the strings, this guitar's and the double's, and
+    // each held back by the amp's own delay (StratAmp::delaySamples) so it
+    // lines up with what the amp sends. Its mix and polarity glide over
+    // 10 ms, as the amp's mixes do.
+    // Pascals to volts on the jack's scale (ours): the microphone alone reads
+    // on Reason's meter as the jack alone does at the defaults, -15.5 VU
+    // (ElectryStratLevels --mic-mix 1).
+    static constexpr double micVoltsPerPascal = 89.5;
+    static constexpr int micDelaySize = 64;
+    std::array<float, 64> micBuf {};
+    std::array<float, 64> partnerMicBuf {};
+    std::array<std::array<float, micDelaySize>, 2> micDelay {};
+    int micDelayHead = 0;
+    double micMixNow = 0.0;
+    double micSignNow = 1.0;
+    double micStep = 1.0;
+    bool micRan = false;
     std::unique_ptr<StratEngine> guitar;
     StratControls current;
     double tempoBpm = 120.0;
