@@ -34,7 +34,7 @@ struct ParameterExpectation
     float tolerance;
 };
 
-constexpr std::array<ParameterExpectation, 47> expectedParameters {{
+constexpr std::array<ParameterExpectation, 51> expectedParameters {{
     { electry::parameters::guitar,           0.0f,   1.0e-5f },
     { electry::parameters::pickupSelector,   4.0f,   1.0e-5f },
     { electry::parameters::telePickup,       0.0f,   1.0e-5f },
@@ -82,6 +82,10 @@ constexpr std::array<ParameterExpectation, 47> expectedParameters {{
     { electry::parameters::spring,           0.0f,   1.0e-5f },
     { electry::parameters::doubleMode,       0.0f,   1.0e-5f },
     { electry::parameters::oversampling,     0.0f,   1.0e-5f },
+    { electry::parameters::ampMix,           1.0f,   1.0e-5f },
+    { electry::parameters::ampDryPhase,      0.0f,   1.0e-5f },
+    { electry::parameters::cabinetMix,       1.0f,   1.0e-5f },
+    { electry::parameters::cabinetDryPhase,  0.0f,   1.0e-5f },
 }};
 
 float parameterValue (const ElectryAudioProcessor& processor, const char* id)
@@ -168,7 +172,7 @@ void testParameterLayoutAndDefaults()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
     expect (p->getParameters().size() == static_cast<int> (expectedParameters.size()),
-            "processor does not expose exact 47 APVTS parameters");
+            "processor does not expose exact 51 APVTS parameters");
     auto* const osParam = p->parameters.getParameter (electry::parameters::oversampling);
     expect (osParam != nullptr && ! osParam->isAutomatable(),
             "Oversampling parameter must exist and be non-automatable");
@@ -355,12 +359,12 @@ void testAudioKeyswitchesAndStratTeleAmp()
     expect (allFinite (chL) && allFinite (chR) && rmsLevel (chL) > 0.01 && rmsDifference (chL, chR) > 1e-3,
             "dual mics on Amp cabinet did not produce distinct finite stereo channels");
 
-    // Verify runtime oversampling switching updates latency cleanly when amp is active (amp 11/15 + engine 16/19).
+    // Verify runtime oversampling switching updates latency cleanly when amp is active (amp 11/15 + engine 15/19).
     const int baseAmpLatency = p->getLatencySamples();
     setParameterValue (*p, electry::parameters::oversampling, 1.0f); // 2x
     renderSeconds (*p, 0.02);
-    expect (p->getLatencySamples() == baseAmpLatency + 27,
-            "2x oversampling did not add 27 host samples of engine+amp latency at 48 kHz");
+    expect (p->getLatencySamples() == baseAmpLatency + 26,
+            "2x oversampling did not add 26 host samples of engine+amp latency at 48 kHz");
     setParameterValue (*p, electry::parameters::oversampling, 2.0f); // 4x
     renderSeconds (*p, 0.02);
     expect (p->getLatencySamples() == baseAmpLatency + 34,
@@ -474,7 +478,7 @@ void testEditorRenderingAndSnapshot()
             expect (editor->getLocalBounds().contains (child->getBounds()),
                     "child escaped editor bounds: " + child->getName().toStdString());
     }
-    expect (knobs.size() == 28u, "expected 28 knob controls, got " + std::to_string (knobs.size()));
+    expect (knobs.size() == 30u, "expected 30 knob controls, got " + std::to_string (knobs.size()));
 
     const auto checkTabKnobs = [&] (const char* tabName)
     {
@@ -514,7 +518,9 @@ void testEditorRenderingAndSnapshot()
     expect (playTab != nullptr && ampTab != nullptr, "missing PLAY / AMP & MICS tab buttons");
     if (ampTab != nullptr)
     {
-        ampTab->triggerClick();
+        // triggerClick() only posts the click, which this loop-less test never
+        // delivers; onClick switches the tab now.
+        ampTab->onClick();
         checkTabKnobs ("AMP & MICS");
         const auto ampSnap = renderEditorSnapshot (*editor);
         int ampLit = 0;
@@ -524,7 +530,7 @@ void testEditorRenderingAndSnapshot()
                     ++ampLit;
         expect (ampLit > 100, "AMP & MICS editor snapshot appears blank");
         if (playTab != nullptr)
-            playTab->triggerClick();
+            playTab->onClick();
     }
 
     // Export screenshot of the coherent Crunch Room state when requested by
@@ -569,6 +575,6 @@ int main()
         std::cerr << failureCount << " Electry processor contract test(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "All Electry 3.2.0 processor contract tests passed\n";
+    std::cout << "All Electry 3.3.0 processor contract tests passed\n";
     return EXIT_SUCCESS;
 }

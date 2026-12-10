@@ -267,7 +267,9 @@ private:
 
     // Amplifier & cabinet
     ElectryTextButton ampEnableButton { "AMP OFF" };
+    ElectryTextButton ampDryPhaseButton { juce::CharPointer_UTF8 ("\xc3\x98") };
     ElectryTextButton cabinetEnableButton { "CAB OFF" };
+    ElectryTextButton cabinetDryPhaseButton { juce::CharPointer_UTF8 ("\xc3\x98") };
     ElectryChoiceStrip ampModelStrip {
         "AMP MODEL", { "AMERICAN", "BRITISH", "CALIFORNIA" }, 3, "AMP MODEL"
     };
@@ -283,6 +285,8 @@ private:
     ElectryKnob ampTrebleKnob { "TREBLE" };
     ElectryKnob ampPresenceKnob { "PRESENCE" };
     ElectryKnob ampMasterKnob { "MASTER" };
+    ElectryKnob ampMixKnob { "AMP MIX" };
+    ElectryKnob cabinetMixKnob { "CAB MIX" };
     ElectryKnob outputKnob { "OUTPUT" };
 
     // Microphones & Room
@@ -322,6 +326,8 @@ private:
     std::unique_ptr<ComboBoxAttachment> oversamplingAttachment;
     std::unique_ptr<ButtonAttachment> ampEnableAttachment;
     std::unique_ptr<ButtonAttachment> cabinetEnableAttachment;
+    std::unique_ptr<ButtonAttachment> ampDryPhaseAttachment;
+    std::unique_ptr<ButtonAttachment> cabinetDryPhaseAttachment;
     std::unique_ptr<ButtonAttachment> doubleModeAttachment;
     std::unique_ptr<ButtonAttachment> micLeftEnableAttachment;
     std::unique_ptr<ButtonAttachment> micLeftPhaseAttachment;

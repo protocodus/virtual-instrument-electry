@@ -31,7 +31,9 @@ bool AmpSettings::operator==(const AmpSettings& o) const noexcept
     return on == o.on && cabinetOn == o.cabinetOn && amp == o.amp
         && sameControls(controls, o.controls) && cabinet == o.cabinet
         && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]) && room == o.room
-        && spring == o.spring && oversampling == o.oversampling && doubleMode == o.doubleMode;
+        && spring == o.spring && oversampling == o.oversampling && doubleMode == o.doubleMode
+        && ampBlend == o.ampBlend && cabBlend == o.cabBlend && ampDryInvert == o.ampDryInvert
+        && cabDryInvert == o.cabDryInvert;
 }
 
 StratAmp::StratAmp(bool allocateStage)
@@ -94,6 +96,10 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     next.spring = s.spring;
     next.oversampling = s.oversampling >= 4 ? 4 : (s.oversampling == 2 ? 2 : 1);
     next.doubleMode = s.doubleMode;
+    next.ampBlend = s.ampBlend;
+    next.cabBlend = s.cabBlend;
+    next.ampDryInvert = s.ampDryInvert;
+    next.cabDryInvert = s.cabDryInvert;
     stage->SetSettings(next);
     const rigs::AmpStageSettings& sanitized = stage->Settings();
     current.on = sanitized.on;
@@ -106,6 +112,8 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     current.spring = sanitized.spring;
     current.oversampling = sanitized.oversampling;
     current.doubleMode = sanitized.doubleMode;
+    current.ampBlend = sanitized.ampBlend;
+    current.cabBlend = sanitized.cabBlend;
 }
 
 void StratAmp::process(const float* jack, float* left, float* right, int samples) noexcept

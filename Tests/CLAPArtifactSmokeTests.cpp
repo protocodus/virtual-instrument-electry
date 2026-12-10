@@ -228,7 +228,7 @@ void testArtifact (const std::filesystem::path& path)
              "CLAP does not advertise MIDI input");
 
     const auto* params = extension<clap_plugin_params_t> (plugin.get(), CLAP_EXT_PARAMS);
-    require (params->count (plugin.get()) == 47, "CLAP must expose 47 product parameters");
+    require (params->count (plugin.get()) == 51, "CLAP must expose 51 product parameters");
     std::vector<clap_param_info_t> parameterInfo;
     std::unordered_set<clap_id> parameterIDs;
     clap_param_info_t outputLevel {};

@@ -61,6 +61,19 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.3.0 — 2026-12-10 — Amp and cabinet Mix, each with a dry phase switch
+
+- **Amp Mix** blends the dry guitar past the amp, into the cabinet (or out, with
+  the cabinet off); **Cab Mix** blends what feeds the cabinet past it, straight
+  out. At 100% (the default) each section sounds as before; at 0% it is bypassed
+  while staying on. The dry guitar is delayed to line up with an oversampled amp,
+  so a blend does not comb.
+- **Ø** beside `AMP ON` and `CAB ON` inverts that section's dry signal, for
+  blends whose parts cancel. It acts below 100% Mix, flipping through silence.
+- Adopts `ProtocodusDSP` 0.28.0. Old sessions and presets load at 100% Mix and
+  render the same bytes. At 2x oversampling the reported latency is one sample
+  less (the engine's decimator reports 15 host samples; a strum measures 15.35).
+
 ### 3.0.1 — 2026-12-08 — NaN-safe flux lookup, exact exponential stick-slip & rate-invariant rub roughness
 
 - **NaN & render-buffer safety**: guarded `StratEngine::stepStrings` against `NaN`
@@ -729,7 +742,9 @@ or 4x12 Modern cabinet, captured by two independently positionable studio
 microphones (`DPA 4006A`, `Schoeps MK4`, `Schoeps MK2S`, `Neumann M150`,
 `Telefunken ELA M 251E`, `Shure SM57`, `Royer R-121`, `Neumann U87 Ai`) and a
 stereo room. With **Amp** off, the plug-in delivers the direct pickup jack
-without amp coloration.
+without amp coloration. **Amp Mix** and **Cab Mix** blend each section with its
+dry signal (the jack past the amp, the cabinet's feed past the cabinet), each
+with a **Ø** switch that inverts that dry signal.
 
 ### Factory presets and quick start
 

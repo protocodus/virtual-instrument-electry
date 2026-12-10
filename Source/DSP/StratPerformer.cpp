@@ -2944,15 +2944,9 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
             float* rPtr = right + offset;
             renderRawJack(lPtr, n, current.amp.on);
             doublePartner->renderRawJack(partnerBuf.data(), n, current.amp.on);
-            if (amp.engaged())
-            {
-                amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n);
-            }
-            else
-            {
-                for (int i = 0; i < n; ++i)
-                    rPtr[i] = partnerBuf[static_cast<std::size_t>(i)];
-            }
+            // Bypassed, the stage passes both guitars through and keeps the
+            // dry signal's history for its mix to line up with when it wakes.
+            amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n);
             for (int i = 0; i < n; ++i)
             {
                 const double g = nextGain();

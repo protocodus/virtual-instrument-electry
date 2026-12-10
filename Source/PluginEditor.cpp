@@ -1475,12 +1475,34 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
         cabinetAttachment->setValueAsCompleteGesture (static_cast<float> (idx));
     };
 
+    // Each section's Ø turns over what its Mix blends past it, so the dry
+    // can be lined up against the amp or cabinet by ear.
+    ampDryPhaseButton.setComponentID (electry::parameters::ampDryPhase);
+    ampDryPhaseButton.setClickingTogglesState (true);
+    ampDryPhaseButton.setWantsKeyboardFocus (true);
+    ampDryPhaseButton.setTitle ("Amp dry phase");
+    ampDryPhaseButton.setTooltip ("Invert the dry guitar that Amp Mix blends past the amp (180 deg)");
+    addAndMakeVisible (ampDryPhaseButton);
+    ampDryPhaseAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::ampDryPhase, ampDryPhaseButton);
+
+    cabinetDryPhaseButton.setComponentID (electry::parameters::cabinetDryPhase);
+    cabinetDryPhaseButton.setClickingTogglesState (true);
+    cabinetDryPhaseButton.setWantsKeyboardFocus (true);
+    cabinetDryPhaseButton.setTitle ("Cabinet dry phase");
+    cabinetDryPhaseButton.setTooltip ("Invert the signal that Cab Mix blends past the cabinet (180 deg)");
+    addAndMakeVisible (cabinetDryPhaseButton);
+    cabinetDryPhaseAttachment = std::make_unique<ButtonAttachment> (
+        processor.parameters, electry::parameters::cabinetDryPhase, cabinetDryPhaseButton);
+
     attachSlider (ampGainKnob, electry::parameters::ampGain, 0.94f);
     attachSlider (ampBassKnob, electry::parameters::ampBass, 0.78f);
     attachSlider (ampMiddleKnob, electry::parameters::ampMiddle, 0.78f);
     attachSlider (ampTrebleKnob, electry::parameters::ampTreble, 0.78f);
     attachSlider (ampPresenceKnob, electry::parameters::ampPresence, 0.78f);
     attachSlider (ampMasterKnob, electry::parameters::ampMaster, 0.94f);
+    attachSlider (ampMixKnob, electry::parameters::ampMix, 0.78f);
+    attachSlider (cabinetMixKnob, electry::parameters::cabinetMix, 0.78f);
     attachSlider (outputKnob, electry::parameters::output, 1.00f);
 
     // Mics & room
@@ -1607,8 +1629,9 @@ void ElectryAudioProcessorEditor::updateTabVisibility()
 
     for (auto* c : std::initializer_list<juce::Component*> {
             &micView, &ampEnableButton, &cabinetEnableButton, &ampModelStrip, &ampChannelStrip, &cabinetStrip,
+            &ampDryPhaseButton, &cabinetDryPhaseButton,
             &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
-            &ampPresenceKnob, &ampMasterKnob, &outputKnob,
+            &ampPresenceKnob, &ampMasterKnob, &ampMixKnob, &cabinetMixKnob, &outputKnob,
             &micLeftButton, &micLeftPhaseButton, &micLeftTypeBox,
             &micLeftPosKnob, &micLeftDistKnob, &micLeftAngleKnob, &micLeftPanKnob, &micLeftVolKnob,
             &micRightButton, &micRightPhaseButton, &micRightTypeBox,
@@ -1668,8 +1691,16 @@ void ElectryAudioProcessorEditor::syncUiState()
     ampChannelStrip.setEnabledState (ampOn);
     cabinetStrip.setEnabledState (cabOn);
     for (auto* k : { &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
-                     &ampPresenceKnob, &ampMasterKnob })
+                     &ampPresenceKnob, &ampMasterKnob, &ampMixKnob })
         k->setEnabled (ampOn);
+    cabinetMixKnob.setEnabled (cabOn);
+    // At 100 % mix nothing passes the section, so its Ø would do nothing.
+    const auto mixBelowFull = [this] (const char* id)
+    {
+        return electryProcessor.parameters.getRawParameterValue (id)->load (std::memory_order_relaxed) < 1.0f;
+    };
+    ampDryPhaseButton.setEnabled (ampOn && mixBelowFull (electry::parameters::ampMix));
+    cabinetDryPhaseButton.setEnabled (cabOn && mixBelowFull (electry::parameters::cabinetMix));
 
     const bool leftOn = cabOn && (electryProcessor.parameters.getRawParameterValue (
         electry::parameters::micLeftEnabled)->load (std::memory_order_relaxed) >= 0.5f);
@@ -1884,9 +1915,11 @@ void ElectryAudioProcessorEditor::resized()
     {
         auto inner = ampBounds.reduced (10, 6);
         inner.removeFromTop (22);
-        auto leftCol = inner.removeFromLeft (468);
+        auto leftCol = inner.removeFromLeft (440);
         auto modelRow = leftCol.removeFromTop (44);
         ampEnableButton.setBounds (modelRow.removeFromLeft (92).withTrimmedTop (15));
+        modelRow.removeFromLeft (6);
+        ampDryPhaseButton.setBounds (modelRow.removeFromLeft (40).withTrimmedTop (15));
         modelRow.removeFromLeft (8);
         ampModelStrip.setBounds (modelRow);
         leftCol.removeFromTop (8);
@@ -1894,14 +1927,16 @@ void ElectryAudioProcessorEditor::resized()
         leftCol.removeFromTop (8);
         auto cabRow = leftCol.removeFromTop (44);
         cabinetEnableButton.setBounds (cabRow.removeFromLeft (92).withTrimmedTop (15));
+        cabRow.removeFromLeft (6);
+        cabinetDryPhaseButton.setBounds (cabRow.removeFromLeft (40).withTrimmedTop (15));
         cabRow.removeFromLeft (8);
         cabinetStrip.setBounds (cabRow);
 
         inner.removeFromLeft (18);
         layoutKnobRow (inner, {
             &ampGainKnob, &ampBassKnob, &ampMiddleKnob, &ampTrebleKnob,
-            &ampPresenceKnob, &ampMasterKnob, &outputKnob
-        }, 10, 74, 98);
+            &ampPresenceKnob, &ampMasterKnob, &ampMixKnob, &cabinetMixKnob, &outputKnob
+        }, 8, 64, 98);
     }
 
     ampArea.removeFromTop (8);

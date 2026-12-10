@@ -439,9 +439,10 @@ void AmpModelsMicsAndDelaySamples()
         check(bitExact, "sanitized bass amp renders identically to HotRod");
     }
 
-    // Selectable 1x / 2x / 4x oversampling reports 0 / 27 / 34 host samples delay at 48 kHz (amp 0/11/15 + engine 0/16/19) and finite output.
+    // Selectable 1x / 2x / 4x oversampling reports 0 / 26 / 34 host samples delay at 48 kHz (amp 0/11/15 + engine 0/15/19) and finite output.
+    // The engine's 2x figure is its decimator's, 15 since ProtocodusDSP 0.27.1 (a strum lags 1x by 15.35).
     {
-        const std::array<std::pair<int, int>, 3> cases {{ {1, 0}, {2, 27}, {4, 34} }};
+        const std::array<std::pair<int, int>, 3> cases {{ {1, 0}, {2, 26}, {4, 34} }};
         const int baselineLatency = makePerformer(StratControls{})->latencySamples();
         for (const auto& [reqOs, expectedDelay] : cases)
         {

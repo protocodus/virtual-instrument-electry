@@ -1060,6 +1060,10 @@ ElectryAudioProcessor::ElectryAudioProcessor()
     parameterPointers.spring           = parameters.getRawParameterValue (spring);
     parameterPointers.doubleMode       = parameters.getRawParameterValue (doubleMode);
     parameterPointers.oversampling     = parameters.getRawParameterValue (oversampling);
+    parameterPointers.ampMix           = parameters.getRawParameterValue (ampMix);
+    parameterPointers.ampDryPhase      = parameters.getRawParameterValue (ampDryPhase);
+    parameterPointers.cabinetMix       = parameters.getRawParameterValue (cabinetMix);
+    parameterPointers.cabinetDryPhase  = parameters.getRawParameterValue (cabinetDryPhase);
 
     parameters.addParameterListener (timingSync, this);
     keyboardState.addListener (this);
@@ -1126,7 +1130,7 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
     using namespace electry::parameters;
     const electry::StratControls defaults {};
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> result;
-    result.reserve (48);
+    result.reserve (52);
 
     const auto addFloat = [&result] (const char* id, const char* name,
                                      juce::NormalisableRange<float> range,
@@ -1369,6 +1373,15 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
     result.push_back (std::make_unique<NonAutomatableChoiceParameter> (
         juce::ParameterID { oversampling, 1 }, "Oversampling",
         juce::StringArray { "1x", "2x", "4x" }, 0));
+
+    // 3.3.0: each section's dry/wet mix, all wet by default, so a session
+    // from before the mix sounds as it did.
+    addPercent (ampMix, "Amp mix", static_cast<float> (defaults.amp.ampBlend));
+    result.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { ampDryPhase, 1 }, "Amp dry phase", defaults.amp.ampDryInvert));
+    addPercent (cabinetMix, "Cabinet mix", static_cast<float> (defaults.amp.cabBlend));
+    result.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { cabinetDryPhase, 1 }, "Cabinet dry phase", defaults.amp.cabDryInvert));
 
     return { result.begin(), result.end() };
 }
@@ -1782,6 +1795,10 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.spring = valueOf (parameterPointers.spring, 0.0f, 1.0f, 0.0f);
     next.doubleMode = valueOf (parameterPointers.doubleMode) >= 0.5f;
     next.amp.doubleMode = next.doubleMode;
+    next.amp.ampBlend = valueOf (parameterPointers.ampMix, 0.0f, 1.0f, 1.0f);
+    next.amp.ampDryInvert = valueOf (parameterPointers.ampDryPhase) >= 0.5f;
+    next.amp.cabBlend = valueOf (parameterPointers.cabinetMix, 0.0f, 1.0f, 1.0f);
+    next.amp.cabDryInvert = valueOf (parameterPointers.cabinetDryPhase) >= 0.5f;
 
     static constexpr std::array<int, 3> kOversamplingFactors { 1, 2, 4 };
     const int osIdx = juce::jlimit (0, 2,

@@ -8,7 +8,8 @@
 namespace electry
 {
 
-// The guitar's amp settings: amp circuit model, controls, cabinet, dual microphones, and room.
+// The guitar's amp settings: amp circuit model, controls, cabinet, dual microphones, room, and each
+// section's dry/wet mix.
 struct AmpSettings
 {
     bool on = false;
@@ -24,6 +25,13 @@ struct AmpSettings
     double spring = 0.0;
     int oversampling = 1; // 1 = 1x (default), 2 = 2x, 4 = 4x
     bool doubleMode = false;
+    // Each section's share of the sound, 0 to 1, the rest its dry signal
+    // (AmpStageSettings): the amp's is the guitar straight into the cabinet,
+    // the cabinet's what feeds it, straight out. At 1, as before the mix.
+    double ampBlend = 1.0;
+    double cabBlend = 1.0;
+    bool ampDryInvert = false;
+    bool cabDryInvert = false;
 
     bool operator==(const AmpSettings& o) const noexcept;
 };

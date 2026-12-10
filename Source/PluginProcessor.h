@@ -61,6 +61,10 @@ inline constexpr auto room             = "room";
 inline constexpr auto spring           = "spring";
 inline constexpr auto doubleMode       = "doubleMode";
 inline constexpr auto oversampling     = "oversampling";
+inline constexpr auto ampMix           = "ampMix";
+inline constexpr auto ampDryPhase      = "ampDryPhase";
+inline constexpr auto cabinetMix       = "cabinetMix";
+inline constexpr auto cabinetDryPhase  = "cabinetDryPhase";
 } // namespace electry::parameters
 
 struct StringDisplaySnapshot
@@ -222,6 +226,10 @@ private:
         std::atomic<float>* spring = nullptr;
         std::atomic<float>* doubleMode = nullptr;
         std::atomic<float>* oversampling = nullptr;
+        std::atomic<float>* ampMix = nullptr;
+        std::atomic<float>* ampDryPhase = nullptr;
+        std::atomic<float>* cabinetMix = nullptr;
+        std::atomic<float>* cabinetDryPhase = nullptr;
     } parameterPointers;
 
     struct UiMidiEvent
