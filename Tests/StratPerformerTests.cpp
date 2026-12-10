@@ -3695,6 +3695,35 @@ void testSpringReverbAndSingleMonoMic()
     }
     check(peak > 1.0e-3 && maxDiff == 0.0,
           "single enabled mic outputs bit-exact mono on L and R");
+
+    // Disabling Right Mic preserves Left-channel loudness (no -3.01 dB constant-power center drop).
+    auto measurePerfRms = [](bool rightOn) {
+        auto pp = makePerformer();
+        auto cc = pp->controls();
+        cc.amp.on = true;
+        cc.amp.cabinetOn = true;
+        cc.amp.room = 0.0;
+        cc.amp.spring = 0.0;
+        cc.amp.mics[0] = {true, 0, 0.02, 0.04, 0.0, 1.0, -1.0, false};
+        cc.amp.mics[1] = {rightOn, 0, 0.02, 0.04, 0.0, 1.0, 1.0, false};
+        pp->setControls(cc);
+        pp->noteOn(0, 55, 100);
+        std::vector<float> bufL(9600), bufR(9600);
+        pp->render(bufL.data(), bufR.data(), 9600);
+        double sq = 0.0;
+        for (int i = 2400; i < 9600; ++i)
+        {
+            if (!rightOn)
+                check(bufL[static_cast<size_t>(i)] == bufR[static_cast<size_t>(i)],
+                      "single mic remains bit-exact mono");
+            sq += static_cast<double>(bufL[static_cast<size_t>(i)]) * bufL[static_cast<size_t>(i)];
+        }
+        return std::sqrt(sq / 7200.0);
+    };
+    const double dualHardL = measurePerfRms(true);
+    const double singleMono = measurePerfRms(false);
+    check(dualHardL > 1.0e-3 && singleMono > 0.95 * dualHardL && singleMono < 1.05 * dualHardL,
+          "disabling one mic compensates centered pan gain to maintain loudness");
 }
 
 void testDoubleMode()
