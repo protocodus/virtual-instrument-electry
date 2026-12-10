@@ -56,6 +56,19 @@ public:
         const float boost = std::max(1.0f, std::pow(10.0f, decibels / 20.0f));
         limits.silenceFloor *= boost;
         limits.dcLimit *= boost;
+        // With the amp on, silence is due 3 s after the release, not 2: the
+        // rig's hum and hiss stay until 1.5 s after the strings fall quiet
+        // (StratPerformer::prepare: 0.85 s hold, 0.65 s fade; the released
+        // chord takes 0.27 s to fall under their 0.2 mV threshold), and what
+        // the Spring and the Room hold of them then falls about 70 dB a
+        // second. Every control at its maximum drives the amp to the ceiling
+        // with that hum and hiss, so at 2 s the tail was still on its way
+        // down, within 1.5 dB either side of the floor: 3.3.0 passed, 3.4.0,
+        // whose strings take 2 ms longer to fall quiet and reach the amp
+        // 0.5 dB hotter, read 0 to 1.4 dB over it at four of the rates and
+        // block sizes. By 3 s the same tail is 60 dB lower.
+        if (most(ampEnabled) >= 0.5f)
+            limits.releaseSeconds = 3.0;
         // Zero volume or both cabinet microphones disabled with the cabinet active is silent by design.
         const bool cabMayRun = most(cabinetEnabled) >= 0.5f;
         const bool bothMicsOff = minVal(micLeftEnabled) < 0.5f && minVal(micRightEnabled) < 0.5f;
