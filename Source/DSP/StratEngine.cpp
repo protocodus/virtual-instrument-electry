@@ -853,9 +853,9 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         strings[k].leave(body.velocityAt(strings[k].fretPort()), taps, alongTop, includeMiddle);
         if (micRunning)
         {
-            const int points = strings[k].velocities(micTowardPoles.data(), micAlongTop.data(),
+            const int points = strings[k].velocities(mic.towardPolesSlot(s), mic.alongTopSlot(s),
                                                      mic.pointStride(s), StringMic::maxPoints);
-            mic.add(s, micTowardPoles.data(), micAlongTop.data(), points, strings[k].metresPerSample());
+            mic.add(s, points, strings[k].metresPerSample());
         }
         if (wasJoiningOpen && !strings[k].isJoiningOpen())
         {

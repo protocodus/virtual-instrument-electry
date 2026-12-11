@@ -61,6 +61,13 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.6.1 — 2026-12-11 — The String Mic for less CPU
+
+- **String Mic** costs about 40% less at 1x, 30% less at 2x and 25% less at
+  4x (the whole engine, mic on, development machine): its sources are made
+  and sent to the air four samples at a time. The sound is unchanged, sample
+  for sample.
+
 ### 3.6.0 — 2026-12-11 — The String Mic hears the wood, and adds on top
 
 - **String Mic** now also hears the neck and the body: their three measured
@@ -993,8 +1000,9 @@ the declared RPN 0 bend range.
   gives the microphone about 25 dB less than the same chord in open position,
   where it reads as loud as the jack. The broad 130 Hz mode, which would fill
   this in, has no measured shape and does not radiate.
-- **String mic CPU:** It costs about 20% of one development-machine core at
-  1x (3% with it off), and more at 2x and 4x, above the 10% budget (U12). It is
+- **String mic CPU:** With it on, the engine takes about 14% of one
+  development-machine core at 1x (4% with it off), 41% at 2x and 117% at 4x,
+  above the 10% budget (U12): every point of every string is a source. It is
   off by default, and costs nothing at Level 0.
 - **String mic aliasing and droop:** At 44.1 and 48 kHz every rail sample is a
   point, so the high E's line also carries its 21.4 kHz grating lobe; the

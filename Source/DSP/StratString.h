@@ -214,14 +214,27 @@ public:
     {
         const int count = leftLength / stride + 1;
         const int points = count < maxPoints ? count : maxPoints;
-        const int w = write - 1;
-        for (int i = 0; i < points; ++i)
+        // In runs that neither rail index wraps over, so that the loop is
+        // plain strided reads the compiler can unroll and vectorize.
+        int r = (write - 1) & railMask;
+        int l = (write - 1 + leftOffset) & railMask;
+        for (int i = 0; i < points;)
         {
-            const int p = i * stride;
-            const size_t r = static_cast<size_t>((w - p) & railMask);
-            const size_t l = static_cast<size_t>((w + leftOffset + p) & railMask);
-            towardPoles[i] = arrestGain * (poles.right[r] + poles.left[l]);
-            alongTop[i] = arrestGain * (top.right[r] + top.left[l]);
+            // Points before r would pass below 0 or l past the rail's end.
+            const int toEnd = (r < railMask - l ? r : railMask - l) / stride + 1;
+            const int run = points - i < toEnd ? points - i : toEnd;
+            const float* pr = poles.right.data() + r;
+            const float* pl = poles.left.data() + l;
+            const float* tr = top.right.data() + r;
+            const float* tl = top.left.data() + l;
+            for (int j = 0; j < run; ++j)
+            {
+                towardPoles[i + j] = arrestGain * (pr[-j * stride] + pl[j * stride]);
+                alongTop[i + j] = arrestGain * (tr[-j * stride] + tl[j * stride]);
+            }
+            i += run;
+            r = (r - run * stride) & railMask;
+            l = (l + run * stride) & railMask;
         }
         return points;
     }

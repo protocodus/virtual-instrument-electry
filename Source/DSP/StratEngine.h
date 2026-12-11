@@ -224,12 +224,10 @@ private:
     protocodus::dsp::oversampling::KaiserHalfband2xN<16, float, 1> decimator {};
     protocodus::dsp::oversampling::KaiserHalfband2xN<8, float, 1> decimator2 {};
 
-    // The microphone over the strings, its points' velocities this sample,
-    // and its own decimators, made as the jack's so it keeps their latency.
+    // The microphone over the strings, and its own decimators, made as the
+    // jack's so it keeps their latency.
     StringMic mic;
     bool micRunning = false;
-    std::array<float, StringMic::maxPoints> micTowardPoles {};
-    std::array<float, StringMic::maxPoints> micAlongTop {};
     protocodus::dsp::oversampling::KaiserHalfband2xN<16, float, 1> micDecimator {};
     protocodus::dsp::oversampling::KaiserHalfband2xN<8, float, 1> micDecimator2 {};
     void startMic() noexcept;
