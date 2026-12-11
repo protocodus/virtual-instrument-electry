@@ -124,9 +124,17 @@ public:
             return { Reach::Held, "", { { ampEnabled, 1.0f }, { ampMix, 0.5f } } };
         if (name == "Cabinet dry phase")
             return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { cabinetMix, 0.5f } } };
-        // The string mic's phase turns over only the microphone its mix lets in.
+        // The string mic is added on top of the jack, and after the long
+        // phrase the probe's chords sit at frets 14 to 17, where the neck's
+        // measured 190 and 235 Hz modes have their nodes (StratBody): the
+        // wood barely moves and the microphone is 24 dB under the jack. With
+        // the guitar's Volume down the jack is quiet and the microphone,
+        // which the pot does not reach, is heard.
+        if (name == "String mic level")
+            return { Reach::Held, "", { { volume, 0.1f } } };
+        // The string mic's phase turns over only the microphone its level lets in.
         if (name == "String mic phase")
-            return { Reach::Held, "", { { stringMicMix, 0.5f } } };
+            return { Reach::Held, "", { { stringMicMix, 1.0f }, { volume, 0.1f } } };
         if (name == "Mic L enabled" || name == "Mic R enabled")
             return { Reach::Held, "", { { cabinetEnabled, 1.0f }, { micRightType, 2.0f / 5.0f } } };
 
