@@ -41,7 +41,7 @@ public:
         output = find("Output level");
         ampMix = find("Amp mix");
         cabinetMix = find("Cabinet mix");
-        stringMicMix = find("String mic mix");
+        stringMicMix = find("String mic level");
     }
 
     Limits LimitsFor(const Case& c) const override

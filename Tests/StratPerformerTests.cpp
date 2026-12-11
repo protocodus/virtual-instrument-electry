@@ -3779,6 +3779,113 @@ void testDoubleMode()
           "Double mode decorrelates L/R with independent dual takes even on identical settings");
 }
 
+// The string mic adds a dry microphone on top of the rig after the cabinet,
+// which keeps its own level (owner, 2026-12-11): the mic and its inverse
+// average back to the rig alone, bit for bit within float rounding. In
+// Double each guitar's microphone sounds on its own side.
+void testStringMicAdds()
+{
+    for (const bool twin : {false, true})
+    {
+        const auto take = [&](double level, bool invert, std::vector<float>& l, std::vector<float>& r) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.doubleMode = twin;
+            c.amp.on = true;
+            c.outputDecibels = -24.0; // the limiter stays idle, so sums are linear
+            c.micLevel = level;
+            c.micInvert = invert;
+            p->setControls(c);
+            p->reset();
+            p->noteOn(0, 48, 100);
+            p->noteOn(0, 55, 100);
+            l.assign(9600, 0.0f);
+            r.assign(9600, 0.0f);
+            p->render(l.data(), r.data(), 9600);
+        };
+        std::vector<float> l0, r0, la, ra, lb, rb;
+        take(0.0, false, l0, r0);
+        take(1.0, false, la, ra);
+        take(1.0, true, lb, rb);
+        double worst = 0.0, rig = 0.0, micL = 0.0, micR = 0.0, cross = 0.0;
+        for (size_t i = 0; i < l0.size(); ++i)
+        {
+            worst = std::max(worst, std::abs(0.5 * (la[i] + lb[i]) - l0[i]));
+            worst = std::max(worst, std::abs(0.5 * (ra[i] + rb[i]) - r0[i]));
+            rig += static_cast<double>(l0[i]) * l0[i];
+            const double ml = 0.5 * (la[i] - lb[i]), mr = 0.5 * (ra[i] - rb[i]);
+            micL += ml * ml;
+            micR += mr * mr;
+            cross += ml * mr;
+        }
+        const double rigRms = std::sqrt(rig / l0.size());
+        check(worst < 1.0e-5 * (1.0 + rigRms * 1.0e3), twin ? "Double: the string mic leaves the rig as it is"
+                                                           : "the string mic leaves the rig as it is");
+        check(micL > 0.0 && micR > 0.0, "the string mic sounds at full level");
+        const double correlation = cross / std::sqrt(micL * micR);
+        if (twin)
+            check(correlation < 0.99, "Double: each guitar's string mic sounds on its own side");
+        else
+            check(correlation > 0.999999, "one guitar's string mic sounds alike on both sides");
+    }
+}
+
+// Double's two takes never land together: at each note one guitar, drawn at
+// random, starts 1 to 5 ms after the other (StratPerformer::noteOn), and a
+// note shorter than that still sounds on both and lets go of both.
+void testDoubleLateGuitar()
+{
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.doubleMode = true; // amp off: the main guitar on the left, the double on the right
+    p->setControls(c);
+    const auto onset = [](const std::vector<float>& x) {
+        for (size_t i = 0; i < x.size(); ++i)
+            if (std::abs(x[i]) > 1.0e-4f)
+                return static_cast<double>(i);
+        return -1.0;
+    };
+    bool leftLate = false, rightLate = false, inRange = true;
+    for (int k = 0; k < 12; ++k)
+    {
+        p->noteOn(0, 57, 96);
+        std::vector<float> l(4800), r(4800);
+        p->render(l.data(), r.data(), 4800);
+        const double lagMs = (onset(l) - onset(r)) * 1000.0 / rate;
+        leftLate = leftLate || lagMs > 0.0;
+        rightLate = rightLate || lagMs < 0.0;
+        inRange = inRange && std::abs(lagMs) > 0.7 && std::abs(lagMs) < 5.5;
+        p->noteOff(0, 57);
+        std::vector<float> tl(24000), tr(24000);
+        p->render(tl.data(), tr.data(), 24000);
+    }
+    check(inRange, "Double: the late guitar starts 1 to 5 ms after the other");
+    check(leftLate && rightLate, "Double: either guitar may be the late one");
+
+    // A note released before its late guitar has started still sounds on
+    // both sides, then both let go.
+    p->allNotesOff();
+    std::vector<float> l(9600), r(9600);
+    p->render(l.data(), r.data(), 9600);
+    p->noteOn(0, 64, 100);
+    p->render(l.data(), r.data(), 24); // half a millisecond
+    p->noteOff(0, 64);
+    p->render(l.data(), r.data(), 9600);
+    double el = 0.0, er = 0.0;
+    for (size_t i = 0; i < l.size(); ++i)
+    {
+        el += static_cast<double>(l[i]) * l[i];
+        er += static_cast<double>(r[i]) * r[i];
+    }
+    check(el > 0.0 && er > 0.0, "Double: a very short note sounds on both guitars");
+    std::vector<float> tail(48000 * 3), tailR(48000 * 3);
+    p->render(tail.data(), tailR.data(), static_cast<int>(tail.size()));
+    double late = 0.0;
+    for (size_t i = tail.size() - 4800; i < tail.size(); ++i)
+        late = std::max(late, static_cast<double>(std::max(std::abs(tail[i]), std::abs(tailR[i]))));
+    check(late < 1.0e-3, "Double: a very short note lets go of both guitars");
+}
+
 int main()
 {
     testFingerWheel();
@@ -3840,6 +3947,8 @@ int main()
     testArticulationTiming();
     testSpringReverbAndSingleMonoMic();
     testDoubleMode();
+    testStringMicAdds();
+    testDoubleLateGuitar();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

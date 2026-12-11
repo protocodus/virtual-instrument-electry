@@ -6,13 +6,13 @@
 //                      [--strum SECONDS] [--output DB]
 //                      [--amp [--no-cabinet] [--model 0-2] [--channel 0-2]
 //                       [--gain 0-1] [--master 0-1] [--cabinet 0-2]] [--cabinet-only]
-//                      [--mic-mix 0-1] [--oversampling 1|2|4]
+//                      [--mic-level 0-1] [--oversampling 1|2|4]
 //                      [--typical VU --tolerance DB]
 //
 // With --amp the jack goes through the amp at its defaults but for what is
 // asked, and the reading is of both microphones' mean; --no-cabinet reads the
 // amp's direct out instead, and --cabinet-only the jack through the cabinet
-// without the amp. --mic-mix blends in the microphone over the strings, and
+// without the amp. --mic-level adds the microphone over the strings, and
 // at 1 reads it alone.
 //
 // The meter: the Main Mixer's channel meter is a VU meter, RMS with 300 ms
@@ -219,8 +219,8 @@ int main(int argc, char** argv)
             controls.amp.controls.master = value();
         else if (a == "--cabinet")
             controls.amp.cabinet = static_cast<protocodus::dsp::rigs::Cabinet>(static_cast<int>(value()));
-        else if (a == "--mic-mix")
-            controls.micMix = value();
+        else if (a == "--mic-level")
+            controls.micLevel = value();
         else if (a == "--oversampling")
             controls.oversampling = static_cast<int>(value());
         else if (a == "--output")

@@ -32,10 +32,10 @@ struct StratControls
     double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8T Sync, 0.75 = 1/8 Sync)
     int oversampling = 1;         // 1 = 1x (default), 2 = 2x, 4 = 4x
     bool doubleMode = false;      // true: independent dual guitars & opposite cabinets/mics
-    // The microphone over the strings (StringMic): its share of the output,
-    // 0 to 1, the rest the guitar's own sound (the jack, or the amp), and
-    // its polarity.
-    double micMix = 0.0;
+    // The microphone over the strings (StringMic): its level, 0 (off) to 1
+    // (as loud as the jack alone), added on top of the guitar's own sound
+    // (the jack, or the amp after its cabinet), and its polarity.
+    double micLevel = 0.0;
     bool micInvert = false;
 
     bool operator==(const StratControls& o) const noexcept
@@ -47,7 +47,7 @@ struct StratControls
             && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead
             && timingSync == o.timingSync && articulationTiming == o.articulationTiming
             && oversampling == o.oversampling && doubleMode == o.doubleMode
-            && micMix == o.micMix && micInvert == o.micInvert;
+            && micLevel == o.micLevel && micInvert == o.micInvert;
     }
 };
 
@@ -359,26 +359,27 @@ private:
     // micOut, where given, takes the microphone over the strings, pascals.
     void renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut = nullptr) noexcept;
     void syncDoublePartnerState() noexcept;
-    // Mixes each side's microphone into the rig's output by Mic Mix.
-    void mixMic(float* left, float* right, const float* micLeft, const float* micRight, int samples) noexcept;
+    // Adds each side's microphone to the rig's output by its level: in Double,
+    // each guitar's microphone on that guitar's side.
+    void addMic(float* left, float* right, const float* micLeft, const float* micRight, int samples) noexcept;
 
     bool isDoublePartner = false;
     std::unique_ptr<StratPerformer> doublePartner;
     std::array<float, 64> partnerBuf {};
     // The microphone over the strings, this guitar's and the double's, and
     // each held back by the amp's own delay (StratAmp::delaySamples) so it
-    // lines up with what the amp sends. Its mix and polarity glide over
+    // lines up with what the amp sends. Its level and polarity glide over
     // 10 ms, as the amp's mixes do.
     // Pascals to volts on the jack's scale (ours): the microphone alone reads
     // on Reason's meter as the jack alone does at the defaults, -15.5 VU
-    // (ElectryStratLevels --mic-mix 1).
+    // (ElectryStratLevels --mic-level 1).
     static constexpr double micVoltsPerPascal = 89.5;
     static constexpr int micDelaySize = 64;
     std::array<float, 64> micBuf {};
     std::array<float, 64> partnerMicBuf {};
     std::array<std::array<float, micDelaySize>, 2> micDelay {};
     int micDelayHead = 0;
-    double micMixNow = 0.0;
+    double micLevelNow = 0.0;
     double micSignNow = 1.0;
     double micStep = 1.0;
     bool micRan = false;
@@ -468,6 +469,18 @@ private:
     std::array<Midi, maxMidi> delayed {};
     int delayedHead = 0, delayedCount = 0;
     int latency = 0;
+
+    // Double's late guitar (noteOn): how late it plays. An estimate, kept
+    // short so the two guitars still read as one stroke (owner, 2026-12-11:
+    // "very, very slightly").
+    static constexpr double minLateSeconds = 0.001;
+    static constexpr double maxLateSeconds = 0.005;
+    std::uint32_t lateHand = 0x6C8E9CF5u;
+    std::int64_t lateMoment = -1;
+    bool lateIsPartner = false;
+    int lateDraw = 0;
+    int lateSamples = 0; // set by the master for the partner's next noteOn
+    std::array<int, 128> noteLate {};
 
     std::int64_t now = 0;
 };

@@ -671,6 +671,10 @@ void StratPerformer::reset() noexcept
     press = protocodus::dsp::math::Random(pressSeed ^ seedXor);
     fretHand = protocodus::dsp::math::Random(fretHandSeed ^ seedXor);
     playerHand = 0xA511E9B3u ^ seedXor;
+    lateHand = 0x6C8E9CF5u;
+    lateMoment = -1;
+    lateSamples = 0;
+    noteLate.fill(0);
     rigNoiseState = 0x5A17C3E1u ^ seedXor;
     rigHumPhase = 0.0;
     rigFloorEnv = 0.0f;
@@ -685,7 +689,7 @@ void StratPerformer::reset() noexcept
     delayedHead = delayedCount = 0;
     now = 0;
     outputGainCurrent = outputGain;
-    micMixNow = current.micMix;
+    micLevelNow = current.micLevel;
     micSignNow = current.micInvert ? -1.0 : 1.0;
     for (auto& side : micDelay)
         side.fill(0.0f);
@@ -725,7 +729,9 @@ void StratPerformer::syncDoublePartnerState() noexcept
 
 void StratPerformer::setControls(const StratControls& controls) noexcept
 {
-    if (!controls.lookahead)
+    // Turning the lookahead off plays what it held back; a Double late note
+    // waiting without it keeps its time.
+    if (!controls.lookahead && latency > 0)
         while (delayedCount > 0)
         {
             // What was held back plays now, in order.
@@ -752,7 +758,7 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.playerNoise = sanitizeClamped(controls.playerNoise, 0.0, 1.0, 0.5);
     current.outputDecibels = sanitizeClamped(controls.outputDecibels, -24.0, 12.0, 0.0);
     current.articulationTiming = sanitizeClamped(controls.articulationTiming, 0.0, 1.0, 0.5);
-    current.micMix = sanitizeClamped(controls.micMix, 0.0, 1.0, 0.0);
+    current.micLevel = sanitizeClamped(controls.micLevel, 0.0, 1.0, 0.0);
     current.oversampling = controls.oversampling >= 4 ? 4 : (controls.oversampling == 2 ? 2 : 1);
     current.doubleMode = isDoublePartner ? false : (controls.doubleMode || controls.amp.doubleMode);
     current.amp.oversampling = current.oversampling;
@@ -930,10 +936,19 @@ void StratPerformer::applyPalm() noexcept
     }
 }
 
-bool StratPerformer::queue(const Midi& m) noexcept
+bool StratPerformer::queue(const Midi& event) noexcept
 {
-    if (latency == 0)
+    // With nothing held back and no lookahead an event plays now; once a
+    // late note waits (Double's late guitar), what follows waits behind it,
+    // so the order MIDI gave is kept.
+    if (latency == 0 && delayedCount == 0 && event.time <= now)
         return false;
+    Midi m = event;
+    if (delayedCount > 0)
+    {
+        const std::int64_t last = delayed[static_cast<size_t>((delayedHead + delayedCount - 1) % maxMidi)].time;
+        m.time = m.time > last ? m.time : last;
+    }
     if (delayedCount == maxMidi)
     {
         // Full: the oldest plays now rather than be lost.
@@ -974,10 +989,27 @@ void StratPerformer::noteOn(int channel, int note, int velocity, int stringIndex
         noteOff(channel, note);
         return;
     }
+    // Double: two takes never land together. At each moment a note starts,
+    // one of the two guitars, drawn at random, plays its notes a little
+    // later, and each note's release keeps its lag so it lasts as long.
+    int late = lateSamples;
     if (!isDoublePartner && doublePartner && current.doubleMode)
+    {
+        if (now != lateMoment)
+        {
+            lateMoment = now;
+            lateIsPartner = uniformDraw(lateHand) < 0.5;
+            lateDraw = static_cast<int>(math::Lround(
+                (minLateSeconds + (maxLateSeconds - minLateSeconds) * uniformDraw(lateHand)) * sampleRate));
+        }
+        doublePartner->lateSamples = lateIsPartner ? lateDraw : 0;
         doublePartner->noteOn(channel, note, velocity, stringIndex);
+        doublePartner->lateSamples = 0;
+        late = lateIsPartner ? 0 : lateDraw;
+    }
+    noteLate[static_cast<size_t>(note & 127)] = late;
     Midi m;
-    m.time = now + latency;
+    m.time = now + latency + late;
     m.kind = MidiKind::noteOn;
     m.channel = channel & 15;
     m.note = note;
@@ -1066,7 +1098,7 @@ void StratPerformer::noteOff(int channel, int note) noexcept
     if (!isDoublePartner && doublePartner && current.doubleMode)
         doublePartner->noteOff(channel, note);
     Midi m;
-    m.time = now + latency;
+    m.time = now + latency + noteLate[static_cast<size_t>(note & 127)];
     m.kind = MidiKind::noteOff;
     m.channel = channel & 15;
     m.note = note;
@@ -2018,9 +2050,6 @@ void StratPerformer::startStroke() noexcept
     for (int i = 0; i < count; ++i)
         velocity += notes[i].velocity;
     const double travel = effectiveStrumSeconds(current.strumSeconds, velocity / count);
-    const std::int64_t partnerTakeSamples = isDoublePartner
-        ? static_cast<std::int64_t>(math::Lround((0.004 + 0.007 * uniformDraw(playerHand)) * sampleRate))
-        : 0;
 
     std::array<int, 6> stringFor {};
     std::array<bool, 6> held {};
@@ -2108,7 +2137,7 @@ void StratPerformer::startStroke() noexcept
         // A single pick lands at the MIDI frame. On a chord, only the chosen
         // strum speed, the stroke's velocity and the strings crossed offset
         // each pick.
-        e.time = now + math::Lround(crossed * travel * sampleRate) + partnerTakeSamples;
+        e.time = now + math::Lround(crossed * travel * sampleRate);
         e.kind = EventKind::strike;
         e.string = s;
         e.fret = dead ? 0.0 : fret;
@@ -2942,7 +2971,7 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
     };
     // The microphone runs while it is heard or fading out; when it starts
     // again it starts clean.
-    const bool micOn = current.micMix > 0.0 || micMixNow > 0.0;
+    const bool micOn = current.micLevel > 0.0 || micLevelNow > 0.0;
     if (micOn && !micRan)
     {
         for (auto& side : micDelay)
@@ -2966,7 +2995,7 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
             // dry signal's history for its mix to line up with when it wakes.
             amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n);
             if (micOn)
-                mixMic(lPtr, rPtr, micBuf.data(), partnerMicBuf.data(), n);
+                addMic(lPtr, rPtr, micBuf.data(), partnerMicBuf.data(), n);
             for (int i = 0; i < n; ++i)
             {
                 const double g = nextGain();
@@ -3007,23 +3036,23 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
         float* r = right + offset;
         renderRawJack(l, n, current.amp.on, micBuf.data());
         amp.process(l, l, r, n);
-        mixMic(l, r, micBuf.data(), micBuf.data(), n);
+        addMic(l, r, micBuf.data(), micBuf.data(), n);
         limit(l, r, n);
         offset += n;
     }
 }
 
-void StratPerformer::mixMic(float* left, float* right, const float* micLeft, const float* micRight,
+void StratPerformer::addMic(float* left, float* right, const float* micLeft, const float* micRight,
                             int samples) noexcept
 {
-    const double target = current.micMix;
+    const double target = current.micLevel;
     const double sign = current.micInvert ? -1.0 : 1.0;
     const int delay = amp.delaySamples() < micDelaySize ? amp.delaySamples() : micDelaySize - 1;
     for (int i = 0; i < samples; ++i)
     {
-        if (micMixNow != target)
-            micMixNow = micMixNow < target ? math::Min(micMixNow + micStep, target)
-                                           : math::Max(micMixNow - micStep, target);
+        if (micLevelNow != target)
+            micLevelNow = micLevelNow < target ? math::Min(micLevelNow + micStep, target)
+                                           : math::Max(micLevelNow - micStep, target);
         if (micSignNow != sign)
             micSignNow = micSignNow < sign ? math::Min(micSignNow + 2.0 * micStep, sign)
                                            : math::Max(micSignNow - 2.0 * micStep, sign);
@@ -3031,10 +3060,11 @@ void StratPerformer::mixMic(float* left, float* right, const float* micLeft, con
         micDelay[1][static_cast<size_t>(micDelayHead)] = micRight[i];
         const size_t heard = static_cast<size_t>((micDelayHead - delay) & (micDelaySize - 1));
         micDelayHead = (micDelayHead + 1) & (micDelaySize - 1);
-        const double air = micVoltsPerPascal * micSignNow * micMixNow;
-        const double rig = 1.0 - micMixNow;
-        left[i] = static_cast<float>(rig * left[i] + air * micDelay[0][heard]);
-        right[i] = static_cast<float>(rig * right[i] + air * micDelay[1][heard]);
+        // Added on top of the rig, which keeps its own level (owner,
+        // 2026-12-11: a dry microphone added after the cabinet, not a mix).
+        const double air = micVoltsPerPascal * micSignNow * micLevelNow;
+        left[i] = static_cast<float>(left[i] + air * micDelay[0][heard]);
+        right[i] = static_cast<float>(right[i] + air * micDelay[1][heard]);
     }
 }
 

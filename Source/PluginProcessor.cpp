@@ -1387,7 +1387,7 @@ ElectryAudioProcessor::createParameterLayout (const std::atomic<bool>* syncState
 
     // 3.5.0: the microphone over the strings, off by default, so a session
     // from before it sounds as it did.
-    addPercent (stringMicMix, "String mic mix", static_cast<float> (defaults.micMix));
+    addPercent (stringMicMix, "String mic level", static_cast<float> (defaults.micLevel));
     result.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { stringMicPhase, 1 }, "String mic phase", defaults.micInvert));
 
@@ -1807,7 +1807,7 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.ampDryInvert = valueOf (parameterPointers.ampDryPhase) >= 0.5f;
     next.amp.cabBlend = valueOf (parameterPointers.cabinetMix, 0.0f, 1.0f, 1.0f);
     next.amp.cabDryInvert = valueOf (parameterPointers.cabinetDryPhase) >= 0.5f;
-    next.micMix = valueOf (parameterPointers.stringMicMix, 0.0f, 1.0f, 0.0f);
+    next.micLevel = valueOf (parameterPointers.stringMicMix, 0.0f, 1.0f, 0.0f);
     next.micInvert = valueOf (parameterPointers.stringMicPhase) >= 0.5f;
 
     static constexpr std::array<int, 3> kOversamplingFactors { 1, 2, 4 };

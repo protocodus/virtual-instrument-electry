@@ -309,7 +309,7 @@ private:
     ElectryKnob micRightVolKnob { "VOL" };
 
     ElectryKnob roomKnob { "ROOM" };
-    ElectryKnob stringMicKnob { "MIX" };
+    ElectryKnob stringMicKnob { "LEVEL" };
     ElectryTextButton stringMicPhaseButton { juce::CharPointer_UTF8 ("\xc3\x98") };
     ElectryKnob springKnob { "SPRING" };
     ElectryTextButton doubleModeButton { "DOUBLE" };
