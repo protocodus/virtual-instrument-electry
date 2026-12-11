@@ -833,6 +833,13 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
         return;
     }
     body.move();
+    if (micRunning)
+    {
+        std::array<float, StratBody::shapedCount> wood {};
+        for (int m = 0; m < StratBody::shapedCount; ++m)
+            wood[static_cast<size_t>(m)] = body.modeVelocity(m);
+        mic.addWood(wood.data());
+    }
 
     const bool includeMiddle = guitar != StratCircuit::Guitar::tele;
     std::array<float, StratString::tapCount> taps {};

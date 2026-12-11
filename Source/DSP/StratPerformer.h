@@ -372,8 +372,10 @@ private:
     // 10 ms, as the amp's mixes do.
     // Pascals to volts on the jack's scale (ours): the microphone alone reads
     // on Reason's meter as the jack alone does at the defaults, -15.5 VU
-    // (ElectryStratLevels --mic-level 1).
-    static constexpr double micVoltsPerPascal = 89.5;
+    // (ElectryStratLevels --mic-level 1 --mic-alone). The neck and body,
+    // which radiate into it from 3.6.0, made it 29 dB louder than the
+    // strings alone did (89.5 V/Pa before).
+    static constexpr double micVoltsPerPascal = 3.05;
     static constexpr int micDelaySize = 64;
     std::array<float, 64> micBuf {};
     std::array<float, 64> partnerMicBuf {};

@@ -27,7 +27,23 @@ namespace electry
 // Every point of every string is a source carried to the microphone by its
 // own delay, R / c: the supersonic high E (427 m/s) radiates as a line, and
 // the subsonic strings cancel along their length but at their ends, as
-// strings do. The neck and the body do not radiate here (README, Known gaps).
+// strings do.
+//
+// The wood radiates too (addWood), in StratBody's three measured modes: the
+// strings drive them at their frets and feel them back there, and here the
+// neck and the body under the strings push the air as they move. Along the
+// scale every point of the wood moves square to the fretboard at
+// sum_k shape_k(along, 0) w_k (StratBody), and a length dl of it is a line
+// of dipoles as a string is, of moment pi (b^2 + b c) v dl for a cross
+// section of half-width b across the motion and half-depth c along it: the
+// added mass of an elliptic cylinder moving along its c axis, rho pi b^2,
+// with the wood it displaces, pi b c (a circle, b = c = a, gives a string's
+// 2 pi a^2). So the same p as a string's with a^2 = (b^2 + b c) / 2, and no
+// image: the wood is the surface the strings' images stand in for. Left out:
+// the twist across the neck (a quadrupole, unmeasured on the body), the body
+// behind the saddles (no shape measured there), the broad 130 Hz mode (no
+// shape) and the body's finite length (every point radiates as part of an
+// endless line) (README, Known gaps).
 //
 // v' and v'' are backward differences, so the near term lags half a sample
 // and the far term a whole one; the delays are linearly interpolated. With
@@ -68,6 +84,10 @@ public:
     // string a rail sample.
     void add(int string, const float* towardPoles, const float* alongTop, int points,
              double metresPerSample) noexcept;
+    // One sample of the wood: StratBody's shaped modes' velocities
+    // (StratBody::modeVelocity), after its move(); before next().
+    void addWood(const float* modeVelocity) noexcept;
+
     // The sound pressure at the microphone this sample, pascals; call once a
     // sample after every string's add().
     double next() noexcept;
@@ -94,6 +114,7 @@ private:
     static constexpr int entries = 2 * sources;
 
     void design(int string, double metresPerPoint, int points) noexcept;
+    void designWood() noexcept;
     // Sends a string's staged samples to the air, `head` being the ring's
     // place for the block's first sample.
     void scatter(int string, int head) noexcept;
@@ -139,6 +160,14 @@ private:
     std::array<int, stringCount> stride {};
     double lastRing = 0.0;
     bool primedOut = false;
+
+    // The wood, saddle to nut, a point every eightieth of the scale (8 mm).
+    static constexpr int woodPoints = 81;
+    static constexpr int woodModes = StratBody::shapedCount;
+    std::array<std::array<float, woodModes>, woodPoints> woodShape {};
+    std::array<float, woodPoints> woodNear {}, woodFar {}, woodSplit {}, woodLast {};
+    std::array<int, woodPoints> woodSlot {};
+    bool woodPrimed = false;
 };
 
 inline void StringMic::prepare(double stringRate) noexcept
@@ -156,7 +185,83 @@ inline void StringMic::prepare(double stringRate) noexcept
     }
     for (Line& line : lines)
         line.designedPoints = 0;
+    designWood();
     reset();
+}
+
+inline void StringMic::designWood() noexcept
+{
+    constexpr double rho = 1.204, c = 343.2; // air at 20 C (spec)
+    constexpr double scale = StratString::scaleMetres;
+    constexpr double inch = 0.0254;
+    // The neck meets the body at the 16th fret (spec, Fender's neck pocket).
+    const double joint = scale * protocodus::dsp::math::Pow(2.0, -16.0 / 12.0);
+    const double fret21 = scale * protocodus::dsp::math::Pow(2.0, -21.0 / 12.0);
+    const double dl = scale / (woodPoints - 1);
+    for (int p = 0; p < woodPoints; ++p)
+    {
+        const double x = p * dl; // from the saddles
+        double halfWidth, halfDepth, below;
+        if (x < joint)
+        {
+            // The body: 1-3/4 in thick (spec); about 28 cm across under the
+            // strings between the saddles and the neck pocket (estimate,
+            // between the waist and the horns of a Stratocaster's outline);
+            // its middle 9 mm to the guard (StringMic::design), the guard
+            // 2.3 mm (estimate) and half the body under the strings.
+            halfWidth = 0.14;
+            halfDepth = 0.5 * 1.75 * inch;
+            below = 0.009 + 0.0023 + halfDepth;
+        }
+        else
+        {
+            // The neck: 1.650 in wide at the nut and about 2.2 in at the
+            // 21st fret (spec, Fender's American Standard), 22 mm deep with
+            // its fingerboard (estimate, a "C" profile's 0.82 to 0.90 in),
+            // its middle 3 mm (an ordinary action over the frets, estimate)
+            // and half its depth under the strings.
+            const double toNut = (scale - x) / (scale - fret21);
+            halfWidth = 0.5 * (1.650 * inch + (2.2 - 1.650) * inch * toNut);
+            halfDepth = 0.011;
+            below = 0.003 + halfDepth;
+        }
+        const double ends = (p == 0 || p == woodPoints - 1) ? 0.5 : 1.0;
+        const double k = rho * (halfWidth * halfWidth + halfWidth * halfDepth) / 4.0 * dl * ends;
+        const double dx = alongMetres - x, dy = acrossMetres, dz = heightMetres + below;
+        const double r = protocodus::dsp::math::Sqrt(dx * dx + dy * dy + dz * dz);
+        // Square to the fretboard, toward the poles, is down, away from the
+        // microphone, as the strings' (StratString::leave's neck velocity).
+        const double cosZ = -dz / r;
+        double delay = r / c * rate;
+        delay = delay < 1.0 ? 1.0 : delay;
+        const int whole = static_cast<int>(delay);
+        const size_t q = static_cast<size_t>(p);
+        woodSlot[q] = whole;
+        woodSplit[q] = static_cast<float>(delay - whole);
+        woodNear[q] = static_cast<float>(k * cosZ / (r * r));
+        woodFar[q] = static_cast<float>(k * cosZ / (c * r));
+        for (int m = 0; m < woodModes; ++m)
+            woodShape[q][static_cast<size_t>(m)] = static_cast<float>(StratBody::shape(m, x / scale, 0.0));
+    }
+}
+
+inline void StringMic::addWood(const float* modeVelocity) noexcept
+{
+    const float perSecond = static_cast<float>(rate);
+    for (int p = 0; p < woodPoints; ++p)
+    {
+        const size_t q = static_cast<size_t>(p);
+        float v = 0.0f;
+        for (int m = 0; m < woodModes; ++m)
+            v += woodShape[q][static_cast<size_t>(m)] * modeVelocity[m];
+        const float a = woodPrimed ? (v - woodLast[q]) * perSecond : 0.0f;
+        woodLast[q] = v;
+        const float source = woodNear[q] * v + woodFar[q] * a;
+        // next() reads `head` this sample: a delay of d samples lands d on.
+        ring[static_cast<size_t>((head + woodSlot[q]) & ringMask)] += (1.0f - woodSplit[q]) * source;
+        ring[static_cast<size_t>((head + woodSlot[q] + 1) & ringMask)] += woodSplit[q] * source;
+    }
+    woodPrimed = true;
 }
 
 inline void StringMic::reset() noexcept
@@ -166,6 +271,8 @@ inline void StringMic::reset() noexcept
     lane = 0;
     lastRing = 0.0;
     primedOut = false;
+    woodLast.fill(0.0f);
+    woodPrimed = false;
     for (Line& line : lines)
     {
         line.primed = false;

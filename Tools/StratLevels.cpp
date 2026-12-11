@@ -6,14 +6,14 @@
 //                      [--strum SECONDS] [--output DB]
 //                      [--amp [--no-cabinet] [--model 0-2] [--channel 0-2]
 //                       [--gain 0-1] [--master 0-1] [--cabinet 0-2]] [--cabinet-only]
-//                      [--mic-level 0-1] [--oversampling 1|2|4]
+//                      [--mic-level 0-1 [--mic-alone]] [--oversampling 1|2|4]
 //                      [--typical VU --tolerance DB]
 //
 // With --amp the jack goes through the amp at its defaults but for what is
 // asked, and the reading is of both microphones' mean; --no-cabinet reads the
 // amp's direct out instead, and --cabinet-only the jack through the cabinet
-// without the amp. --mic-level adds the microphone over the strings, and
-// at 1 reads it alone.
+// without the amp. --mic-level adds the microphone over the strings; with
+// --mic-alone the reading is of the microphone alone at that level.
 //
 // The meter: the Main Mixer's channel meter is a VU meter, RMS with 300 ms
 // ballistics read against the Big Meter's VU Offset (Reason 13 manual, "The
@@ -103,7 +103,10 @@ struct Reading
     double peakDbfs = -300.0;
 };
 
-Reading play(const electry::StratControls& controls, const std::vector<Event>& events)
+bool micAlone = false;
+
+std::vector<float> perform(const electry::StratControls& controls, const std::vector<Event>& events,
+                           long long& latencyOut)
 {
     const auto slot = static_cast<long long>(slotSeconds * rate);
     const auto hold = static_cast<long long>(holdSeconds * rate);
@@ -132,9 +135,28 @@ Reading play(const electry::StratControls& controls, const std::vector<Event>& e
         performer->render(out.data() + done, n);
         done += n;
     }
+    latencyOut = performer->latencySamples();
+    return out;
+}
+
+Reading play(const electry::StratControls& controls, const std::vector<Event>& events)
+{
+    long long latency = 0;
+    std::vector<float> out = perform(controls, events, latency);
+    if (micAlone)
+    {
+        // The microphone alone: half the difference of it and its inverse
+        // added to the same playing, which the rest cancels from.
+        electry::StratControls inverted = controls;
+        inverted.micInvert = !controls.micInvert;
+        const std::vector<float> other = perform(inverted, events, latency);
+        for (size_t i = 0; i < out.size(); ++i)
+            out[i] = 0.5f * (out[i] - other[i]);
+    }
+    const long long total = static_cast<long long>(out.size()) - block;
+    const auto slot = static_cast<long long>(slotSeconds * rate);
 
     Reading reading;
-    const long long latency = performer->latencySamples();
     const auto window = static_cast<long long>(0.3 * rate);
     double sum = 0.0, peak = 0.0, highest = -300.0;
     for (long long i = 0; i + latency < total; ++i)
@@ -221,6 +243,8 @@ int main(int argc, char** argv)
             controls.amp.cabinet = static_cast<protocodus::dsp::rigs::Cabinet>(static_cast<int>(value()));
         else if (a == "--mic-level")
             controls.micLevel = value();
+        else if (a == "--mic-alone")
+            micAlone = true;
         else if (a == "--oversampling")
             controls.oversampling = static_cast<int>(value());
         else if (a == "--output")

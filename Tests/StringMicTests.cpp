@@ -12,6 +12,7 @@
 // everything else it must get right: the geometry, the delays, the image,
 // the weights and the sum over its points.
 #include "DSP/StringMic.h"
+#include "DSP/StratBody.h"
 
 #include <cmath>
 #include <complex>
@@ -139,6 +140,76 @@ void run(const Case& k)
     std::snprintf(what, sizeof what, "%s: phase within 1 degree of the exact integral", k.name);
     check(std::fabs(degrees) <= 1.0, what);
 }
+// The wood (StringMic::addWood) against the same retarded integral over a
+// line of the neck and body, saddle to nut, each StratBody mode alone in
+// steady motion: the body 1-3/4 in thick and 0.28 m across up to the 16th
+// fret, its middle 9 + 2.3 mm + half its thickness under the strings; the
+// neck 1.650 in wide at the nut and 2.2 in at the 21st fret, 22 mm deep,
+// its middle 3 + 11 mm under them; a cross section moving square to its
+// width as a line of dipoles of moment pi (b^2 + b c) v, no image.
+std::complex<double> exactWood(int mode, double hz, double rate)
+{
+    using C = std::complex<double>;
+    const double w = 2.0 * pi * hz;
+    const double joint = scale * std::pow(2.0, -16.0 / 12.0), fret21 = scale * std::pow(2.0, -21.0 / 12.0);
+    const int intervals = 20000;
+    C sum = 0.0;
+    for (int j = 0; j <= intervals; ++j)
+    {
+        const double x = scale * j / intervals;
+        const bool body = x < joint;
+        const double b = body ? 0.14 : 0.5 * inch * (1.650 + 0.55 * (scale - x) / (scale - fret21));
+        const double cc = body ? 0.5 * 1.75 * inch : 0.011;
+        const double below = body ? 0.009 + 0.0023 + cc : 0.003 + cc;
+        const double dx = micAlong - x, dz = micHeight + below;
+        const double r = std::sqrt(dx * dx + dz * dz);
+        const double cosT = -dz / r;
+        const C near = C(0.0, w) * std::exp(C(0.0, -w / (2.0 * rate))) / (r * r);
+        const C far = -w * w * std::exp(C(0.0, -w / rate)) / (c * r);
+        const double v = electry::StratBody::shape(mode, x / scale, 0.0);
+        sum += (j == 0 || j == intervals ? 0.5 : 1.0)
+            * (rho * (b * b + b * cc) / 4.0 * cosT * v * std::exp(C(0.0, -w * r / c)) * (near + far));
+    }
+    return sum * (scale / intervals);
+}
+
+void runWood(int mode, double hz, double rate)
+{
+    auto mic = std::make_unique<electry::StringMic>();
+    mic->prepare(rate);
+    const double w = 2.0 * pi * hz / rate;
+    const int settle = static_cast<int>(0.05 * rate), total = settle + static_cast<int>(0.2 * rate);
+    double cc = 0.0, ss = 0.0, cs = 0.0, pc = 0.0, ps = 0.0;
+    for (int t = 0; t < total; ++t)
+    {
+        float velocity[electry::StratBody::shapedCount] {};
+        velocity[mode] = static_cast<float>(std::cos(w * t));
+        mic->addWood(velocity);
+        const double pressure = mic->next();
+        if (t < settle)
+            continue;
+        const double co = std::cos(w * t), si = std::sin(w * t);
+        cc += co * co;
+        ss += si * si;
+        cs += co * si;
+        pc += pressure * co;
+        ps += pressure * si;
+    }
+    const double det = cc * ss - cs * cs;
+    const std::complex<double> got {(pc * ss - ps * cs) / det, -(ps * cc - pc * cs) / det};
+    const std::complex<double> want = exactWood(mode, hz, rate);
+    const double db = 20.0 * std::log10(std::abs(got) / std::abs(want));
+    const double degrees = std::arg(got / want) * 180.0 / pi;
+    std::printf("wood mode %d, %4.0f Hz at %.0f kHz      %+.3f dB %+.2f deg (%.3g Pa per m/s)\n", mode, hz,
+                rate / 1000.0, db, degrees, std::abs(want));
+    // 81 points against 20000 intervals: the step from body to neck falls
+    // between two of them (0.15 dB and 0.5 degrees at 432 Hz).
+    char what[160];
+    std::snprintf(what, sizeof what, "wood mode %d at %.0f Hz: level within 0.3 dB of the exact integral", mode, hz);
+    check(std::fabs(db) <= 0.3, what);
+    std::snprintf(what, sizeof what, "wood mode %d at %.0f Hz: phase within 1 degree of the exact integral", mode, hz);
+    check(std::fabs(degrees) <= 1.0, what);
+}
 } // namespace
 
 int main()
@@ -156,6 +227,10 @@ int main()
     };
     for (const Case& k : cases)
         run(k);
+    runWood(0, 190.0, 48000.0);
+    runWood(1, 235.0, 48000.0);
+    runWood(2, 432.0, 48000.0);
+    runWood(2, 2000.0, 96000.0);
     if (failures == 0)
         std::printf("PASS: the microphone hears the exact retarded integral\n");
     return failures == 0 ? 0 : 1;
