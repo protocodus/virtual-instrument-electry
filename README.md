@@ -61,6 +61,12 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.7.1 — 2026-12-12 — Restore switches after automation
+
+- Loading a session now restores each switch to exactly Off or On. Previously,
+  a host that wrote 0.25 to an Off switch could read back 0.25 after restoring
+  a session with that switch Off.
+
 ### 3.7.0 — 2026-12-12 — Bends, string radiation and cabinet microphones
 
 - **String motion.** Large jumps immediately relocate the waveguide split when

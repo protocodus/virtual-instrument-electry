@@ -283,6 +283,30 @@ void testFactoryProgramsAndFormatting()
     checkText (electry::parameters::room, 1.0f, "100%");
 }
 
+void testFractionalToggleRestore()
+{
+    auto processor = std::make_unique<ElectryAudioProcessor>();
+    juce::MemoryBlock state;
+    processor->getStateInformation (state);
+    int toggles = 0;
+    for (auto* parameter : processor->getParameters())
+        if (parameter->isBoolean())
+        {
+            expect (juce::exactlyEqual (parameter->getValue(), parameter->getDefaultValue()),
+                    "unexpected initial switch value for " + parameter->getName (128).toStdString());
+            // The logical state stays the same, but the host float changes.
+            parameter->setValueNotifyingHost (parameter->getDefaultValue() > 0.5f ? 0.75f : 0.25f);
+            ++toggles;
+        }
+
+    expect (toggles == 13, "unexpected number of toggle parameters");
+    processor->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    for (auto* parameter : processor->getParameters())
+        if (parameter->isBoolean())
+            expect (juce::exactlyEqual (parameter->getValue(), parameter->getDefaultValue()),
+                    "fractional toggle survived restore: " + parameter->getName (128).toStdString());
+}
+
 void testStateRoundTripAndMalformedChunks()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
@@ -567,6 +591,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI guiInitialiser;
     testParameterLayoutAndDefaults();
     testFactoryProgramsAndFormatting();
+    testFractionalToggleRestore();
     testStateRoundTripAndMalformedChunks();
     testAudioKeyswitchesAndStratTeleAmp();
     testDecodePitchBendAndMpe();

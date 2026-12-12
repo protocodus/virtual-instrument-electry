@@ -168,6 +168,30 @@ int main (int argc, char** argv)
     expect (std::abs (ampEnabled->getValue()) < 1.0e-6f,
             "VST3 Init preset unexpectedly enabled Amp");
 
+    // A host may automate a switch with a fractional value that maps to
+    // the saved state. Restore into this same instance and read the controller.
+    juce::MemoryBlock initState;
+    plugin->getStateInformation (initState);
+    expect (initState.getSize() > 0, "VST3 returned empty Init state");
+    int twoStateControls = 0;
+    for (auto* parameter : productParameters)
+        if (parameter->getNumSteps() == 2)
+        {
+            expect (juce::exactlyEqual (parameter->getValue(), parameter->getDefaultValue()),
+                    "VST3 Init differs from the default for " + parameter->getName (128).toStdString());
+            parameter->setValueNotifyingHost (parameter->getDefaultValue() > 0.5f ? 0.75f : 0.25f);
+            ++twoStateControls;
+        }
+    expect (twoStateControls == 14, "expected 13 switches and the two-way Guitar choice, got "
+                                    + std::to_string (twoStateControls));
+    flushParameters (*plugin);
+    plugin->setStateInformation (initState.getData(), static_cast<int> (initState.getSize()));
+    for (auto* parameter : productParameters)
+        if (parameter->getNumSteps() == 2)
+            expect (juce::exactlyEqual (parameter->getValue(), parameter->getDefaultValue()),
+                    "VST3 restored a fractional two-state control: " + parameter->getName (128).toStdString());
+    flushParameters (*plugin);
+
     plugin->setCurrentProgram (1);
     flushParameters (*plugin);
     expect (ampEnabled->getValue() > 0.5f,

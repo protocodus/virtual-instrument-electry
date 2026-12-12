@@ -2001,6 +2001,15 @@ void ElectryAudioProcessor::setStateInformation (const void* data, int sizeInByt
             && rawProgram < static_cast<double> (getNumPrograms())
                 ? static_cast<int> (rawProgram) : 0;
         parameters.replaceState (validatedState);
+        // JUCE stores the raw host float for a switch, but replaceState
+        // compares rounded values. Restoring Off over 0.25 would otherwise
+        // report 0.25 back to the host even though the audio is already off.
+        for (auto* parameter : getParameters())
+            if (auto* toggle = dynamic_cast<juce::AudioParameterBool*> (parameter))
+                if (const float restored = toggle->get() ? 1.0f : 0.0f;
+                    ! juce::exactlyEqual (parameter->getValue(), restored))
+                    toggle->setValueNotifyingHost (restored);
+
         currentProgram.store (restoredProgram, std::memory_order_relaxed);
         requestPanic();
         updateHostDisplay (
