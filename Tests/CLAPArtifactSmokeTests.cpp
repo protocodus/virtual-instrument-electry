@@ -1,5 +1,7 @@
 #include <clap/clap.h>
 
+#include "ArtifactParameters.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -228,7 +230,9 @@ void testArtifact (const std::filesystem::path& path)
              "CLAP does not advertise MIDI input");
 
     const auto* params = extension<clap_plugin_params_t> (plugin.get(), CLAP_EXT_PARAMS);
-    require (params->count (plugin.get()) == 53, "CLAP must expose 53 product parameters");
+    using electry::testing::kParameterNames;
+    const auto parameterCount = params->count (plugin.get());
+    require (parameterCount == kParameterNames.size(), "CLAP must expose 53 product parameters");
     std::vector<clap_param_info_t> parameterInfo;
     std::unordered_set<clap_id> parameterIDs;
     clap_param_info_t outputLevel {};
@@ -238,12 +242,15 @@ void testArtifact (const std::filesystem::path& path)
     bool foundCabinet = false;
     bool foundAmpEnabled = false;
     bool foundOversampling = false;
-    for (uint32_t index = 0; index < params->count (plugin.get()); ++index)
+    for (uint32_t index = 0; index < parameterCount; ++index)
     {
         clap_param_info_t info {};
         require (params->get_info (plugin.get(), index, &info), "could not read CLAP parameter info");
         require (info.id != CLAP_INVALID_ID && parameterIDs.insert (info.id).second,
                  "CLAP parameter IDs must be valid and unique");
+        require (std::strcmp (info.name, kParameterNames[index]) == 0,
+                 "CLAP parameter " + std::to_string (index) + " must be " + kParameterNames[index]
+                     + ", got " + info.name);
         parameterInfo.push_back (info);
         if (std::strcmp (info.name, "Output level") == 0)
         {
@@ -340,9 +347,14 @@ void testArtifact (const std::filesystem::path& path)
     State state;
     require (stateExtension->save (plugin.get(), &state.output) && ! state.bytes.empty(),
              "CLAP state save failed");
-    setValue (outputLevel, 0.15);
-    setValue (cabinet, 0.0);
-    setValue (ampEnabled, 0.0);
+    // Move every parameter away from its saved value so a missing restore
+    // cannot pass simply because a control stayed at its initial setting.
+    for (std::size_t index = 0; index < parameterInfo.size(); ++index)
+    {
+        const auto& info = parameterInfo[index];
+        const double midpoint = (info.min_value + info.max_value) * 0.5;
+        setValue (info, savedValues[index] < midpoint ? 1.0 : 0.0);
+    }
     require (stateExtension->load (plugin.get(), &state.input), "CLAP state restore failed");
     host.serviceCallbacks (plugin.get());
     for (std::size_t index = 0; index < parameterInfo.size(); ++index)
@@ -414,7 +426,8 @@ int main (int argc, char** argv)
     {
         require (argc == 2, "usage: ElectryCLAPArtifactSmokeTests <CLAP binary>");
         testArtifact (std::filesystem::absolute (argv[1]));
-        std::cout << "Electry built CLAP artifact smoke test passed (45 parameters, state restore, MIDI audio)\n";
+        std::cout << "Electry built CLAP artifact smoke test passed ("
+                  << electry::testing::kParameterNames.size() << " parameters, state restore, MIDI audio)\n";
         return 0;
     }
     catch (const std::exception& error)

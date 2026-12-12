@@ -1,5 +1,7 @@
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 
+#include "ArtifactParameters.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -43,7 +45,7 @@ void flushParameters (juce::AudioPluginInstance& plugin)
 template <std::size_t Size>
 std::vector<juce::AudioProcessorParameter*> findProductParameters (
     juce::AudioPluginInstance& plugin,
-    const std::array<juce::String, Size>& expectedNames)
+    const std::array<const char*, Size>& expectedNames)
 {
     std::vector<juce::AudioProcessorParameter*> result;
     result.reserve (Size);
@@ -63,15 +65,14 @@ std::vector<juce::AudioProcessorParameter*> findProductParameters (
             }
 
         expect (matches == 1,
-                (matches == 0 ? "missing VST3 parameter: "
-                              : "duplicate VST3 parameter: ")
-                    + expected.toStdString());
+                std::string (matches == 0 ? "missing VST3 parameter: "
+                                          : "duplicate VST3 parameter: ") + expected);
         if (matches == 1)
             result.push_back (match);
     }
 
     expect (result.size() == Size,
-            "VST3 does not expose the exact unique 45-parameter Electry surface");
+            "VST3 does not expose the exact unique 53-parameter Electry surface");
     return result;
 }
 } // namespace
@@ -125,23 +126,9 @@ int main (int argc, char** argv)
                 && plugin->getTotalNumOutputChannels() == 2,
             "instantiated VST3 is not a zero-input, stereo instrument");
 
-    const std::array<juce::String, 45> expectedParameterNames {
-        "Guitar", "S pickup", "T pickup", "Volume",
-        "Tone neck", "Tone middle", "Pick position", "Pick",
-        "Strum", "Release noise", "Player feel", "Timing sync", "Articulation timing",
-        "Finger bend wheel", "Lookahead", "Output level",
-        "Amp enabled", "Cabinet enabled", "Amp model", "Amp channel", "Gain", "Bass",
-        "Middle", "Treble", "Presence", "Master",
-        "Cabinet",
-        "Mic L enabled", "Mic L type", "Mic L position", "Mic L distance", "Mic L angle",
-        "Mic L volume", "Mic L pan", "Mic L phase",
-        "Mic R enabled", "Mic R type", "Mic R position", "Mic R distance", "Mic R angle",
-        "Mic R volume", "Mic R pan", "Mic R phase",
-        "Room", "Oversampling"
-    };
-    const auto productParameters = findProductParameters (*plugin,
-                                                          expectedParameterNames);
-    if (productParameters.size() != expectedParameterNames.size())
+    using electry::testing::kParameterNames;
+    const auto productParameters = findProductParameters (*plugin, kParameterNames);
+    if (productParameters.size() != kParameterNames.size())
         return 1;
     constexpr std::size_t ampEnabledIndex = 16;
     auto* const ampEnabled = productParameters[ampEnabledIndex];
@@ -223,7 +210,7 @@ int main (int argc, char** argv)
     if (restored != nullptr)
     {
         const auto restoredProductParameters = findProductParameters (
-            *restored, expectedParameterNames);
+            *restored, kParameterNames);
         restored->prepareToPlay (48000.0, 256);
         restored->setNonRealtime (true);
         restored->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
@@ -238,14 +225,13 @@ int main (int argc, char** argv)
             {
                 const auto actual = restoredProductParameters[index]->getValue();
                 expect (std::abs (actual - savedValues[index]) < 1.0e-5f,
-                        "Electry parameter "
-                            + expectedParameterNames[index].toStdString()
+                        std::string ("Electry parameter ") + kParameterNames[index]
                             + " did not survive the VST3 state round-trip (expected "
                             + std::to_string (savedValues[index]) + ", got "
                             + std::to_string (actual) + ")");
             }
 
-        if (restoredProductParameters.size() == expectedParameterNames.size())
+        if (restoredProductParameters.size() == kParameterNames.size())
         {
             auto* const restoredAmpEnabled = restoredProductParameters[ampEnabledIndex];
             restoredAmpEnabled->setValueNotifyingHost (0.0f);
@@ -301,6 +287,6 @@ int main (int argc, char** argv)
 
     if (failures == 0)
         std::cout << "Electry built VST3 artifact smoke test passed "
-                     "(45 product parameters; JUCE wrapper parameters excluded)\n";
+                  << "(" << productParameters.size() << " product parameters, JUCE wrapper parameters excluded)\n";
     return failures == 0 ? 0 : 1;
 }

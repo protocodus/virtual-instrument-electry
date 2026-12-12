@@ -1,3 +1,5 @@
+#include "ArtifactParameters.h"
+
 #include <AudioToolbox/AudioToolbox.h>
 
 #include <algorithm>
@@ -8,11 +10,14 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <iostream>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace
 {
+using electry::testing::kParameterNames;
+
 constexpr OSType fourCC(char a, char b, char c, char d)
 {
     return (static_cast<OSType>(static_cast<unsigned char>(a)) << 24U)
@@ -84,17 +89,24 @@ bool setFxEnabled(AudioUnit unit, AudioUnitParameterID id, float value)
         && expectParameterValue(unit, id, value);
 }
 
-bool verifyAmpEnabledContract(AudioUnit unit,
-                              const std::vector<AudioUnitParameterID>& parameterIDs,
-                              AudioUnitParameterID& ampEnabledID)
+struct ParameterEndpoints
+{
+    AudioUnitParameterValue nonDefault;
+    AudioUnitParameterValue opposite;
+    AudioUnitParameterValue defaultValue;
+};
+
+bool verifyParameterContract(AudioUnit unit,
+                             const std::vector<AudioUnitParameterID>& parameterIDs,
+                             AudioUnitParameterID& ampEnabledID,
+                             std::vector<ParameterEndpoints>& endpoints)
 {
     const auto isAutomatable = [](const AudioUnitParameterInfo& info) {
         return (info.flags & kAudioUnitParameterFlag_IsReadable) != 0
             && (info.flags & kAudioUnitParameterFlag_IsWritable) != 0
             && (info.flags & kAudioUnitParameterFlag_NonRealTime) == 0;
     };
-    int matches = 0;
-    int roomMatches = 0;
+    std::set<std::string> missing(kParameterNames.begin(), kParameterNames.end());
     for (std::size_t index = 0; index < parameterIDs.size(); ++index)
     {
         const auto id = parameterIDs[index];
@@ -106,12 +118,25 @@ bool verifyAmpEnabledContract(AudioUnit unit,
             return false;
         const auto name = (info.flags & kAudioUnitParameterFlag_HasCFNameString) != 0
             ? stringFromCFString(info.cfNameString) : std::string(info.name);
-        if ((info.flags & kAudioUnitParameterFlag_HasCFNameString) != 0
+        if ((info.flags & kAudioUnitParameterFlag_CFNameRelease) != 0
             && info.cfNameString != nullptr)
             CFRelease(info.cfNameString);
+        if (missing.erase(name) != 1)
+        {
+            std::cerr << "error: unexpected or duplicate AU parameter '" << name << "'\n";
+            return false;
+        }
+        if (!(info.minValue < info.maxValue) || !(info.defaultValue >= info.minValue)
+            || !(info.defaultValue <= info.maxValue))
+        {
+            std::cerr << "error: invalid AU range or default for " << name << '\n';
+            return false;
+        }
+        const bool closerToMin = info.defaultValue - info.minValue < info.maxValue - info.defaultValue;
+        endpoints.push_back(closerToMin ? ParameterEndpoints { info.maxValue, info.minValue, info.defaultValue }
+                                        : ParameterEndpoints { info.minValue, info.maxValue, info.defaultValue });
         if (name == "Room")
         {
-            ++roomMatches;
             if (std::abs(info.defaultValue - 1.0f) > 1.0e-6f || !isAutomatable(info))
             {
                 std::cerr << "error: AU Room must be automatable with default 1.0\n";
@@ -122,7 +147,6 @@ bool verifyAmpEnabledContract(AudioUnit unit,
         if (name != "Amp enabled")
             continue;
 
-        ++matches;
         ampEnabledID = id;
         if (info.unit != kAudioUnitParameterUnit_Boolean
             || std::abs(info.minValue) > 1.0e-6f
@@ -134,9 +158,9 @@ bool verifyAmpEnabledContract(AudioUnit unit,
             return false;
         }
     }
-    if (matches != 1 || roomMatches != 1)
+    if (!missing.empty())
     {
-        std::cerr << "error: AU must expose exactly one Amp enabled and one Room parameter\n";
+        std::cerr << "error: missing AU parameter '" << *missing.begin() << "'\n";
         return false;
     }
     return expectParameterValue(unit, ampEnabledID, 0.0f);
@@ -159,8 +183,7 @@ bool roundTripFxEnabledOn(AudioUnit unit, AudioUnitParameterID id)
         && expectParameterValue(unit, id, 1.0f);
     if (state != nullptr)
         CFRelease(state);
-    // The complete serialized snapshot below covers the opposite direction:
-    // explicit Off must survive after the live toggle is changed to On.
+    // The two serialized snapshots below exercise both directions too.
     return restored && setFxEnabled(unit, id, 0.0f);
 }
 } // namespace
@@ -275,6 +298,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    constexpr auto expectedBytes = kParameterNames.size() * sizeof(AudioUnitParameterID);
     UInt32 parameterBytes = 0;
     Boolean parameterListWritable = false;
     if (!check(AudioUnitGetPropertyInfo(unit,
@@ -284,9 +308,10 @@ int main(int argc, char** argv)
                                         &parameterBytes,
                                         &parameterListWritable),
                "get AU parameter-list size")
-        || parameterBytes != 47 * sizeof(AudioUnitParameterID))
+        || parameterBytes != expectedBytes)
     {
-        std::cerr << "error: AU does not expose exactly 47 global parameters\n";
+        std::cerr << "error: expected " << kParameterNames.size() << " AU global parameters, got "
+                  << parameterBytes / sizeof(AudioUnitParameterID) << '\n';
         AudioUnitUninitialize(unit);
         AudioComponentInstanceDispose(unit);
         return 1;
@@ -299,15 +324,18 @@ int main(int argc, char** argv)
                                     0,
                                     parameterIDs.data(),
                                     &parameterBytes),
-               "get AU parameter list"))
+               "get AU parameter list")
+        || parameterBytes != expectedBytes)
     {
+        std::cerr << "error: incomplete AU parameter list\n";
         AudioUnitUninitialize(unit);
         AudioComponentInstanceDispose(unit);
         return 1;
     }
 
     AudioUnitParameterID ampEnabledID = 0;
-    if (!verifyAmpEnabledContract(unit, parameterIDs, ampEnabledID)
+    std::vector<ParameterEndpoints> endpoints;
+    if (!verifyParameterContract(unit, parameterIDs, ampEnabledID, endpoints)
         || !roundTripFxEnabledOn(unit, ampEnabledID))
     {
         AudioUnitUninitialize(unit);
@@ -315,7 +343,6 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    std::vector<AudioUnitParameterValue> savedParameterValues(parameterIDs.size());
     CFArrayRef factoryPresets = nullptr;
     UInt32 presetBytes = sizeof(factoryPresets);
     const std::array<const char*, 19> expectedPresetNames {
@@ -367,197 +394,85 @@ int main(int argc, char** argv)
     CFRelease(factoryPresets);
 
     const AUPreset savedPreset { 0, CFSTR("Init (S-Style Neck)") };
-    if (!check(AudioUnitSetProperty(unit,
-                                    kAudioUnitProperty_PresentPreset,
-                                    kAudioUnitScope_Global,
-                                    0,
-                                    &savedPreset,
-                                    sizeof(savedPreset)),
-               "select AU factory default before saving state")
-        || !expectCurrentPreset(unit, 0, expectedPresetNames[0])
-        || !expectParameterValue(unit, ampEnabledID, 0.0f))
-    {
-        AudioUnitUninitialize(unit);
-        AudioComponentInstanceDispose(unit);
-        return 1;
-    }
-
-    for (std::size_t i = 0; i < parameterIDs.size(); ++i)
-    {
-        if (!check(AudioUnitGetParameter(unit,
-                                         parameterIDs[i],
-                                         kAudioUnitScope_Global,
-                                         0,
-                                         &savedParameterValues[i]),
-                   "snapshot AU parameter"))
-        {
-            AudioUnitUninitialize(unit);
-            AudioComponentInstanceDispose(unit);
-            return 1;
-        }
-    }
-
-    CFPropertyListRef state = nullptr;
-    UInt32 stateSize = sizeof(state);
-    if (!check(AudioUnitGetProperty(unit,
-                                    kAudioUnitProperty_ClassInfo,
-                                    kAudioUnitScope_Global,
-                                    0,
-                                    &state,
-                                    &stateSize),
-               "get AU state")
-        || state == nullptr)
-    {
-        AudioUnitUninitialize(unit);
-        AudioComponentInstanceDispose(unit);
-        return 1;
-    }
-
-    CFErrorRef stateError = nullptr;
-    CFDataRef const stateData = CFPropertyListCreateData(kCFAllocatorDefault,
-                                                         state,
-                                                         kCFPropertyListBinaryFormat_v1_0,
-                                                         0,
-                                                         &stateError);
-    const CFIndex serialisedStateBytes = stateData != nullptr ? CFDataGetLength(stateData) : 0;
-    if (stateError != nullptr)
-    {
-        CFRelease(stateError);
-        stateError = nullptr;
-    }
-
-    CFPropertyListRef const restoredState = stateData != nullptr
-        ? CFPropertyListCreateWithData(kCFAllocatorDefault,
-                                       stateData,
-                                       kCFPropertyListImmutable,
-                                       nullptr,
-                                       &stateError)
-        : nullptr;
-    if (stateData == nullptr || serialisedStateBytes <= 0 || restoredState == nullptr)
-    {
-        std::cerr << "error: AU state did not survive property-list serialisation\n";
-        if (stateError != nullptr)
-            CFRelease(stateError);
-        if (restoredState != nullptr)
-            CFRelease(restoredState);
-        if (stateData != nullptr)
-            CFRelease(stateData);
-        CFRelease(state);
-        AudioUnitUninitialize(unit);
-        AudioComponentInstanceDispose(unit);
-        return 1;
-    }
-
-    if (stateError != nullptr)
-        CFRelease(stateError);
-    CFRelease(stateData);
-    CFRelease(state);
-
     const AUPreset changedPreset { 1, CFSTR("S Clean Studio") };
-    if (!check(AudioUnitSetProperty(unit,
-                                    kAudioUnitProperty_PresentPreset,
-                                    kAudioUnitScope_Global,
-                                    0,
-                                    &changedPreset,
-                                    sizeof(changedPreset)),
-               "select a different AU factory preset")
-        || !expectCurrentPreset(unit, 1, expectedPresetNames[1])
-        || !expectParameterValue(unit, ampEnabledID, 1.0f))
-    {
-        CFRelease(restoredState);
-        AudioUnitUninitialize(unit);
-        AudioComponentInstanceDispose(unit);
-        return 1;
-    }
+    const auto selectPreset = [&](const AUPreset& preset) {
+        return check(AudioUnitSetProperty(unit, kAudioUnitProperty_PresentPreset,
+                                          kAudioUnitScope_Global, 0, &preset, sizeof(preset)),
+                     "select AU factory preset")
+            && expectCurrentPreset(unit, preset.presetNumber, expectedPresetNames[static_cast<std::size_t>(preset.presetNumber)])
+            && expectParameterValue(unit, ampEnabledID, preset.presetNumber == 0 ? 0.0f : 1.0f);
+    };
 
-    AudioUnitParameterInfo firstParameterInfo {};
-    UInt32 parameterInfoBytes = sizeof(firstParameterInfo);
-    if (!check(AudioUnitGetProperty(unit,
-                                    kAudioUnitProperty_ParameterInfo,
-                                    kAudioUnitScope_Global,
-                                    parameterIDs.front(),
-                                    &firstParameterInfo,
-                                    &parameterInfoBytes),
-               "get AU parameter range"))
-    {
-        CFRelease(restoredState);
-        AudioUnitUninitialize(unit);
-        AudioComponentInstanceDispose(unit);
-        return 1;
-    }
-
-    const auto originalFirstValue = savedParameterValues.front();
-    const auto changedFirstValue = std::abs(originalFirstValue - firstParameterInfo.minValue)
-                                     > std::abs(originalFirstValue - firstParameterInfo.maxValue)
-                                 ? firstParameterInfo.minValue
-                                 : firstParameterInfo.maxValue;
-    if ((firstParameterInfo.flags & kAudioUnitParameterFlag_HasCFNameString) != 0
-        && firstParameterInfo.cfNameString != nullptr)
-        CFRelease(firstParameterInfo.cfNameString);
-
-    AudioUnitParameterValue observedChangedValue = originalFirstValue;
-    if (std::abs(changedFirstValue - originalFirstValue) <= 1.0e-5f
-        || !check(AudioUnitSetParameter(unit,
-                                        parameterIDs.front(),
-                                        kAudioUnitScope_Global,
-                                        0,
-                                        changedFirstValue,
-                                        0),
-                  "change AU parameter before state restore")
-        || !check(AudioUnitGetParameter(unit,
-                                        parameterIDs.front(),
-                                        kAudioUnitScope_Global,
-                                        0,
-                                        &observedChangedValue),
-                  "verify changed AU parameter")
-        || std::abs(observedChangedValue - originalFirstValue) <= 1.0e-5f)
-    {
-        std::cerr << "error: AU parameter mutation was not observable\n";
-        CFRelease(restoredState);
-        AudioUnitUninitialize(unit);
-        AudioComponentInstanceDispose(unit);
-        return 1;
-    }
-
-    if (!check(AudioUnitSetProperty(unit,
-                                    kAudioUnitProperty_ClassInfo,
-                                    kAudioUnitScope_Global,
-                                    0,
-                                    &restoredState,
-                                    sizeof(restoredState)),
-               "restore serialised AU state"))
-    {
-        CFRelease(restoredState);
-        AudioUnitUninitialize(unit);
-        AudioComponentInstanceDispose(unit);
-        return 1;
-    }
-    CFRelease(restoredState);
-
-    if (!expectCurrentPreset(unit, 0, expectedPresetNames[0]))
-    {
-        AudioUnitUninitialize(unit);
-        AudioComponentInstanceDispose(unit);
-        return 1;
-    }
-
-    for (std::size_t i = 0; i < parameterIDs.size(); ++i)
-    {
-        AudioUnitParameterValue restoredValue = 0.0f;
-        const float tolerance = 1.0e-5f * std::max(1.0f, std::abs(savedParameterValues[i]));
-        if (!check(AudioUnitGetParameter(unit,
-                                         parameterIDs[i],
-                                         kAudioUnitScope_Global,
-                                         0,
-                                         &restoredValue),
-                   "verify restored AU parameter")
-            || std::abs(restoredValue - savedParameterValues[i]) > tolerance)
+    using Values = AudioUnitParameterValue ParameterEndpoints::*;
+    const auto checkValues = [&](Values values) {
+        for (std::size_t i = 0; i < parameterIDs.size(); ++i)
         {
-            std::cerr << "error: serialised AU state did not restore all 45 parameters\n";
-            AudioUnitUninitialize(unit);
-            AudioComponentInstanceDispose(unit);
-            return 1;
+            const auto expected = endpoints[i].*values;
+            AudioUnitParameterValue observed = 0.0f;
+            if (!check(AudioUnitGetParameter(unit, parameterIDs[i], kAudioUnitScope_Global, 0, &observed),
+                       "read AU parameter")
+                || !std::isfinite(observed)
+                || std::abs(observed - expected) > 1.0e-5f * std::max(1.0f, std::abs(expected)))
+            {
+                std::cerr << "error: AU parameter " << parameterIDs[i] << " expected " << expected
+                          << ", got " << observed << '\n';
+                return false;
+            }
         }
+        return true;
+    };
+    const auto setValues = [&](Values values) {
+        for (std::size_t i = 0; i < parameterIDs.size(); ++i)
+            if (!check(AudioUnitSetParameter(unit, parameterIDs[i], kAudioUnitScope_Global,
+                                             0, endpoints[i].*values, 0),
+                       "set AU parameter"))
+                return false;
+        return checkValues(values);
+    };
+
+    // Exercise both directions. A missing entry can fall back to the
+    // default, or keep the current value. Neither should pass the pair.
+    CFIndex serialisedStateBytes = 0;
+    const auto roundTrip = [&](bool defaults) {
+        const auto saved = defaults ? &ParameterEndpoints::defaultValue : &ParameterEndpoints::nonDefault;
+        const auto changed = defaults ? &ParameterEndpoints::nonDefault : &ParameterEndpoints::opposite;
+        if (!selectPreset(savedPreset) || !(defaults ? checkValues(saved) : setValues(saved)))
+            return false;
+
+        CFPropertyListRef state = nullptr;
+        UInt32 stateSize = sizeof(state);
+        if (!check(AudioUnitGetProperty(unit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global,
+                                         0, &state, &stateSize), "get AU state") || state == nullptr)
+            return false;
+        CFDataRef const data = CFPropertyListCreateData(kCFAllocatorDefault, state,
+                                                        kCFPropertyListBinaryFormat_v1_0, 0, nullptr);
+        CFRelease(state);
+        if (data == nullptr)
+            return false;
+        serialisedStateBytes = CFDataGetLength(data);
+        CFPropertyListRef const restored = CFPropertyListCreateWithData(
+            kCFAllocatorDefault, data, kCFPropertyListImmutable, nullptr, nullptr);
+        CFRelease(data);
+        if (restored == nullptr)
+        {
+            std::cerr << "error: AU state did not survive property-list serialisation\n";
+            return false;
+        }
+        const bool ok = serialisedStateBytes > 0
+            && selectPreset(changedPreset) && setValues(changed)
+            && check(AudioUnitSetProperty(unit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global,
+                                          0, &restored, sizeof(restored)), "restore serialised AU state")
+            && expectCurrentPreset(unit, 0, expectedPresetNames[0]) && checkValues(saved);
+        CFRelease(restored);
+        return ok;
+    };
+
+    // The state probe deliberately turned the guitar's volume down.
+    if (!roundTrip(true) || !roundTrip(false) || !selectPreset(changedPreset))
+    {
+        AudioUnitUninitialize(unit);
+        AudioComponentInstanceDispose(unit);
+        return 1;
     }
 
     const bool nonInterleaved = (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
