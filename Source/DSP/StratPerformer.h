@@ -189,6 +189,9 @@ public:
     // The note a string is playing, or -1.
     int stringNote(int stringIndex) const noexcept;
     int stringFret(int stringIndex) const noexcept;
+    // Before changing the string clock, also check both hands' queued
+    // attacks, the other guitar in Double and any ringing strings.
+    bool hasActiveNotes() const noexcept;
 
 private:
     struct StringState

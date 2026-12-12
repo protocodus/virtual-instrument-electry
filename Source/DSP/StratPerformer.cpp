@@ -894,6 +894,28 @@ void StratPerformer::setMasterTune(double cents) noexcept
         doublePartner->setMasterTune(cents);
 }
 
+bool StratPerformer::hasActiveNotes() const noexcept
+{
+    const auto active = [](const StratPerformer& p) noexcept {
+        if (p.pendingCount != 0 || p.eventCount != 0)
+            return true;
+        for (int s = 0; s < StratEngine::stringCount; ++s)
+            if (p.stringNote(s) >= 0 || (p.guitar && p.guitar->isSounding(s)))
+                return true;
+        // A short note may be entirely inside lookahead. Ignore controller
+        // traffic so a moving wheel alone cannot keep the guitar busy.
+        for (int i = 0; i < p.delayedCount; ++i)
+        {
+            const auto& m = p.delayed[static_cast<size_t>((p.delayedHead + i) % maxMidi)];
+            // The keyswitch enabling a high harmonic may itself be queued.
+            if (m.kind == MidiKind::noteOn && m.note >= lowestNote && m.note <= highestHarmonic)
+                return true;
+        }
+        return false;
+    };
+    return active(*this) || (current.doubleMode && doublePartner && active(*doublePartner));
+}
+
 int StratPerformer::stringNote(int s) const noexcept
 {
     return s >= 0 && s < StratEngine::stringCount ? strings[static_cast<size_t>(s)].note : -1;
@@ -1187,6 +1209,10 @@ void StratPerformer::stopRub(int s) noexcept
 void StratPerformer::release(int s) noexcept
 {
     StringState& st = strings[static_cast<size_t>(s)];
+    // A soft, synced strum can take 5 x 120 ms to reach the last
+    // string. If the hand has already let the shape go, the pick must
+    // not start a new note there with no owner to release it.
+    cancelEvents(s, EventKind::strike);
     cancelEvents(s, EventKind::liftTouch);
     cancelEvents(s, EventKind::leaveString);
     // Fretted releases drop the fingertip beside the fret; open-string releases

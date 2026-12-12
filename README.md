@@ -61,6 +61,12 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.7.3 — 2026-12-12 — Short chords at slow strum speeds
+
+Letting a chord go now cancels the strokes that have yet to reach a
+string. A slow sweep could play a high string after the hand had already
+lifted and leave it ringing. The sustain pedal still holds the shape.
+
 ### 3.7.2 — 2026-12-12 — Low strings, slides and cabinet switching
 
 - Low notes ring longer. Open strings have been tuned again at a normal pick stroke. Reversing a slide before it finishes now lands on the correct fret.

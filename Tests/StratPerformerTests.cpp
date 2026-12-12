@@ -359,6 +359,51 @@ void testFingerKey()
           "the fingers pluck alike whatever stroke is latched");
 }
 
+void testReleasedChordCancelsLatePick()
+{
+    for (bool pedal : {false, true})
+    {
+        auto p = makePerformer();
+        electry::StratControls c;
+        c.strumSeconds = 0.040;
+        c.timingSync = true;
+        c.articulationTiming = 1.0;
+        p->setTempoBpm(40.0);
+        p->setControls(c);
+        p->sustain(pedal);
+        p->noteOn(0, 40, 34, 0);
+        p->noteOn(0, 64, 34, 5);
+        check(p->hasActiveNotes(), "a pending chord counts before the first render");
+        render(*p, 0.030);
+        p->noteOff(0, 40);
+        p->noteOff(0, 64);
+        render(*p, 0.250);
+        // Here the chord grace period has expired. Only a pedal can
+        // keep the high E under the hand for its pick at 600 ms.
+        check(p->stringNote(5) == (pedal ? 64 : -1), "only the pedal retains the late string");
+        const auto tail = render(*p, 0.550);
+        const double late = energy(tail, 0.36, 0.15);
+        check(pedal ? late > 1.0 : late < 0.01,
+              "an unplayed string sounds only while the chord still belongs to the hand");
+    }
+    auto p = makePerformer();
+    electry::StratControls c;
+    c.lookahead = c.doubleMode = true;
+    p->setControls(c);
+    p->pitchBend(0, 0.1);
+    check(!p->hasActiveNotes(), "a waiting pitch wheel message alone is idle");
+    p->noteOn(0, 64, 96);
+    p->noteOff(0, 64);
+    check(p->hasActiveNotes(), "a released key still in lookahead counts in Double");
+    p->reset();
+    check(!p->hasActiveNotes(), "reset clears the playing state of both guitars");
+    p->setControls(c);
+    p->noteOn(0, StratPerformer::firstArticulationKey
+                     + static_cast<int>(StratPerformer::Articulation::harmonic), 100);
+    p->noteOn(0, StratPerformer::highestHarmonic, 90);
+    check(p->hasActiveNotes(), "the keyswitch making a queued harmonic playable can also be queued");
+}
+
 void testNewNoteOwnsAQueuedString()
 {
     struct Case { int string, before, note; };
@@ -4113,6 +4158,7 @@ int main()
     testPickTiming();
     testStrokeKeys();
     testNewNoteOwnsAQueuedString();
+    testReleasedChordCancelsLatePick();
     testFirstUpstrokePickPosition();
     testGestureBoundsAtEveryHostRate();
     testFingerKey();
