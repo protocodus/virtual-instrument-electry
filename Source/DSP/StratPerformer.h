@@ -325,6 +325,7 @@ private:
     void playNoteOn(int channel, int note, int velocity, int stringIndex) noexcept;
     void playNoteOff(int channel, int note) noexcept;
     void playPitchBend(int channel, double position) noexcept;
+    double armPosition() const noexcept;
     void playSustain(bool down) noexcept;
     void prepareNotes(std::int64_t due) noexcept;
     void unprepare() noexcept;

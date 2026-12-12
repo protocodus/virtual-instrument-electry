@@ -735,14 +735,28 @@ void StratPerformer::syncDoublePartnerState() noexcept
     doublePartner->wheelTarget = wheelTarget;
     doublePartner->vibratoDepth = vibratoDepth;
     doublePartner->vibratoTarget = vibratoTarget;
+    doublePartner->channelBend = channelBend;
     doublePartner->mainWheelPosition = mainWheelPosition;
     doublePartner->armNow = armNow;
     doublePartner->armFrom = armFrom;
     doublePartner->armTo = armTo;
-    doublePartner->armStart = 0;
-    doublePartner->armLength = 0;
+    doublePartner->armStart = armStart;
+    doublePartner->armLength = armLength;
+    doublePartner->lastArmMessage = lastArmMessage;
     doublePartner->guitar->setArm(armNow);
     doublePartner->applyPalm();
+
+    // The new take starts with the next note. Keep the controls and
+    // keyswitches still in flight: missing a queued pedal-up, for example,
+    // would leave every subsequent note held on the right. reset() emptied
+    // the partner's queue, which has the same capacity as this one.
+    for (int i = 0; i < delayedCount; ++i)
+    {
+        const auto& m = delayed[static_cast<size_t>((delayedHead + i) % maxMidi)];
+        if ((m.kind == MidiKind::noteOn || m.kind == MidiKind::noteOff) && m.note >= lowestNote)
+            continue;
+        doublePartner->delayed[static_cast<size_t>(doublePartner->delayedCount++)] = m;
+    }
 }
 
 void StratPerformer::setControls(const StratControls& controls) noexcept
@@ -819,8 +833,6 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     {
         if (current.doubleMode)
         {
-            if (!prevDouble)
-                syncDoublePartnerState();
             StratControls partner = current;
             partner.pickMetres = (current.pickMetres <= 0.239) ? current.pickMetres + 0.011 : current.pickMetres - 0.011;
             partner.circuit.toneNeck *= 0.96;
@@ -831,6 +843,8 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
             partner.amp.doubleMode = false;
             partner.doubleMode = false;
             doublePartner->setControls(partner);
+            if (!prevDouble)
+                syncDoublePartnerState();
         }
         else if (prevDouble)
         {
@@ -1406,6 +1420,15 @@ void StratPerformer::pitchBend(int channel, double position) noexcept
         playPitchBend(channel, position);
 }
 
+double StratPerformer::armPosition() const noexcept
+{
+    const auto elapsed = now - armStart;
+    if (elapsed >= armLength)
+        return armTo;
+    const double u = static_cast<double>(elapsed) / static_cast<double>(armLength);
+    return armFrom + (armTo - armFrom) * u;
+}
+
 void StratPerformer::playPitchBend(int channel, double position) noexcept
 {
     channel &= 15;
@@ -1428,7 +1451,10 @@ void StratPerformer::playPitchBend(int channel, double position) noexcept
         const bool streaming = lastArmMessage >= 0 && interval > 0
             && interval <= static_cast<std::int64_t>(armStreamSeconds * sampleRate);
         lastArmMessage = now;
-        armFrom = armNow;
+        // Sample the previous glide at the message itself. armNow is
+        // only updated every 32 samples: a message before every update
+        // could otherwise restart the glide from the same point forever.
+        armFrom = armPosition();
         armTo = position;
         armStart = now;
         armLength = streaming ? interval : 0;
@@ -1496,6 +1522,11 @@ void StratPerformer::allNotesOff() noexcept
     pendingCount = 0;
     eventCount = 0;
     delayedHead = delayedCount = 0;
+    // Let the tails die naturally, but start a new phrase. Neither a
+    // ringing line nor a resting finger can lead into the next note.
+    chordStart = -1000000;
+    chordStrings = 0;
+    orderCounter = 0;
     pedal = false;
     damping = false;
     solo = 0;
@@ -1503,13 +1534,15 @@ void StratPerformer::allNotesOff() noexcept
     {
         StringState& st = strings[static_cast<size_t>(s)];
         st.prepared = -1;
-        if (st.note >= 0)
+        st.order = 0;
+        // The lookahead hand may already have pressed a string that
+        // the pick has not reached. Lift that finger as in unprepare().
+        if (st.note >= 0 || st.fretted)
             release(s);
         else
         {
             stopRub(s);
-            if (!st.fretted)
-                guitar->setFret(s, 0.0); // a lift under way, its end dropped above
+            guitar->setFret(s, 0.0); // a lift under way, its end dropped above
         }
     }
 }
@@ -1623,6 +1656,7 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
     stopRub(s);
     if (!damping)
         liftRestingHand();
+    st.chord = false; // this single line releases at key-up, even after a chord
     st.strumHeld = false;
     st.released = false;
     st.handResting = false;
@@ -2730,9 +2764,8 @@ void StratPerformer::controlUpdate() noexcept
         vibratoDepth = protocodus::dsp::control::SettlingGlide(vibratoDepth, vibratoTarget, 0.35, 1e-4);
     if (armLength > 0)
     {
-        const double u = static_cast<double>(now - armStart) / static_cast<double>(armLength);
-        armNow = u >= 1.0 ? armTo : armFrom + (armTo - armFrom) * u;
-        if (u >= 1.0)
+        armNow = armPosition();
+        if (now - armStart >= armLength)
             armLength = 0;
         guitar->setArm(armNow);
     }
@@ -2770,16 +2803,6 @@ void StratPerformer::controlUpdate() noexcept
             {
                 st.fret = st.slideTo;
                 st.slide = false;
-                if (st.slideTo <= 0.0)
-                {
-                    st.fretted = false;
-                    if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
-                    {
-                        st.bend = 1.0;
-                        st.wheelPull = st.wheelMotion = 0.0;
-                        guitar->setBend(s, 1.0);
-                    }
-                }
             }
             else
                 st.fret = st.slideFrom + (st.slideTo - st.slideFrom) * u * u * (3.0 - 2.0 * u);
@@ -2794,7 +2817,16 @@ void StratPerformer::controlUpdate() noexcept
                 }
                 else
                 {
+                    // The string sounds open as soon as the finger clears
+                    // the first fret, before the slide finishes. It cannot
+                    // carry the finger's bend or vibrato past that point.
                     st.fretted = false;
+                    if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
+                    {
+                        st.bend = 1.0;
+                        st.wheelPull = st.wheelMotion = 0.0;
+                        guitar->setBend(s, 1.0);
+                    }
                     guitar->setFret(s, nextFret);
                 }
             }

@@ -1349,6 +1349,30 @@ void testArmAndBends()
     q->pitchBend(0, 0.0);
     render(*q, 0.001);
     check(q->engine().bridge().angle() == 0.0, "a message after a pause is a jump");
+
+    // Let the next message arrive exactly when the previous glide is due
+    // to finish. Even a stream faster than the string control clock must
+    // reach that endpoint, with and without the delayed MIDI queue.
+    for (bool ahead : {false, true})
+        for (int step : {8, 32, 64})
+        {
+            auto d = makePerformer();
+            auto c = d->controls();
+            c.lookahead = ahead;
+            d->setControls(c);
+            d->noteOn(0, 69, 90, 5);
+            constexpr int delay = static_cast<int>(StratPerformer::lookaheadSeconds * rate);
+            std::array<float, delay + 1> out {};
+            for (int i = 0; i < 96; ++i)
+            {
+                d->pitchBend(0, -0.5 * i / 95.0);
+                d->render(out.data(), step);
+            }
+            d->pitchBend(0, -0.6);
+            d->render(out.data(), ahead ? delay + 1 : 1);
+            check(std::abs(d->engine().bridge().angle() - angleAt(-0.5)) < 1e-12,
+                  "dense wheel messages advance the arm even when they coincide with every control tick");
+        }
 }
 
 // The frequency the windowed spectrum peaks at within `span` of a guess.
@@ -2381,6 +2405,60 @@ void testResetForgetsHeldKeys()
     check(p->soloStrings() == 0, "all notes off lets go of a held solo key");
 }
 
+void testAllNotesOffEndsThePhrase()
+{
+    const auto firstNote = [](int key, double gap) {
+        auto p = makePerformer();
+        p->noteOn(0, key, 100);
+        p->noteOn(0, 43, 95, 0);
+        render(*p, 0.1);
+        p->allNotesOff();
+        render(*p, gap);
+        p->noteOn(0, 46, 95, 0);
+        return render(*p, 0.1);
+    };
+    for (double gap : {0.0, 0.05})
+    {
+        const auto picked = firstNote(24, gap);
+        check(firstNote(26, gap) == picked, "legato cannot continue a line across all notes off");
+        check(firstNote(27, gap) == picked, "a slide cannot continue a line across all notes off");
+    }
+
+    // The new chord window starts at 20 ms, even though its first key
+    // lies within the old 30 ms window and its second lies outside it.
+    for (bool chord : {false, true})
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 43, 95, 0);
+        render(*p, 0.02);
+        p->allNotesOff();
+        p->noteOn(0, 59, 95, 4);
+        render(*p, 0.02);
+        if (chord)
+            p->noteOn(0, 64, 95, 5);
+        render(*p, 0.04);
+        p->noteOff(0, 59);
+        check(p->stringNote(4) == (chord ? 59 : -1),
+              "only a new chord gets strum grace after all notes off");
+    }
+
+    // Lookahead has already pressed the third fret, but no key owns
+    // that string until the pick arrives at 50 ms.
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.lookahead = true;
+    p->setControls(c);
+    const double open = p->engine().fundamentalHz(0);
+    p->noteOn(0, 43, 95, 0);
+    render(*p, 0.02);
+    check(p->stringNote(0) == -1 && p->engine().fundamentalHz(0) > 95.0,
+          "the hand presses G before the pick arrives");
+    p->allNotesOff();
+    const auto tail = render(*p, 0.3);
+    check(std::abs(p->engine().fundamentalHz(0) - open) < 0.01 && energy(tail, 0.2, 0.09) < 1e-4,
+          "all notes off releases a prepared fret and damps its landing");
+}
+
 // The frequency in `x` that answers strongest within 120 cents of `wanted`,
 // in cents from it, read over 0.1 to 0.4 s.
 double centsFrom(const std::vector<float>& x, double fs, double wanted)
@@ -2611,6 +2689,42 @@ void testOpenPullOffAndBentLegato()
         render(*p, 0.08);
         check(p->stringFret(0) == 0 && p->engine().bridge().bendRatio(0) == 1.0,
               "sliding down to an open string leaves it unfretted");
+    }
+
+    // On the way down, the finger clears the first fret before its
+    // travel ends. Look at that first open pitch, both for a ringing
+    // string with vibrato and a picked slide with the finger wheel held.
+    for (bool picked : {false, true})
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.fingerBendWheel = true;
+        c.articulationTiming = 1.0;
+        p->setControls(c);
+        p->noteOn(0, 27, 100);
+        p->noteOn(0, 67, 96, 5);
+        render(*p, 0.2);
+        if (picked)
+        {
+            p->noteOff(0, 67);
+            render(*p, 0.08);
+            p->pitchBend(0, 1.0);
+        }
+        else
+            p->channelPressure(1.0);
+        p->noteOn(0, 64, 96, 5);
+        bool bent = false;
+        std::array<float, StratEngine::controlPeriod> out {};
+        for (int i = 0; i < 480; ++i)
+        {
+            p->render(out.data(), StratEngine::controlPeriod);
+            if (p->stringFret(5) == 0)
+                break;
+            bent = bent || p->engine().bridge().bendRatio(5) > 1.001;
+        }
+        check(bent && p->stringFret(5) == 0 && p->engine().bridge().bendRatio(5) == 1.0
+                  && std::abs(p->engine().fundamentalHz(5) - tunedHz(5)) < 0.01,
+              "the first open pitch of a descending slide is free of finger bend and vibrato");
     }
 }
 
@@ -3114,7 +3228,9 @@ void testPerformerStateFixes()
               "damping an extended low key restores open string 0 tuning");
     }
 
-    // Legato during the strum grace window cancels pending letGo so the new held note stays alive.
+    // A single continuation in the chord's grace window takes over its
+    // string. It survives the old letGo and stops at its own key-up.
+    for (int key : {26, 27})
     {
         auto p = makePerformer();
         p->noteOn(0, 40, 77);
@@ -3125,10 +3241,14 @@ void testPerformerStateFixes()
         p->noteOff(0, 47);
         p->noteOff(0, 52);
         render(*p, 0.05);
-        p->noteOn(0, 26, 100); // Legato
+        p->noteOn(0, key, 100);
         p->noteOn(0, 54, 77);
-        render(*p, 0.2);
+        const auto line = render(*p, 0.2);
         check(p->stringNote(2) == 54, "legato inside a chord grace window cancels pending letGo");
+        p->noteOff(0, 54);
+        const auto tail = render(*p, 0.1);
+        check(p->stringNote(2) == -1 && energy(tail, 0.06, 0.04) < 0.01 * energy(line, 0.16, 0.04),
+              "a single hammer-on or slide inherits no strum grace from the previous chord");
     }
 
     // Pending leaveString from a prior release must not un-fret a queued chord string.
@@ -3956,6 +4076,49 @@ void testSpringReverbAndSingleMonoMic()
           "disabling one mic compensates centered pan gain to maintain loudness");
 }
 
+void testDoubleJoinsGesture()
+{
+    // Turn Double on during an arm movement, or while the wheel and
+    // releases of Damp and sustain are still in the lookahead queue.
+    for (bool ahead : {false, true})
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = ahead;
+        p->setControls(c);
+        if (ahead)
+        {
+            p->noteOn(0, StratPerformer::dampKey, 90);
+            p->sustain(true);
+            render(*p, 0.06);
+            p->noteOff(0, StratPerformer::dampKey);
+            p->sustain(false);
+        }
+        else
+        {
+            p->pitchBend(0, 0.0);
+            render(*p, 0.05);
+        }
+        p->pitchBend(0, -0.5);
+        render(*p, 0.01);
+        c.doubleMode = true;
+        p->setControls(c);
+        p->noteOn(0, 69, 87, 5);
+        std::vector<float> l(14400), r(14400);
+        p->render(l.data(), r.data(), 14400);
+        const double target = p->engine().fundamentalHz(5);
+        const double ringing = energy(r, 0.18, 0.10);
+        check(ringing > 0.1 * energy(l, 0.18, 0.10),
+              "Double follows the release of the damping hand waiting in lookahead");
+        check(level(r, 0.12, 0.16, target) > level(r, 0.12, 0.16, 440.0) + 18.0,
+              "Double finishes the same arm movement as the main guitar");
+        p->noteOff(0, 69);
+        p->render(l.data(), r.data(), 14400);
+        check(energy(r, 0.18, 0.10) < 0.001 * ringing,
+              "Double follows pedal-up even when it joined before that message played");
+    }
+}
+
 void testDoubleMode()
 {
     // Single mode bypassed jack is bit-exact mono.
@@ -4188,6 +4351,7 @@ int main()
     testSoloStrings();
     testResetRestoresOpenStrings();
     testResetForgetsHeldKeys();
+    testAllNotesOffEndsThePhrase();
     testPlayableKeys();
     testMasterTune();
     testGestureKeys();
@@ -4228,6 +4392,7 @@ int main()
     testRenderNullAndEmptyGuards();
     testArticulationTiming();
     testSpringReverbAndSingleMonoMic();
+    testDoubleJoinsGesture();
     testDoubleMode();
     testStringMicAdds();
     testStringMicFollowsAmpDelay();

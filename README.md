@@ -61,6 +61,18 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.7.4 — 2026-12-12 — Bends, doubled parts and open strings
+
+Fast pitch automation now moves the tremolo arm even between control
+updates. Turning on Double during a bend keeps the two guitars together
+and carries over queued pedal and damping changes. Slides onto an open
+string release the bend at the nut. A single note after a chord releases
+when the player lifts the finger.
+
+Stopping a phrase clears any prepared fret and the preceding chord.
+Moving a cabinet microphone or changing capsules during a note now
+crossfades the sound. Reversing an amp switch mid-fade is smoother.
+
 ### 3.7.3 — 2026-12-12 — Short chords at slow strum speeds
 
 Letting a chord go now cancels the strokes that have yet to reach a
@@ -943,7 +955,7 @@ the declared RPN 0 bend range.
   and cable/amp load in a matrix-exponential linear-ramp state-space step
   (`ProtocodusDSP::circuits::StateSpaceCircuit<9, 3, 1>`).
 - **Amp, cabinet, mics and room** use `protocodus::dsp::rigs::AmpStage`
-  from ProtocodusDSP 0.35.1. `StratAmp` selects the rig and oversampling,
+  from ProtocodusDSP 0.35.2. `StratAmp` selects the rig and oversampling,
   with smooth control changes, a bypass fade, two microphone positions
   and stereo room ambience.
 
@@ -993,7 +1005,7 @@ the declared RPN 0 bend range.
 | String core | Karjalainen, Välimäki and Tolonen single-delay-loop waveguides | Six strings (E2–E4), each with two coupled polarisations, third-order Lagrange fractional delays, `B`-derived allpass dispersion and decay-targeted loop loss | Real-time SDL string synthesis calibrated against open and fretted Strat DI measurements; not a finite-element string solver |
 | Floating bridge & dead spots | Fender synchronized tremolo mechanics; Fleischer, *Schwingungen elektrischer Gitarren* (2001, mode shapes and nut conductances of a Stratocaster); Fleischer and Zwicker, *Dead Spots* (1996) | Shared string-tension bridge solve (`StratBridge`); three measured modes of neck and body with their shapes under every fret and string, and one broad fitted mode, solved with the strings each sample (`StratBody`) | One measured guitar's three lowest neck modes read from published plots; not a modal survey of the whole instrument, and other guitars' dead spots sit elsewhere |
 | Pickups & wiring | Zollner (*Physics of the Electric Guitar*) coil bench measurements; Down's/Hawley's Strat & Tele coil geometry | Strat 5-way and Tele 3-way coil inductance/capacitance/loss with continuous matrix-exponential pot/cable integration (`StratCircuit` / `ProtocodusDSP::circuits::StateSpaceCircuit`) | Bench-informed lumped pickup circuit plus nonlinear string flux; not a 3D magnetic finite-element model |
-| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, `0.35.1`) | 3-channel tube amplifier with selectable oversampling, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
+| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, `0.35.2`) | 3-channel tube amplifier with selectable oversampling, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
 | String mic | A cylinder moving across its axis as a line of dipoles (its potential flow, derived in `StringMic.h`), with the top as a rigid plane | Every waveguide point of both planes, and 81 sections of the neck and body for each measured mode, as a retarded near- and far-field dipole with its image; checked against the exact retarded integral within 0.64 dB up to 5 kHz for the strings and 0.3 dB for the wood (`Electry.StringMic`) | The strings' and the wood's own air, 8 cm over the middle pickup; not a measured guitar's directivity |
 | Output stage | `ProtocodusDSP/Dynamics/OutputStage.h` shared look-ahead limiter | 2 ms look-ahead peak ceiling at `-0.5 dBFS` (`LimiterSettings::ceiling` at 10 V nominal full scale; `0.1x` DAW scaling in the JUCE plug-in) | Clean transient peak protection below full scale without soft-clip saturation |
 
