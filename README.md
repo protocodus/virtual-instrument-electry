@@ -903,12 +903,12 @@ the declared RPN 0 bend range.
 
 ### Sound architecture
 
-- **Waveguide strings (`StratString`):** Each string simulates two coupled
-  transverse polarisations at `2x` oversampling when the host sample rate is
-  below 64 kHz (63-tap Kaiser-windowed halfband FIR decimation back to host
-  rate). Allpass dispersion matches physical inharmonicity `B` from wire gauge,
-  scale length and live tension, while one-pole loss and phase compensation hold
-  intonation tight across frets and sample rates. Releasing a lifted fretted
+- **Waveguide strings (`StratString`)** use two coupled transverse polarisations
+  per string. The engine runs at the host rate by default, with 2× and 4×
+  oversampling available. Electry supplies each string’s measured decay times,
+  winding loss and stiffness. The shared `Filters/WaveguideDesign.h` fits the
+  loop filter and dispersion allpasses at the internal rate. Electry compensates
+  their phase delay when tuning each note. Releasing a lifted fretted
   note toward an open string smoothly drains the fretted rail before joining the
   nut length so open-string pull-offs avoid a single-sample step click.
 - **Performer hands (`StratPerformer`):** Solves 6-string voicings with fret-width
@@ -921,15 +921,18 @@ the declared RPN 0 bend range.
   (`ProtocodusDSP/Dynamics/OutputStage.h`) configured directly in volts
   (`LimiterSettings::ceiling` at 10 V nominal full scale, scaled by `0.1x` in
   the JUCE plug-in wrapper to `[-1, +1]` DAW full scale).
-- **Pickup circuit (`StratCircuit`):** Models pickup coil resistance,
+- **Magnetic pickups and wiring** use the shared `Pickups/MagneticPickup.h`
+  to convert two planes of string motion to coil voltage. Electry sets the
+  sensing positions, pole gaps and relative levels for Strat and Tele pickups.
+  `StratCircuit` models pickup coil resistance,
   inductance, capacitance, shielding cover/baseplate differences between Strat
   and Tele pickups, passive audio-taper Volume/Tone pots, selector switch wiring,
   and cable/amp load in a matrix-exponential linear-ramp state-space step
   (`ProtocodusDSP::circuits::StateSpaceCircuit<9, 3, 1>`).
-- **Amp, cabinet, mics & room (`StratAmp` / `ProtocodusDSP`):** Wraps
-  `protocodus::dsp::rigs::AmpStage` (`ProtocodusDSP 0.25.0`), running at 2x
-  internal oversampling with smooth control interpolation, clickless enable/bypass
-  fade, dual stereo microphone placement and stereo room ambience.
+- **Amp, cabinet, mics and room** use `protocodus::dsp::rigs::AmpStage`
+  from ProtocodusDSP 0.35.0. `StratAmp` selects the rig and oversampling,
+  with smooth control changes, a bypass fade, two microphone positions
+  and stereo room ambience.
 
 ### 34 host parameters
 
@@ -977,7 +980,7 @@ the declared RPN 0 bend range.
 | String core | Karjalainen, Välimäki and Tolonen single-delay-loop waveguides | Six strings (E2–E4), each with two coupled polarisations, third-order Lagrange fractional delays, `B`-derived allpass dispersion and decay-targeted loop loss | Real-time SDL string synthesis calibrated against open and fretted Strat DI measurements; not a finite-element string solver |
 | Floating bridge & dead spots | Fender synchronized tremolo mechanics; Fleischer, *Schwingungen elektrischer Gitarren* (2001, mode shapes and nut conductances of a Stratocaster); Fleischer and Zwicker, *Dead Spots* (1996) | Shared string-tension bridge solve (`StratBridge`); three measured modes of neck and body with their shapes under every fret and string, and one broad fitted mode, solved with the strings each sample (`StratBody`) | One measured guitar's three lowest neck modes read from published plots; not a modal survey of the whole instrument, and other guitars' dead spots sit elsewhere |
 | Pickups & wiring | Zollner (*Physics of the Electric Guitar*) coil bench measurements; Down's/Hawley's Strat & Tele coil geometry | Strat 5-way and Tele 3-way coil inductance/capacitance/loss with continuous matrix-exponential pot/cable integration (`StratCircuit` / `ProtocodusDSP::circuits::StateSpaceCircuit`) | Bench-informed lumped pickup circuit plus nonlinear string flux; not a 3D magnetic finite-element model |
-| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, commit `8fb96c4`, `0.25.0`) | 2x oversampled 3-channel tube amplifier, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
+| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, `0.35.0`) | 3-channel tube amplifier with selectable oversampling, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
 | String mic | A cylinder moving across its axis as a line of dipoles (its potential flow, derived in `StringMic.h`), with the top as a rigid plane | Every waveguide point of both planes, and 81 sections of the neck and body for each measured mode, as a retarded near- and far-field dipole with its image; checked against the exact retarded integral within 0.64 dB up to 5 kHz for the strings and 0.3 dB for the wood (`Electry.StringMic`) | The strings' and the wood's own air, 8 cm over the middle pickup; not a measured guitar's directivity |
 | Output stage | `ProtocodusDSP/Dynamics/OutputStage.h` shared look-ahead limiter | 2 ms look-ahead peak ceiling at `-0.5 dBFS` (`LimiterSettings::ceiling` at 10 V nominal full scale; `0.1x` DAW scaling in the JUCE plug-in) | Clean transient peak protection below full scale without soft-clip saturation |
 

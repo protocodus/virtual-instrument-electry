@@ -3,6 +3,7 @@
 #include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
+#include "ProtocodusDSP/Pickups/MagneticPickup.h"
 #include "StratBridge.h"
 #include "StratCircuit.h"
 #include "StratString.h"
@@ -193,20 +194,14 @@ private:
     std::array<int, stringCount> quietSamples {};
     std::array<int, stringCount> quietLimit {};
     std::array<bool, stringCount> resting {};
-    // The coil reads velocity times the flux law's slope at the string's
-    // distance from the poles: steel[s] times fluxTable at that distance in
-    // table steps, which is the gap at the string's fret less the swing
-    // across the coil.
-    static constexpr int fluxTableSize = 257;
-    std::array<float, fluxTableSize> fluxTable {};
+    // One flux table, with separate motion for each string at each coil.
+    protocodus::dsp::pickups::MagneticPickup pickupField;
     std::array<float, stringCount> steel {};
     std::array<std::array<float, coilCount>, stringCount> gapSteps {};
     std::array<std::array<float, coilCount>, stringCount> swing {};
     std::array<std::array<float, coilCount>, stringCount> swingTop {};
     std::array<std::array<float, coilCount>, stringCount> bendOffset {};
     std::array<double, stringCount> gapSetSpeaking {};
-    float swingLeak = 1.0f;
-    float swingSteps = 0.0f; // table steps per (m/s) sample of swing
     double hostSampleRate = 48000.0;
     double stringRate = 48000.0; // the strings', coils' and circuit's rate
     StratBridge tremolo;

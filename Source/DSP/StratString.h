@@ -384,7 +384,6 @@ private:
     float lossPole = 0.0f;
     // The wraps: a one-pole lowpass (1 - p) / (1 - p z^-1), unity at DC.
     float wrapPole = 0.0f;
-    protocodus::dsp::math::Complex wrapResponse(double omega) const noexcept;
     // The guitar process() plays on.
     StratBody ownBody;
     StratBody::Port bodyPort {};
