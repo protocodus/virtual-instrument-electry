@@ -21,14 +21,14 @@ microphones and room.
 
 | # | Preset | Demo | Length | Peak |
 | --- | --- | --- | --- | --- |
-| 1 | Init (Strat Neck) | [01-init-strat-neck.wav](Docs/audio/01-init-strat-neck.wav) | 11.3 s | -10.2 dBFS |
-| 2 | Bridge Twang | [02-bridge-twang.wav](Docs/audio/02-bridge-twang.wav) | 10.4 s | -4.4 dBFS |
-| 4 | In Between | [04-in-between.wav](Docs/audio/04-in-between.wav) | 11.2 s | -4.9 dBFS |
-| 6 | Neck Blues | [06-neck-blues.wav](Docs/audio/06-neck-blues.wav) | 10.7 s | -14.1 dBFS |
-| 7 | Tele Twang | [07-tele-twang.wav](Docs/audio/07-tele-twang.wav) | 10.9 s | -1.3 dBFS |
-| 8 | Clean Combo | [08-clean-combo.wav](Docs/audio/08-clean-combo.wav) | 10.3 s | -12.3 dBFS |
-| 9 | Crunch Room | [09-crunch-room.wav](Docs/audio/09-crunch-room.wav) | 9.7 s | -13.6 dBFS |
-| 10 | Lead Stack | [10-lead-stack.wav](Docs/audio/10-lead-stack.wav) | 10.5 s | -14.8 dBFS |
+| 1 | Init (S-Style Neck) | [01-init-s-style-neck.wav](Docs/audio/01-init-s-style-neck.wav) | 11.3 s | -10.2 dBFS |
+| 2 | S Clean Studio | [02-s-clean-studio.wav](Docs/audio/02-s-clean-studio.wav) | 10.3 s | -5.8 dBFS |
+| 4 | S Glassy Chime | [04-s-glassy-chime.wav](Docs/audio/04-s-glassy-chime.wav) | 11.2 s | -7.0 dBFS |
+| 6 | S Funk Quack | [06-s-funk-quack.wav](Docs/audio/06-s-funk-quack.wav) | 10.4 s | -7.6 dBFS |
+| 8 | S Warm Blues | [08-s-warm-blues.wav](Docs/audio/08-s-warm-blues.wav) | 10.7 s | -14.6 dBFS |
+| 11 | T British Crunch | [11-t-british-crunch.wav](Docs/audio/11-t-british-crunch.wav) | 10.9 s | -12.5 dBFS |
+| 14 | S Hot Rod Lead | [14-s-hot-rod-lead.wav](Docs/audio/14-s-hot-rod-lead.wav) | 9.7 s | -13.2 dBFS |
+| 18 | S Modern Metal | [18-s-modern-metal.wav](Docs/audio/18-s-modern-metal.wav) | 10.5 s | -12.8 dBFS |
 
 <!-- audio-demos-end -->
 
@@ -760,7 +760,7 @@ distribution builds arrived during 1.2.0 development.
 ## Downloads
 
 <!-- build-download-begin -->
-**[Download main build 194](https://github.com/protocodus/virtual-instrument-electry/actions/runs/46734257492/artifacts/15539315993)**, built from [`f39d44eb832a`](https://github.com/protocodus/virtual-instrument-electry/commit/f39d44eb832a1c33e28588dede822ea79642568d). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
+**[Download main build 228](https://github.com/protocodus/virtual-instrument-electry/actions/runs/48957511325/artifacts/16611870723)**, built from [`47179017036d`](https://github.com/protocodus/virtual-instrument-electry/commit/47179017036dda910e72178ab042826cd9e18c91). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
 <!-- build-download-end -->
 
 This link downloads the complete binary package set, including the plug-ins and
