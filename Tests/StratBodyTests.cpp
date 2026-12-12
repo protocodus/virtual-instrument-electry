@@ -3,6 +3,7 @@
 // frets, two strings on it against the port equations solved in complex
 // numbers, and that it only ever takes energy from the strings.
 #include "DSP/StratBody.h"
+#include "DSP/StratString.h"
 
 #include <array>
 #include <cmath>
@@ -33,6 +34,42 @@ double conductance(int mode, int string, double fret)
 {
     const double shape = StratBody::port(string, alongAt(fret))[static_cast<size_t>(mode)];
     return shape * shape;
+}
+
+// The missing loss measured against the old 423 Hz neck below 160 Hz.
+// Use the actual mode shapes and impedances so a future change in the
+// measured modes cannot silently count the same loss again.
+void testLowRegisterDecay()
+{
+    using electry::StratString;
+    double sum = 0.0;
+    int count = 0;
+    for (int s = 0; s < StratBody::stringCount; ++s)
+    {
+        const auto& spec = StratString::construction(s);
+        const double z = spec.kilogramsPerMetre * 2.0 * StratString::scaleMetres * spec.openHz;
+        for (int fret = 0; fret <= 12; ++fret)
+        {
+            const double f = spec.openHz / alongAt(fret);
+            if (f >= 160.0)
+                break;
+            const auto realPart = [f](double hz, double q, double peak) {
+                const double x = q * (f / hz - hz / f);
+                return peak / (1.0 + x * x);
+            };
+            double delta = -realPart(423.0, 9.6, 5.8e-3);
+            for (int k = 0; k < StratBody::modeCount; ++k)
+            {
+                const auto& mode = StratBody::modes[static_cast<size_t>(k)];
+                delta += realPart(mode.hz, mode.q, conductance(k, s, fret));
+            }
+            sum += 40.0 / std::log(10.0) * z * f * delta;
+            ++count;
+        }
+    }
+    std::printf("extra neck loss below 160 Hz: %.2f dB/s over %d notes\n", sum / count, count);
+    check(count == 21 && std::abs(sum / count - 2.8) < 0.1,
+          "all four modes together account for the measured low-register loss");
 }
 
 void testNut()
@@ -239,6 +276,7 @@ void testPassive()
 int main()
 {
     testNut();
+    testLowRegisterDecay();
     testFrets();
     testTwoStrings();
     testPassive();

@@ -1570,6 +1570,106 @@ void testReleaseNoise()
           "releaseNoise scales the finger-lift release brush from silent to full");
 }
 
+// The D's 0.15 mm windings make a small timing error easy to hear. Move
+// the key-up within a control period, align the releases, and subtract
+// a silent lift to exclude the different phases of the decaying string.
+void testReleaseBrushTiming()
+{
+    const auto brushes = [](double amount) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = true;
+        c.playerNoise = 0.3;
+        c.releaseNoise = amount;
+        p->setControls(c);
+        std::array<std::vector<float>, 3> takes;
+        const int offsets[] = {0, 15, 31};
+        for (size_t i = 0; i < takes.size(); ++i)
+        {
+            p->reset();
+            p->modWheel(1.0);
+            p->noteOn(0, 50, 22, 2);
+            render(*p, 0.3);
+            float extra[32] {};
+            p->render(extra, offsets[i]);
+            p->noteOff(0, 50);
+            takes[i] = render(*p, 0.10);
+        }
+        return takes;
+    };
+    const auto dry = brushes(0.0), wet = brushes(0.5);
+    for (size_t i = 1; i < wet.size(); ++i)
+    {
+        double power = 0.0, difference = 0.0;
+        for (size_t k = 0; k < wet[i].size(); ++k)
+        {
+            const double x = wet[i][k] - dry[i][k];
+            const double error = x - (wet[0][k] - dry[0][k]);
+            power += x * x;
+            difference += error * error;
+        }
+        // At 48 kHz a one-tick lag changed the brush by up to -2 dB.
+        // Leave headroom for interpolation between the control ticks.
+        check(power > 1e-8 && difference < 0.004 * power,
+              "shifting key-up within the control grid preserves the brush to 24 dB");
+    }
+}
+
+// Release noise scales the brush alone. The following fret landing must
+// have the same scatter even after a silent release or pull-off.
+void testReleaseScatter()
+{
+    const auto play = [](double noise, bool pullOff) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = true;
+        c.playerNoise = 0.3;
+        c.releaseNoise = noise;
+        p->setControls(c);
+        p->noteOn(0, 52, 80, 1);
+        render(*p, 0.14);
+        if (pullOff)
+        {
+            p->noteOn(0, 26, 1); // legato
+            p->noteOn(0, 50, 80, 1);
+            render(*p, 0.10);
+            p->noteOn(0, 24, 1); // sustain
+        }
+        else
+        {
+            p->noteOff(0, 52);
+            render(*p, 0.10);
+            p->noteOn(0, 50, 80, 1);
+            render(*p, 0.10);
+            p->noteOff(0, 50);
+        }
+        // Mute the strings and let the body settle without resetting the
+        // hand's random sequence. Listen to the next landing and pick.
+        p->noteOn(0, StratPerformer::dampKey, 1);
+        p->modWheel(1.0);
+        render(*p, 2.0);
+        p->noteOff(0, StratPerformer::dampKey);
+        p->modWheel(0.0);
+        render(*p, 0.10);
+        p->noteOn(0, 60, 85, 4);
+        return render(*p, 0.1);
+    };
+    for (const bool legato : {false, true})
+    {
+        const auto dry = play(0.0, legato), wet = play(0.5, legato);
+        double error = 0.0;
+        // The 50 ms lookahead contains the landing before the pick.
+        for (size_t i = 0; i < static_cast<size_t>(0.05 * rate); ++i)
+        {
+            const double d = wet[i] - dry[i];
+            error += d * d;
+        }
+        const double tick = energy(dry, 0.0, 0.05);
+        check(tick > 1e-6 && error < 1e-8 * tick,
+              "silencing a release or pull-off leaves the next fret landing unchanged");
+    }
+}
+
 } // namespace
 
 // Bend, Slide in, Vibrato and Half bend (F#1 and C2 to D2): a bend is struck
@@ -2167,6 +2267,38 @@ void testPlayerNoise()
                 mildDb, relative, maxDb);
     check(std::isfinite(relative) && relative > -38.0 && mildDb < maxDb && maxDb > -18.0,
           "player noise audibly scales from 30% default up to 100%");
+}
+
+// A lifted fret can leave the open string at its original pitch with
+// a slightly different dispersion fit and the rail split from the lift.
+void testResetRestoresOpenStrings()
+{
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.lookahead = true;
+    c.playerNoise = 0.3;
+    c.fingerBendWheel = true;
+    p->setControls(c);
+    for (const int s : {0, 3})
+    {
+        const auto open = [&] {
+            p->reset();
+            p->noteOn(0, openNote[s], 42, s);
+            return render(*p, 0.30);
+        };
+        const auto reference = open();
+        check(energy(reference, 0.1, 0.1) > 1e-8, "open string sounds after reset");
+        p->reset();
+        const int fretted = openNote[s] + (s == 0 ? 3 : 12);
+        p->noteOn(0, fretted, 115, s);
+        render(*p, 0.30);
+        p->noteOff(0, fretted);
+        render(*p, 0.20);
+        check(open() == reference, "reset after a fret lift restores the exact open string");
+        p->pitchBend(0, -0.15);
+        render(*p, 0.10);
+        check(open() == reference, "reset during a tremolo dip restores the exact open string");
+    }
 }
 
 // What a reset forgets and what it keeps. It starts the sound and the held
@@ -2770,6 +2902,35 @@ double peakCentsFrom(const std::vector<float>& x, double fs, double startSeconds
         }
     }
     return 0.5 * (a + b);
+}
+
+// Release a slide partway through and start the next one in the same
+// frame. The finger has crossed onto the final fret, but is still moving.
+// There is no later fret crossing to correct a fractional speaking length.
+void testInterruptedSlideTuning()
+{
+    for (bool lookahead : {false, true})
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = lookahead;
+        c.playerNoise = 0.3;
+        p->setControls(c);
+        constexpr int s = 4; // B string
+        p->noteOn(0, 27, 1); // Slide
+        p->noteOn(0, 62, 77, s);
+        render(*p, 0.15);
+        p->noteOff(0, 62);
+        p->noteOn(0, 67, 77, s);
+        render(*p, 0.08);
+        p->noteOff(0, 67);
+        p->noteOn(0, 64, 77, s);
+        const auto audio = render(*p, 0.65, 64);
+        const double target = 440.0 * std::pow(2.0, -5.0 / 12.0);
+        const double cents = peakCentsFrom(audio, rate, 0.16, 0.45, target);
+        check(p->stringNote(s) == 64 && p->stringFret(s) == 5 && std::abs(cents) < 2.5,
+              "an interrupted slide sounds the fret shown on the board, with or without lookahead");
+    }
 }
 
 void testAllTonesTuned()
@@ -3830,6 +3991,63 @@ void testStringMicAdds()
     }
 }
 
+// The amp's oversampling delay also lines up the dry string microphone.
+// Listen to that mic alone and change the amp, including mid-fade.
+void testStringMicFollowsAmpDelay()
+{
+    constexpr int frames = 4096;
+    const auto engaged = [](int frame) {
+        return (frame >= 1792 && frame < 1920) || (frame >= 2304 && frame < 3200);
+    };
+    for (const bool twin : {false, true})
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.circuit.volume = 0.0;
+        c.micLevel = 1.0;
+        c.doubleMode = twin;
+        c.oversampling = twin ? 4 : 1;
+        c.amp.amp = protocodus::dsp::rigs::Amp::CaliforniaLead;
+        c.amp.ampBlend = 0.0;
+        p->setControls(c);
+        p->reset();
+        const int base = p->latencySamples();
+        std::vector<float> l(frames), r(frames), a(frames), b(frames);
+        p->noteOn(0, 52, 112);
+        p->render(l.data(), r.data(), frames);
+        p->reset();
+        p->noteOn(0, 52, 112);
+        int lag = 0;
+        for (int i = 0; i < frames; i += 64)
+        {
+            c.amp.on = engaged(i);
+            p->setControls(c);
+            if (c.amp.on)
+                lag = p->latencySamples() - base;
+            p->render(a.data() + i, b.data() + i, 64);
+        }
+        if (lag <= 0 || lag >= 64)
+        {
+            check(false, "the amp changes the mic alignment");
+            continue;
+        }
+        const int limiter = protocodus::OutputStage<1>::DelayFor(rate);
+        double worst = 0.0;
+        int progress = 0;
+        constexpr int fade = static_cast<int>(rate * 0.010);
+        for (int i = 1792; i < frames - limiter; ++i)
+        {
+            progress = std::clamp(progress + (engaged(i) ? 1 : -1), 0, fade);
+            const double mix = static_cast<double>(progress) / fade;
+            const size_t j = static_cast<size_t>(i + limiter);
+            const size_t k = j - static_cast<size_t>(lag);
+            worst = std::max(worst, std::abs(a[j] - ((1.0 - mix) * l[j] + mix * l[k])));
+            worst = std::max(worst, std::abs(b[j] - ((1.0 - mix) * r[j] + mix * r[k])));
+        }
+        check(worst < 5.0e-5, "string mic glides between amp delays without skipping or repeating a segment");
+    }
+}
+
 // Double's two takes never land together: at each note one guitar, drawn at
 // random, starts 1 to 5 ms after the other (StratPerformer::noteOn), and a
 // note shorter than that still sounds on both and lets go of both.
@@ -3908,6 +4126,7 @@ int main()
     testArticulationsTogether();
     testBackToBackLegato();
     testSoloStrings();
+    testResetRestoresOpenStrings();
     testResetForgetsHeldKeys();
     testPlayableKeys();
     testMasterTune();
@@ -3926,6 +4145,8 @@ int main()
     testLookahead();
     testFrettingHandScatter();
     testReleaseNoise();
+    testReleaseBrushTiming();
+    testReleaseScatter();
     testPlayerNoise();
     testLookaheadAndEventInvariants();
     testRubStopsOnInterrupt();
@@ -3933,6 +4154,7 @@ int main()
     testConnectedLookaheadFretNoise();
     testPickEdgeCases();
     testAllControlsAndKeyswitchesHaveSoundImpact();
+    testInterruptedSlideTuning();
     testAllTonesTuned();
     testPerformerStateFixes();
     testArticulationAndPickBalance();
@@ -3948,6 +4170,7 @@ int main()
     testSpringReverbAndSingleMonoMic();
     testDoubleMode();
     testStringMicAdds();
+    testStringMicFollowsAmpDelay();
     testDoubleLateGuitar();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");

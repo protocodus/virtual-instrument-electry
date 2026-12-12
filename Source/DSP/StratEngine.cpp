@@ -266,7 +266,7 @@ std::pair<double, double> StratEngine::intonation(int stringIndex) noexcept
 // (StratPerformerTests' testTunedAtTheOrdinaryStroke, which measured these).
 double StratEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {1.56, 0.93, 1.12, 2.37, 1.14, 0.63};
+    constexpr double flatCents[stringCount] = {1.64, 0.96, 1.14, 2.36, 1.56, 0.76};
     return math::Pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 

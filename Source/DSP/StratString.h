@@ -410,6 +410,8 @@ private:
     double neckPhaseDelay(double omega) const noexcept;
     double designedStiffness = -1.0;
     float allpassCoefficient = 0.0f;
+    float openDispersion = 0.0f;
+    double openDispersionHz = -1.0;
 
     std::array<double, tapCount> tapMetres {};
     std::array<LoopTap, tapCount> taps {};

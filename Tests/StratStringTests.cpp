@@ -400,7 +400,13 @@ void testSecondPlane()
                 // Searched about where it should be: 4 Hz up at the 12th
                 // fret's third partial on the high E. The fret yields only
                 // under the swing toward the poles, which it pulls.
-                const double split = (1.0 + want) * (1.0 - neckPull(*string, fn, f0)) - 1.0;
+                // Lengths add in the period domain. At the open low E's
+                // third partial the two effects nearly cancel (only 0.0085
+                // Hz apart). Evaluate the bearing at the measured partial,
+                // not its ideal harmonic, and convert the pull back to a
+                // period before subtracting the shortfall.
+                const double pull = neckPull(*string, fp, f0);
+                const double split = 1.0 / (1.0 - want + pull / (1.0 + pull)) - 1.0;
                 const double ft = peakFrequency(top, rate, 0.2, 2.0, fp * (1.0 + split), 1.0);
                 const double error = std::abs((ft / fp - 1.0) / split - 1.0);
                 worstSplit = error > worstSplit ? error : worstSplit;
@@ -1224,6 +1230,17 @@ void testResetBitExactness()
     fresh->pluck(1.5, pickMetres, 0.0003);
     const auto expected = run(*fresh, rate, 0.4, 0);
     check(afterReset == expected, "StratString::reset() leaves bit-exact fresh state across ring wraps");
+
+    // A changed master tune needs its own open dispersion fit.
+    used->setRestPitch(0.98);
+    used->reset();
+    used->setTuning(0.0, 1.0);
+    fresh->setRestPitch(0.98);
+    fresh->prepare(rate, 0);
+    used->pluck(1.5, pickMetres, 0.0003);
+    fresh->pluck(1.5, pickMetres, 0.0003);
+    check(run(*used, rate, 0.2, 0) == run(*fresh, rate, 0.2, 0),
+          "reset at a new master tune matches a string prepared at that pitch");
 }
 
 void testPalmTuning()

@@ -151,11 +151,14 @@ private:
         std::array<std::array<float, maxPoints>, block> heldZ {}, heldY {};
         std::array<int, block> held {};
         std::array<Entry, entries> entry {};
-        std::array<int, ringSize + 1> binStart {};
+        static_assert(entries <= 65535 && ringSize <= 65535);
+        std::array<std::uint16_t, ringSize + 1> binStart {};
+        std::array<std::uint16_t, maxPoints> lastSlot {};
         int firstSlot = 0;
         int bins = 0;
         std::array<float, maxPoints> lastZ {}, lastY {};
         double designedMetres = 0.0; // metres a point the weights were made for
+        int previousPoints = 0;     // potentially nonzero prefix of the last staged block
         int designedPoints = 0;
         unsigned staging = 0;        // the block's lanes add() has held
         bool primed = false;         // lastZ and lastY hold the previous sample
@@ -305,6 +308,7 @@ inline void StringMic::reset() noexcept
     {
         line.lastZ.fill(0.0f);
         line.lastY.fill(0.0f);
+        line.previousPoints = line.designedPoints;
         line.primed = false;
         line.staging = 0;
     }
@@ -358,6 +362,10 @@ inline void StringMic::design(int string, double metresPerPoint, int points) noe
             lowest = whole < lowest ? whole : lowest;
             highest = whole + 1 > highest ? whole + 1 : highest;
         }
+        // A shorter grid uses a prefix of these points. Both images
+        // and both interpolation taps count, including earlier points
+        // whose delays exceed this one's near the microphone.
+        line.lastSlot[static_cast<size_t>(p)] = static_cast<std::uint16_t>(highest);
     }
     // A redesign at a shorter length discards the old fret end. When
     // these points return their derivative must start from rest, just
@@ -392,6 +400,7 @@ inline void StringMic::design(int string, double metresPerPoint, int points) noe
         }
     line.designedMetres = metresPerPoint;
     line.designedPoints = points;
+    line.previousPoints = points;
 }
 
 inline void StringMic::stage(Line& line) const noexcept
@@ -467,7 +476,9 @@ inline void StringMic::stage(Line& line) const noexcept
                 lastY[p] = vy;
             }
         }
-        for (int p = points; p < designed; ++p)
+        // Outside the previous block's span both the staged sources and
+        // their derivative histories are already zero.
+        for (int p = points; p < line.previousPoints; ++p)
         {
             for (int l = 0; l < block; ++l)
             {
@@ -477,8 +488,10 @@ inline void StringMic::stage(Line& line) const noexcept
             lastZ[p] = 0.0f;
             lastY[p] = 0.0f;
         }
+        line.previousPoints = points;
         return;
     }
+    line.previousPoints = designed;
     // Otherwise a sample at a time, as add() came. A lane add() did not
     // hold (the string came to rest within the block, or the block was sent
     // early) is silent and leaves the last velocities as they were. Past a
@@ -526,20 +539,22 @@ inline void StringMic::scatter(int string, int at) noexcept
     if (line.staging == 0)
         return;
     stage(line);
+    const int last = line.lastSlot[static_cast<size_t>(line.previousPoints - 1)];
+    const int bins = last + 1 - line.firstSlot;
     line.staging = 0;
     const float* staged = line.staged.data();
     const Entry* entry = line.entry.data();
-    const int* start = line.binStart.data();
+    const auto* start = line.binStart.data();
     float* air = ring.data();
     // Adjacent bins overlap by three samples. Carry those lanes in a
     // register instead of reloading a four-float window immediately after
     // a shifted store. Finish the window at wrap before restarting at 0,
     // preserving the ring extension and each sample's summation order.
     int b = 0;
-    while (b < line.bins)
+    while (b < bins)
     {
         const int offset = (at + line.firstSlot + b) & ringMask;
-        const int end = protocodus::dsp::math::Min(line.bins, b + ringSize - offset);
+        const int end = protocodus::dsp::math::Min(bins, b + ringSize - offset);
         float* to = air + offset;
         Float4 window = Float4::Load(to);
         for (;;)

@@ -273,8 +273,6 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     const double openTension = spec->kilogramsPerMetre * math::Pow(2.0 * scaleMetres * spec->openHz, 2.0);
     stretchStiffness = 2.0 * scaleMetres * math::Sqrt(steelModulus * openTension * spec->stiffness / pi);
 
-    designedLossShare = -1.0;
-
     ownBody.prepare(sampleRate);
 
     // 5 Hz, an octave under the lowest note the tremolo can dive to.
@@ -293,7 +291,7 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     pickNoiseGain = static_cast<float>(math::Sqrt(sampleRate / 48000.0));
 
     tuned = false;
-    designedStiffness = -1.0;
+    openDispersionHz = -1.0;
     reset();
     setTuning(0.0, 1.0);
 }
@@ -325,6 +323,12 @@ void StratString::settle() noexcept
 void StratString::reset() noexcept
 {
     settle();
+    // Keep the current tuning usable for a pluck immediately after reset.
+    // The next tuning request must start without the previous performance's
+    // loss and dispersion hysteresis or its bend-dependent rail split.
+    tunedTension = -1.0;
+    designedLossShare = -1.0;
+    designedStiffness = -1.0;
     fretTap = {};
     write = 0;
     skipped = -1;
@@ -560,11 +564,28 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     const double stiffnessNow = (fret == 0.0 ? spec->stiffness : spec->stiffness * math::Pow(2.0, fret / 6.0))
         / tensionRatio;
     constexpr double refit = 0.02;
-    if (designedStiffness < 0.0
-        || math::Abs(stiffnessNow / designedStiffness - 1.0) > refit)
+    const bool firstTuning = designedStiffness < 0.0;
+    if (firstTuning || math::Abs(stiffnessNow / designedStiffness - 1.0) > refit)
     {
         const float previous = allpassCoefficient;
-        designDispersion(stiffnessNow, fundamental);
+        // The performer restores all six strings on an audio reset.
+        // Reuse the last open fit only at the same pitch and with exact
+        // loss at rest. A bend can have the same f0 with a different fit.
+        const bool atRest = firstTuning && fret == 0.0 && tensionRatio == 1.0;
+        if (atRest && fundamental == openDispersionHz)
+        {
+            designedStiffness = stiffnessNow;
+            allpassCoefficient = openDispersion;
+        }
+        else
+        {
+            designDispersion(stiffnessNow, fundamental);
+            if (atRest)
+            {
+                openDispersionHz = fundamental;
+                openDispersion = allpassCoefficient;
+            }
+        }
         // Each section stores w = x - a w[-1], so a steady velocity x
         // leaves x / (1 + a). A refret or bend can change a from near -1
         // to 0, dumping a much larger velocity into the rail
@@ -617,7 +638,8 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     const double rightAtTarget = total - leftLength;
     const double minRead = 3.0 + stretch + math::Max(0.0, topShortfall - neckDelay);
     const bool relocate = rightAtTarget < minRead || rightAtTarget > railSize - 5.0;
-    if (!tuned || relocate || (fretMoved && !glide))
+    const bool silentStart = firstTuning && historyLength == 0 && !isDriven();
+    if (!tuned || silentStart || relocate || (fretMoved && !glide))
     {
         // Stop the string at the new fret now. Waves beyond a shorter
         // string are trapped behind the finger; a longer string has nothing

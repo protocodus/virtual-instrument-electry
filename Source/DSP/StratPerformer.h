@@ -368,7 +368,7 @@ private:
     std::array<float, 64> partnerBuf {};
     // The microphone over the strings, this guitar's and the double's, and
     // each held back by the amp's own delay (StratAmp::delaySamples) so it
-    // lines up with what the amp sends. Its level and polarity glide over
+    // lines up with what the amp sends. Tap, level and polarity glide over
     // 10 ms, as the amp's mixes do.
     // Pascals to volts on the jack's scale (ours): the microphone alone reads
     // on Reason's meter as the jack alone does at the defaults, -15.5 VU
@@ -381,6 +381,8 @@ private:
     std::array<float, 64> partnerMicBuf {};
     std::array<std::array<float, micDelaySize>, 2> micDelay {};
     int micDelayHead = 0;
+    int micTap = 0, micNextTap = 0;
+    double micTapMix = 0.0;
     double micLevelNow = 0.0;
     double micSignNow = 1.0;
     double micStep = 1.0;

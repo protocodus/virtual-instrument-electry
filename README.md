@@ -61,6 +61,13 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.7.2 — 2026-12-12 — Low strings, slides and cabinet switching
+
+- Low notes ring longer. Open strings have been tuned again at a normal pick stroke. Reversing a slide before it finishes now lands on the correct fret.
+- A release follows the same hand motion between control updates. Muting its sound leaves the next fingering unchanged. Reset restores the open strings after a bend or lift.
+- The string mic follows changes in amp delay smoothly and skips empty sections of the string. The cabinet keeps the dry guitar through bypass and starts smoothly at distant mic positions.
+- See the [tuning and sustain measurements](Docs/validation/rack-tuning-and-sustain-2026-12-12.md).
+
 ### 3.7.1 — 2026-12-12 — Restore switches after automation
 
 - Loading a session now restores each switch to exactly Off or On. Previously,
@@ -930,7 +937,7 @@ the declared RPN 0 bend range.
   and cable/amp load in a matrix-exponential linear-ramp state-space step
   (`ProtocodusDSP::circuits::StateSpaceCircuit<9, 3, 1>`).
 - **Amp, cabinet, mics and room** use `protocodus::dsp::rigs::AmpStage`
-  from ProtocodusDSP 0.35.0. `StratAmp` selects the rig and oversampling,
+  from ProtocodusDSP 0.35.1. `StratAmp` selects the rig and oversampling,
   with smooth control changes, a bypass fade, two microphone positions
   and stereo room ambience.
 
@@ -980,7 +987,7 @@ the declared RPN 0 bend range.
 | String core | Karjalainen, Välimäki and Tolonen single-delay-loop waveguides | Six strings (E2–E4), each with two coupled polarisations, third-order Lagrange fractional delays, `B`-derived allpass dispersion and decay-targeted loop loss | Real-time SDL string synthesis calibrated against open and fretted Strat DI measurements; not a finite-element string solver |
 | Floating bridge & dead spots | Fender synchronized tremolo mechanics; Fleischer, *Schwingungen elektrischer Gitarren* (2001, mode shapes and nut conductances of a Stratocaster); Fleischer and Zwicker, *Dead Spots* (1996) | Shared string-tension bridge solve (`StratBridge`); three measured modes of neck and body with their shapes under every fret and string, and one broad fitted mode, solved with the strings each sample (`StratBody`) | One measured guitar's three lowest neck modes read from published plots; not a modal survey of the whole instrument, and other guitars' dead spots sit elsewhere |
 | Pickups & wiring | Zollner (*Physics of the Electric Guitar*) coil bench measurements; Down's/Hawley's Strat & Tele coil geometry | Strat 5-way and Tele 3-way coil inductance/capacitance/loss with continuous matrix-exponential pot/cable integration (`StratCircuit` / `ProtocodusDSP::circuits::StateSpaceCircuit`) | Bench-informed lumped pickup circuit plus nonlinear string flux; not a 3D magnetic finite-element model |
-| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, `0.35.0`) | 3-channel tube amplifier with selectable oversampling, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
+| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, `0.35.1`) | 3-channel tube amplifier with selectable oversampling, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
 | String mic | A cylinder moving across its axis as a line of dipoles (its potential flow, derived in `StringMic.h`), with the top as a rigid plane | Every waveguide point of both planes, and 81 sections of the neck and body for each measured mode, as a retarded near- and far-field dipole with its image; checked against the exact retarded integral within 0.64 dB up to 5 kHz for the strings and 0.3 dB for the wood (`Electry.StringMic`) | The strings' and the wood's own air, 8 cm over the middle pickup; not a measured guitar's directivity |
 | Output stage | `ProtocodusDSP/Dynamics/OutputStage.h` shared look-ahead limiter | 2 ms look-ahead peak ceiling at `-0.5 dBFS` (`LimiterSettings::ceiling` at 10 V nominal full scale; `0.1x` DAW scaling in the JUCE plug-in) | Clean transient peak protection below full scale without soft-clip saturation |
 
@@ -999,10 +1006,10 @@ the declared RPN 0 bend range.
   captures; behind-nut ring and loose-hardware chatter levels are procedural estimates.
 - **Neck and body:** The three measured modes are one Stratocaster's, read
   from Fleischer's published plots; nothing is measured behind the bridge, on
-  the headstock or above 500 Hz. The broad 130 Hz mode and the strings' own
-  losses were fitted to recorded notes with the earlier neck (one resonance
-  at 423 Hz, alike under every fret) and have not been fitted again beside the
-  measured modes. The vibrato block's give at the saddles, the neck's 58 Hz
+  the headstock or above 500 Hz. The broad 130 Hz mode covers the remaining
+  mean low-register loss in the bearing model. Some low notes still fade
+  faster than the recordings. Individual sympathetic lines and wire losses
+  need a joint fit. The vibrato block's give at the saddles, the neck's 58 Hz
   mode and the wood's motion under the pickups are left out: by the published
   figures each is far below the neck's effect at the output.
 - **Amplifier calibration:** `AmpStage` gain staging rests on nominal single-coil

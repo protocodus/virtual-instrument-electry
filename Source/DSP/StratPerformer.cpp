@@ -236,6 +236,17 @@ constexpr double softestLift = 1.0, firmestLift = 4.0;
 constexpr double releaseBrushMetres = 0.0040;
 constexpr double releaseBrushNewtons = 0.55;
 
+// StratString::rub ramps to a speed over the next control period. Aim
+// at its end, including the first ramp when key-up falls between ticks.
+// Asking for the current speed left the winding motion a tick behind,
+// cutting it off while it was still moving. Both normal lifts and
+// pull-offs follow the same 4 mm smoothstep, at their own durations.
+double brushSpeed(double rate, std::int64_t length, std::int64_t elapsed = 0) noexcept
+{
+    const double u = math::Min(1.0, static_cast<double>(elapsed + StratEngine::controlPeriod) / length);
+    return releaseBrushMetres * rate / length * 6.0 * u * (1.0 - u);
+}
+
 // A harmonic touch has to absorb, not reflect: a rigid point at the node
 // splits the string into two halves whose motion turns back into the
 // fundamental when the finger lifts (20 dB of it left, measured). The finger
@@ -437,6 +448,13 @@ double impedance(int s) noexcept
 constexpr double placeShare = 1.0 / 3.0;
 constexpr double placeScatter = 0.25;
 constexpr double nearestPlace = 0.15, farthestPlace = 0.6;
+
+// A sliding fingertip moves continuously. Its string is stopped at the first
+// fret toward the bridge from where the finger actually presses.
+double stoppedFret(double fret, double place) noexcept
+{
+    return math::Ceil(fret - place);
+}
 
 // A fingertip presses just behind its fret, `place` of the way to the next
 // one toward the nut; an open string is stopped by the hand near fret 3.
@@ -771,7 +789,7 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
         for (int s = 0; s < StratEngine::stringCount; ++s)
         {
             const StringState& st = strings[static_cast<size_t>(s)];
-            guitar->setFret(s, st.fretted ? st.fret : 0.0);
+            guitar->setFret(s, st.fretted ? stoppedFret(st.fret, st.place) : 0.0);
             guitar->setBend(s, st.bend);
         }
     }
@@ -883,9 +901,10 @@ int StratPerformer::stringNote(int s) const noexcept
 
 int StratPerformer::stringFret(int s) const noexcept
 {
-    return s >= 0 && s < StratEngine::stringCount
-        ? static_cast<int>(math::Floor(strings[static_cast<size_t>(s)].fret + 0.5))
-        : 0;
+    if (s < 0 || s >= StratEngine::stringCount)
+        return 0;
+    const StringState& st = strings[static_cast<size_t>(s)];
+    return static_cast<int>(stoppedFret(st.fret, st.place));
 }
 
 double StratPerformer::velocityForce(int velocity) const noexcept
@@ -1173,18 +1192,24 @@ void StratPerformer::release(int s) noexcept
     // Fretted releases drop the fingertip beside the fret; open-string releases
     // damp cleanly with the picking-hand side so the fretting hand stays put.
     const double rest = st.fret, place = st.place;
-    const double at = rest > 0.0
-        ? fingerMetres(*guitar, s, rest, place)
+    const double contact = stoppedFret(rest, place);
+    const double at = contact > 0.0
+        ? fingerMetres(*guitar, s, contact, place)
         : clamp(current.pickMetres + pickLine[s], 0.055, 0.160);
     stopRub(s);
     guitar->setDamper(s, 1, at, fingerResistance, fingerWidth, 0.0025);
     const double lift = steadyStroke
         ? liftSeconds
         : logBetween(shortestLiftSeconds, longestLiftSeconds, uniformDraw(fretHand));
-    if (st.fret != 0.0)
+    if (contact > 0.0)
     {
+        // The reference stroke has no random draw. With the new neck loss,
+        // try the measured 1, 1.5 and 2 kg/s at frets 1-19, velocity 90.
+        // On each wound string 1 kg/s brings the steepest 20 ms fall
+        // (100 Hz to 1 kHz) closest on average to the recorded 26-30 dB
+        // interval. On the plain strings keep 2. Later lifts still vary.
         const double flesh = steadyStroke
-            ? fingerResistance
+            ? (StratString::construction(s).wound ? softestLift : fingerResistance)
             : logBetween(softestLift, firmestLift, uniformDraw(fretHand));
         guitar->liftFromFret(s, flesh);
         Event leave;
@@ -1193,18 +1218,14 @@ void StratPerformer::release(int s) noexcept
         leave.string = s;
         schedule(leave);
     }
-    const double noise = current.releaseNoise > 0.0 && !damping
+    // Draw the same hand pressure even at zero. Skipping rubForce there
+    // also changed the placement and force of later fret landings.
+    const double noise = !damping
         ? rubForce(s, releaseBrushNewtons * (2.0 * current.releaseNoise))
         : 0.0;
     const auto brushLength = static_cast<std::int64_t>(lift * sampleRate);
     if (noise > 0.0 && brushLength > 0)
-    {
-        const double u0 = math::Min(0.5, 0.5 * static_cast<double>(StratEngine::controlPeriod)
-                                            / static_cast<double>(brushLength));
-        const double v0 = releaseBrushMetres * sampleRate / static_cast<double>(brushLength)
-            * 6.0 * u0 * (1.0 - u0);
-        guitar->rub(s, at, v0, noise);
-    }
+        guitar->rub(s, at, brushSpeed(sampleRate, brushLength), noise);
     // The finger lets the string go still bent, as a player mutes a bend or
     // a vibrato where it is: dropping it here retuned the ringing string by
     // up to a whole tone in one step, a click and a downward swoop at every
@@ -1244,7 +1265,7 @@ void StratPerformer::release(int s) noexcept
     // recording's noise 77 to 85 dB down. The flesh is the finger's, where
     // the finger lies. The strings ring free from the next stroke, as the
     // recording's own lines do in each note.
-    const double restHand = rest > 0.0 ? rest : hand;
+    const double restHand = contact > 0.0 ? contact : hand;
     for (int t = 0; t < StratEngine::stringCount; ++t)
     {
         StringState& free = strings[static_cast<size_t>(t)];
@@ -1611,12 +1632,13 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
             const double oldAt = guitar->fretMetres(s, math::Max(from, 1.0));
             at = clamp(math::Min(oldAt, speaking * 0.84),
                        0.015, math::Max(0.015, speaking - 0.012));
-            const double noise = current.releaseNoise > 0.0 && !damping
+            const double noise = !damping
                 ? rubForce(s, 0.65 * releaseBrushNewtons * (2.0 * current.releaseNoise))
                 : 0.0;
             const auto brushLength = static_cast<std::int64_t>(0.008 * sampleRate);
             if (noise > 0.0 && brushLength > 0)
             {
+                guitar->rub(s, oldAt, brushSpeed(sampleRate, brushLength), noise);
                 st.releasing = true;
                 st.releaseAt = oldAt;
                 st.releaseStart = now;
@@ -1636,11 +1658,11 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
     }
     else
     {
-        // The lifted finger goes back down where it rests before it glides;
-        // until the slide crosses its first fret nothing else would stop the
-        // string there (StratEngine::liftFromFret).
+        // After a release mid-slide, resume the finger's travel from its
+        // fractional position, but restore contact at the actual fret. The
+        // new slide may end there without crossing another fret.
         if (lifted)
-            guitar->setFret(s, from);
+            guitar->setFret(s, stoppedFret(from, st.place));
         st.slide = true;
         const double velNorm = clamp(static_cast<double>(p.velocity) / 127.0, 0.0, 1.0);
         st.rubNewtons = rubForce(s, slideNewtons * (0.55 + 0.55 * velNorm));
@@ -1660,7 +1682,7 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
         lastPickedString = fret > 0 ? s : -1;
     const double endFret = latched == Articulation::legato ? fret : from;
     st.fret = endFret;
-    st.fretted = endFret > 0.0;
+    st.fretted = stoppedFret(endFret, st.place) > 0.0;
     st.struckAt = now;
     st.extraPressMetres = 0.0;
     guitar->setExtraFretPress(s, 0.0);
@@ -2021,9 +2043,11 @@ void StratPerformer::startStroke() noexcept
             const int line = latched == Articulation::slide && pendingCount == 1 && !damping
                 ? lineFor(p, false, from)
                 : -1;
+            if (line >= 0)
+                from = stoppedFret(from, strings[static_cast<size_t>(line)].place);
             if (line >= 0 && from >= 1.0 && from != p.note - openNote[line])
             {
-                notes[count].note = openNote[line] + static_cast<int>(math::Lround(from));
+                notes[count].note = openNote[line] + static_cast<int>(from);
                 notes[count].string = line;
                 shift[count] = p.note - notes[count].note;
                 picked[count] = true;
@@ -2708,9 +2732,7 @@ void StratPerformer::controlUpdate() noexcept
             // turn as the fingertip, its place behind the one it stops
             // (fingerMetres), crosses the one before. So a slide steps
             // through every fret between, as a fretted glissando does.
-            const double place = st.place;
-            const auto stopped = [place](double fret) { return math::Ceil(fret - place); };
-            const double before = stopped(st.fret);
+            const double before = stoppedFret(st.fret, st.place);
             const double u = st.slideLength > 0
                 ? static_cast<double>(now - st.slideStart) / static_cast<double>(st.slideLength)
                 : 1.0;
@@ -2731,9 +2753,9 @@ void StratPerformer::controlUpdate() noexcept
             }
             else
                 st.fret = st.slideFrom + (st.slideTo - st.slideFrom) * u * u * (3.0 - 2.0 * u);
-            if (stopped(st.fret) != before)
+            const double nextFret = stoppedFret(st.fret, st.place);
+            if (nextFret != before)
             {
-                const double nextFret = stopped(st.fret);
                 if (nextFret > 0.0)
                 {
                     st.fretted = true;
@@ -2784,20 +2806,14 @@ void StratPerformer::controlUpdate() noexcept
         }
         if (st.releasing)
         {
-            const double u = st.releaseLength > 0
-                ? static_cast<double>(now - st.releaseStart) / static_cast<double>(st.releaseLength)
-                : 1.0;
-            if (u >= 1.0)
+            const auto elapsed = now - st.releaseStart;
+            if (elapsed >= st.releaseLength)
             {
                 guitar->rub(s, st.releaseAt, 0.0, 0.0);
                 st.releasing = false;
             }
             else
-            {
-                guitar->rub(s, st.releaseAt,
-                            releaseBrushMetres * sampleRate / st.releaseLength * 6.0 * u * (1.0 - u),
-                            st.rubNewtons);
-            }
+                guitar->rub(s, st.releaseAt, brushSpeed(sampleRate, st.releaseLength, elapsed), st.rubNewtons);
         }
         if (st.note < 0 || !st.fretted)
             continue;
@@ -2974,6 +2990,8 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
     const bool micOn = current.micLevel > 0.0 || micLevelNow > 0.0;
     if (micOn && !micRan)
     {
+        micTap = math::Min(amp.delaySamples(), micDelaySize - 1);
+        micTapMix = 0.0;
         for (auto& side : micDelay)
             side.fill(0.0f);
     }
@@ -3047,7 +3065,7 @@ void StratPerformer::addMic(float* left, float* right, const float* micLeft, con
 {
     const double target = current.micLevel;
     const double sign = current.micInvert ? -1.0 : 1.0;
-    const int delay = amp.delaySamples() < micDelaySize ? amp.delaySamples() : micDelaySize - 1;
+    const int delay = math::Min(amp.delaySamples(), micDelaySize - 1);
     for (int i = 0; i < samples; ++i)
     {
         if (micLevelNow != target)
@@ -3058,13 +3076,32 @@ void StratPerformer::addMic(float* left, float* right, const float* micLeft, con
                                            : math::Max(micSignNow - 2.0 * micStep, sign);
         micDelay[0][static_cast<size_t>(micDelayHead)] = micLeft[i];
         micDelay[1][static_cast<size_t>(micDelayHead)] = micRight[i];
-        const size_t heard = static_cast<size_t>((micDelayHead - delay) & (micDelaySize - 1));
+        const size_t heard = static_cast<size_t>((micDelayHead - micTap) & (micDelaySize - 1));
+        double l = micDelay[0][heard], r = micDelay[1][heard];
+        if (micTap != delay || micTapMix > 0.0)
+        {
+            // Bypassing the amp or changing model can move its output by
+            // 11 or 15 samples depending on quality. Reverse in place if
+            // automation returns to the original delay during the fade.
+            if (micTapMix == 0.0)
+                micNextTap = delay;
+            micTapMix = micTap == delay ? math::Max(0.0, micTapMix - micStep)
+                                        : math::Min(1.0, micTapMix + micStep);
+            const size_t next = static_cast<size_t>((micDelayHead - micNextTap) & (micDelaySize - 1));
+            l += micTapMix * (micDelay[0][next] - l);
+            r += micTapMix * (micDelay[1][next] - r);
+            if (micTapMix == 1.0)
+            {
+                micTap = micNextTap;
+                micTapMix = 0.0;
+            }
+        }
         micDelayHead = (micDelayHead + 1) & (micDelaySize - 1);
         // Added on top of the rig, which keeps its own level (owner,
         // 2026-12-11: a dry microphone added after the cabinet, not a mix).
         const double air = micVoltsPerPascal * micSignNow * micLevelNow;
-        left[i] = static_cast<float>(left[i] + air * micDelay[0][heard]);
-        right[i] = static_cast<float>(right[i] + air * micDelay[1][heard]);
+        left[i] = static_cast<float>(left[i] + air * l);
+        right[i] = static_cast<float>(right[i] + air * r);
     }
 }
 

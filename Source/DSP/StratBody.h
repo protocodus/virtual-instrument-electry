@@ -76,21 +76,32 @@ namespace electry
 //
 // Under it that recording's neck sways in one more, broad resonance, where
 // Fleischer and Zwicker's Strat has a first, flat ridge and its dead spots at
-// 123 to 146 Hz: `broad`, the same under every fret, kept as it was fitted.
+// 123 to 146 Hz: `broad`, the same under every fret, with no radiating shape.
 // Read on the notes' first six partials (401 decays, against a rigid neck),
 // the one resonance left those under 160 Hz decaying 2.8 dB/s too slowly on
 // average; a second, fitted free beside it, landed at 98 to 144 Hz, Q 1.3 to
 // 5.7 and 3.0e-3 to 8.2e-3 s/kg (resampled by note, 10 to 90 %). The decays
 // fit within 1 % as well anywhere from 110 Hz at Q 1.5 to 140 Hz at Q 4, so
 // the open strings that ring along with a note, which that fit never saw,
-// chose in that valley: at 130 Hz, Q 1.5 and 3.68e-3 s/kg their lines at 60
+// chose the original fit: at 130 Hz, Q 1.5 and 3.68e-3 s/kg their lines at 60
 // to 130, 130 to 200 and 200 to 280 Hz stood +3.6, -13.1 and -1.3 dB from the
 // recording's (347 lines; without the broad mode 22, 28 and 12 dB under).
-// Those figures were read beside the one 423 Hz resonance. The recordings
-// were not at hand when the measured modes went in, so the broad mode has
-// not been fitted again beside them, and the two lower measured modes now add
-// to the lines at 130 to 280 Hz (README, Known gaps). It has no shape to
-// radiate with.
+//
+// Account for the measured modes before fitting that residual. At the 21
+// fundamentals below 160 Hz (open to fret 12), the loss from a bearing is
+// 40/ln(10) Z f Re(Y) dB/s to first order. Relative to the single 423 Hz
+// mode the three measured shapes already supply 1.08 of the missing 2.8
+// dB/s on average. The old broad mode adds another 4.22. Keeping its centre
+// and width gives a nominal 1.50e-3 s/kg. Preserving the old combined
+// bearing loss instead gives 2.74e-3. The old joint fit included sympathetic
+// lines, so its mean loss need not equal the original measured residual.
+//
+// Decide between those estimates on held notes. Mean absolute error in
+// fundamental decay (0.15-1.6 s, dB/s) at the old, 2.74 and 1.50 settings:
+// Clean El. Guitar, eight pitches below 160 Hz, 96 downstrokes 3.58 / 2.86 /
+// 2.43 and 96 upstrokes 5.80 / 5.05 / 3.96. The '62 medium layer gives
+// 5.16 / 4.30 / 3.30. Keep the lower error. The measured shapes stay put.
+// The sympathetic lines above are historical and have not been refitted.
 class StratBody
 {
 public:
@@ -111,7 +122,8 @@ public:
         {130.0, 1.5},
     }};
     // The broad mode's conductance at its peak, s/kg, under every fret.
-    static constexpr double broadConductance = 3.68e-3;
+    static constexpr double broadRoot = 0.03872983346207417; // sqrt(1.50e-3)
+    static constexpr double broadConductance = broadRoot * broadRoot;
 
     // What a point of the instrument moves by, m/s, for each unit of a mode's
     // velocity: `along` runs from the saddle (0) to the nut (1) as a share of
@@ -290,8 +302,6 @@ private:
          {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
           0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 8.5, 15.0}},
     }};
-    // The square root of broadConductance.
-    static constexpr double broadRoot = 6.066e-2;
     // Above every shape under a string: 1.304e-3 (124.5 + 20.5) is 0.19.
     static constexpr double largestShape = 0.2;
 

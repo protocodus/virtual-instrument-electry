@@ -323,10 +323,38 @@ void checkRetune()
         audible = audible || std::abs(v) > 0.0f;
     check(audible, "mic still sounds after a large bend at 384 kHz");
 }
+
+// Shortening a string on a fixed grid gives exactly the same radiation
+// as leaving the unused part at rest. Include points closer to the mic
+// than the saddle and repeat across an air-ring wrap.
+void checkShortenedGrid()
+{
+    auto full = std::make_unique<electry::StringMic>();
+    auto shortGrid = std::make_unique<electry::StringMic>();
+    full->prepare(48000.0);
+    shortGrid->prepare(48000.0);
+    constexpr int length = 192;
+    float z[length] {}, y[length] {};
+    bool same = true;
+    for (int points : {length, 40, 4, 176, 8, length})
+        for (int n = 0; n < 512; ++n)
+        {
+            // Come to rest before shortening so the reference has no
+            // acceleration left at the removed points.
+            for (int p = 0; p < points; ++p)
+                z[p] = n == 511 ? 0.0f : 0.0001f * ((n + p) % 17);
+            shortGrid->add(0, z, y, points, 0.002);
+            full->add(0, z, y, length, 0.002);
+            if (shortGrid->next() != full->next())
+                same = false;
+        }
+    check(same, "a shortened microphone grid matches a silent tail sample for sample");
+}
 } // namespace
 
 int main()
 {
+    checkShortenedGrid();
     checkRetune();
     // The strings' rail spacing at their open pitches: twice the scale a
     // period, over the rate.
