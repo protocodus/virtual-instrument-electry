@@ -4,6 +4,8 @@
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
 
+#include <limits>
+
 namespace electry
 {
 namespace
@@ -517,6 +519,7 @@ void StratEngine::setFret(int stringIndex, double fret, bool glide) noexcept
         return;
     Pending& p = pending[static_cast<size_t>(stringIndex)];
     StratString& string = strings[static_cast<size_t>(stringIndex)];
+    fret = sanitizeClamped(fret, -12.0, 36.0, 0.0);
     if (fret == 0.0 && !glide && (string.isLifted() || string.isJoiningOpen()))
     {
         p.fret = 0.0;
@@ -563,6 +566,8 @@ void StratEngine::rub(int stringIndex, double metresFromBridge, double speed,
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
     StratString& string = strings[static_cast<size_t>(stringIndex)];
+    if (!math::IsFinite(metresFromBridge) || !math::IsFinite(speed) || !math::IsFinite(newtons))
+        return;
     if (speed == 0.0 && !string.isRubbing())
         return;
     string.rub(metresFromBridge, speed, newtons);
@@ -573,6 +578,9 @@ void StratEngine::press(int stringIndex, double fret, double depthMetres, double
                         double landingScale) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
+        return;
+    if (!math::IsFinite(fret) || !math::IsFinite(depthMetres) || !math::IsFinite(seconds)
+        || !math::IsFinite(landingScale) || seconds * stringRate > std::numeric_limits<int>::max())
         return;
     setFret(stringIndex, fret);
     strings[static_cast<size_t>(stringIndex)].press(depthMetres, seconds, landingScale);
@@ -703,6 +711,9 @@ void StratEngine::pluck(int stringIndex, double forceNewtons, double metresFromB
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
     StratString& string = strings[static_cast<size_t>(stringIndex)];
+    if (!string.validStroke(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
+                            heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale))
+        return;
     if (string.isJoiningOpen())
     {
         string.setFingerEnd(0.0);

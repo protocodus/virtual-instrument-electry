@@ -1120,6 +1120,31 @@ void testNanAndGuardResistance()
     }
 }
 
+void testInvalidStrokePreservesMotion()
+{
+    auto a = makeEngine(Position::bridge);
+    auto b = makeEngine(Position::bridge);
+    for (auto* engine : {a.get(), b.get()})
+        engine->pluck(2, 1.0, 0.10, 0.0004);
+    check(render(*a, 0.01) == render(*b, 0.01), "matching stroke before invalid input");
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    b->pluck(0, nan, 0.08, 0.001);
+    b->pluck(0, 1.0, nan, 0.001);
+    b->pluck(2, 1.0, 0.08, inf);
+    b->pluck(2, 1.0, 0.08, 1e20);
+    b->pluck(2, 1.0, 0.08, 0.001, 2.0, false, nan);
+    b->liftFromFret(2, inf);
+    b->press(2, 8.0, nan, 0.001);
+    b->press(2, nan, 0.001, 0.001);
+    b->press(2, 8.0, 0.001, 1e20);
+    b->rub(2, 0.10, inf, 0.5);
+    check(render(*a, 0.02) == render(*b, 0.02), "invalid strokes leave the sounding chord alone");
+    for (auto* engine : {a.get(), b.get()})
+        engine->pluck(0, 1.0, 0.10, 0.0004);
+    check(render(*a, 0.04) == render(*b, 0.04), "next stroke sees the original pickup gap without reset");
+}
+
 void testStickSlipRoughnessClockAndLossPassivity()
 {
     // (a) Stick-slip finite energy and clean settling on stroke across rates.
@@ -1308,6 +1333,7 @@ int main()
     testCoilPickOverlapFreeAttack();
     testOpenPluckDuringOpenJoin();
     testNanAndGuardResistance();
+    testInvalidStrokePreservesMotion();
     testStickSlipRoughnessClockAndLossPassivity();
     testOversamplingModes();
     if (failures == 0)

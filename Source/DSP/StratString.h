@@ -2,6 +2,7 @@
 
 #include "StratBody.h"
 #include "ProtocodusDSP/Filters/OnePole.h"
+#include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Math/Complex.h"
 
 #include <array>
@@ -135,6 +136,11 @@ public:
     void setDamper(int damper, double metresFromBridge, double kilogramsPerSecond,
                    double widthMetres = 0.0, double rampSeconds = 0.0) noexcept;
 
+    // Check a stroke before touching either the pickup observer or the
+    // string. Both use the same force and position, even on a repick.
+    bool validStroke(double force, double position, double seconds, double speed,
+                     double held, double stiffness, double scrape) const noexcept;
+
     // Plucks the string: the force at which it slips off the pick (its sign
     // the stroke's direction), the pick's distance from the bridge and the
     // time the release takes. With a stroke speed the hand first drives the
@@ -209,7 +215,10 @@ public:
     // along the string a rail sample, and each plane's velocity (m/s) every
     // `stride` rail samples from the saddle to the fret end, at most
     // `maxPoints` of them; returns how many it wrote.
-    double metresPerSample() const noexcept { return 1.0 / samplesPerMetre; }
+    double metresPerSample() const noexcept
+    {
+        return leftLength == leftTarget ? settledSpacing : movingSpacing;
+    }
     int velocities(float* towardPoles, float* alongTop, int stride, int maxPoints) const noexcept
     {
         const int count = leftLength / stride + 1;
@@ -273,13 +282,13 @@ private:
     // loss adds to the string's on every trip: seventh order keeps it under
     // 4 dB/s on the high E at 8 kHz (third order loses 75, more than the
     // string's own 37).
+    protocodus::dsp::filters::Lagrange7TapPair fretTap;
+
     struct LoopTap
     {
         int base = 3;
         float weight[8] {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     };
-    static LoopTap loopTapAt(double position) noexcept;
-    static void loopTapPair(double first, double second, LoopTap& a, LoopTap& b) noexcept;
     static LoopTap pickupTapAt(double position, double halfApertureSamples, double maxPosition) noexcept;
 
     // One plane of the swing: its rails and its fret end's filter states.
@@ -291,8 +300,6 @@ private:
         std::array<float, dispersionSections> allpassState {};
         float dcMean = 0.0f;
         double historySum = 0.0;
-        double loopTapPosition = -1.0;
-        LoopTap loopTap;
         std::array<float, railSize> right {};
         std::array<float, railSize> left {};
     };
@@ -307,9 +314,6 @@ private:
     void designDispersion(double stiffnessNow, double f0) noexcept;
     double positionSamples(double metres) const noexcept;
     float readRight(const Plane& plane, const Tap& tap) const noexcept;
-    float readRight(const Plane& plane, const LoopTap& tap) const noexcept;
-    void readRightPair(const LoopTap& polesTap, const LoopTap& topTap,
-                       float& polesOut, float& topOut) const noexcept;
     float readLeft(const Plane& plane, const Tap& tap) const noexcept;
     void readPickupPair(const LoopTap& tap, float& towardPoles, float& alongTop) const noexcept;
     void clearLeft(int fromPosition, int toPosition) noexcept;
@@ -331,6 +335,8 @@ private:
     double restPitch = 1.0;
     double samplesPerMetre = 0.0;
     double characteristicImpedance = 0.0;
+    void updateMicSpacing(double speakingMetres) noexcept;
+    double movingSpacing = 0.0, settledSpacing = 0.0;
     int leftLength = 0;       // rail L, integer
     int leftTarget = 0;       // where a glide is taking it
     // The whole loop in samples less the fret-end filters' phase delay;

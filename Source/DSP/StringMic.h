@@ -191,7 +191,7 @@ private:
 
 inline void StringMic::prepare(double stringRate) noexcept
 {
-    rate = stringRate;
+    rate = sanitizeSampleRate(stringRate);
     constexpr double c = 343.2; // air at 20 C, m/s (spec)
     for (int s = 0; s < stringCount; ++s)
     {
@@ -303,6 +303,8 @@ inline void StringMic::reset() noexcept
     woodPrimed = false;
     for (Line& line : lines)
     {
+        line.lastZ.fill(0.0f);
+        line.lastY.fill(0.0f);
         line.primed = false;
         line.staging = 0;
     }
@@ -357,6 +359,11 @@ inline void StringMic::design(int string, double metresPerPoint, int points) noe
             highest = whole + 1 > highest ? whole + 1 : highest;
         }
     }
+    // A redesign at a shorter length discards the old fret end. When
+    // these points return their derivative must start from rest, just
+    // like the tail cleared in stage() for a fixed design.
+    for (int p = points; p < line.designedPoints; ++p)
+        line.lastZ[static_cast<size_t>(p)] = line.lastY[static_cast<size_t>(p)] = 0.0f;
     // Every source's two entries, bin by bin.
     line.firstSlot = lowest;
     line.bins = highest - lowest + 1;
@@ -524,13 +531,29 @@ inline void StringMic::scatter(int string, int at) noexcept
     const Entry* entry = line.entry.data();
     const int* start = line.binStart.data();
     float* air = ring.data();
-    for (int b = 0; b < line.bins; ++b)
+    // Adjacent bins overlap by three samples. Carry those lanes in a
+    // register instead of reloading a four-float window immediately after
+    // a shifted store. Finish the window at wrap before restarting at 0,
+    // preserving the ring extension and each sample's summation order.
+    int b = 0;
+    while (b < line.bins)
     {
-        Float4 sum = Float4::Splat(0.0f);
-        for (int e = start[b]; e < start[b + 1]; ++e)
-            sum += Float4::Splat(entry[e].weight) * Float4::Load(staged + entry[e].staged);
-        float* to = air + ((at + line.firstSlot + b) & ringMask);
-        (Float4::Load(to) + sum).Store(to);
+        const int offset = (at + line.firstSlot + b) & ringMask;
+        const int end = protocodus::dsp::math::Min(line.bins, b + ringSize - offset);
+        float* to = air + offset;
+        Float4 window = Float4::Load(to);
+        for (;;)
+        {
+            Float4 sum = Float4::Splat(0.0f);
+            for (int e = start[b]; e < start[b + 1]; ++e)
+                sum += Float4::Splat(entry[e].weight) * Float4::Load(staged + entry[e].staged);
+            window += sum;
+            if (++b == end)
+                break;
+            *to++ = window[0];
+            window = Float4::Of(window[1], window[2], window[3], to[3]);
+        }
+        window.Store(to);
     }
     for (int j = 0; j < block - 1; ++j)
     {
@@ -556,8 +579,17 @@ inline void StringMic::add(int string, const float* towardPoles, const float* al
 inline void StringMic::add(int string, int points, double metresPerSample) noexcept
 {
     Line& line = lines[static_cast<size_t>(string)];
-    points = points < maxPoints ? points : maxPoints;
     const double metresPerPoint = metresPerSample * stride[static_cast<size_t>(string)];
+    if (points <= 0 || !(metresPerPoint > 0.0) || !isFinite(metresPerPoint))
+        return;
+    points = points < maxPoints ? points : maxPoints;
+    // The longest supported string (-12 frets) is two open lengths.
+    // Even at 384 kHz this span fits the air ring, including the image
+    // and both interpolation taps. Reject nonphysical extensions from
+    // direct callers before constructing a delay table.
+    constexpr double maxLength = 1.5; // metres, includes saddle setback
+    if ((points - 1) * metresPerPoint > maxLength)
+        points = 1 + static_cast<int>(maxLength / metresPerPoint);
     // A bend or the arm moves each point along the string as the wave speed
     // changes; the weights follow once a point at the nut has moved 0.6 mm.
     // The block's earlier samples leave with the weights they were made for

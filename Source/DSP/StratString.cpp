@@ -1,4 +1,5 @@
 #include "StratString.h"
+#include <limits>
 #include "DspCompatibility.h"
 #include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/DelayLine.h"
@@ -220,60 +221,6 @@ StratString::Tap StratString::tapAt(double position) noexcept
     return tap;
 }
 
-StratString::LoopTap StratString::loopTapAt(double position) noexcept
-{
-    // Seventh-order Lagrange over base..base+7, the read point inside the
-    // middle interval [y3, y4]. Positions are positive, so truncation is floor.
-    const int base0 = static_cast<int>(position);
-    LoopTap tap;
-    tap.base = base0 - 3;
-    double w[8] {};
-    protocodus::dsp::filters::Lagrange7Weights(position - static_cast<double>(base0), w);
-    for (int i = 0; i < 8; ++i)
-        tap.weight[i] = static_cast<float>(w[i]);
-    return tap;
-}
-
-void StratString::loopTapPair(double first, double second, LoopTap& a, LoopTap& b) noexcept
-{
-    // Seventh-order Lagrange over base..base+7, paired in Double2 so both
-    // planes' fret-end weights are computed together with identical IEEE-754 order.
-    const int baseA = static_cast<int>(first);
-    const int baseB = static_cast<int>(second);
-    a.base = baseA - 3;
-    b.base = baseB - 3;
-    const Double2 t = Double2::Of(first - static_cast<double>(baseA),
-                                  second - static_cast<double>(baseB));
-    const Double2 u = Double2::Splat(3.0) + t;
-    Double2 left[8] {};
-    Double2 right[8] {};
-    left[0] = Double2::Splat(1.0);
-#if defined(__clang__)
-#pragma unroll
-#endif
-    for (int k = 1; k < 8; ++k)
-        left[k] = left[k - 1] * (u - Double2::Splat(static_cast<double>(k - 1)));
-    right[7] = Double2::Splat(1.0);
-#if defined(__clang__)
-#pragma unroll
-#endif
-    for (int k = 6; k >= 0; --k)
-        right[k] = right[k + 1] * (u - Double2::Splat(static_cast<double>(k + 1)));
-    constexpr double kInvFact[8] {
-        -1.0 / 5040.0, 1.0 / 720.0, -1.0 / 240.0, 1.0 / 144.0,
-        -1.0 / 144.0,  1.0 / 240.0, -1.0 / 720.0,  1.0 / 5040.0
-    };
-#if defined(__clang__)
-#pragma unroll
-#endif
-    for (int k = 0; k < 8; ++k)
-    {
-        const Double2 wk = left[k] * right[k] * Double2::Splat(kInvFact[k]);
-        a.weight[k] = static_cast<float>(wk[0]);
-        b.weight[k] = static_cast<float>(wk[1]);
-    }
-}
-
 StratString::LoopTap StratString::pickupTapAt(double position, double halfApertureSamples,
                                               double maxPosition) noexcept
 {
@@ -384,8 +331,7 @@ void StratString::settle() noexcept
 void StratString::reset() noexcept
 {
     settle();
-    for (Plane* plane : {&poles, &top})
-        plane->loopTapPosition = -1.0;
+    fretTap = {};
     write = 0;
     skipped = -1;
     force = forceStart = forceEnd = 0.0;
@@ -439,6 +385,8 @@ void StratString::reset() noexcept
 
 void StratString::setFingerEnd(double kilogramsPerSecond) noexcept
 {
+    if (!isFinite(kilogramsPerSecond))
+        return;
     const double z = characteristicImpedance;
     const bool nextLifted = kilogramsPerSecond > 0.0;
     if (nextLifted)
@@ -767,9 +715,35 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     // B grows as the speaking length squared shrinks and falls with tension.
     const double stiffnessNow = (fret == 0.0 ? spec->stiffness : spec->stiffness * math::Pow(2.0, fret / 6.0))
         / tensionRatio;
+    constexpr double refit = 0.02;
     if (designedStiffness < 0.0
-        || math::Abs(stiffnessNow / designedStiffness - 1.0) > 0.02)
+        || math::Abs(stiffnessNow / designedStiffness - 1.0) > refit)
+    {
+        const float previous = allpassCoefficient;
         designDispersion(stiffnessNow, fundamental);
+        // Each section stores w = x - a w[-1], so a steady velocity x
+        // leaves x / (1 + a). A refret or bend can change a from near -1
+        // to 0, dumping a much larger velocity into the rail
+        // even when the split stays put. Carry x over on a jump. Only
+        // shrink the state, never boost it on the return.
+        //
+        // Scaling on every small upward refit would drain a held note
+        // during vibrato.
+        // Leave room for two ordinary refit steps, then blend to full
+        // correction over the next two to avoid a step at the boundary.
+        if (tuned && allpassCoefficient > previous)
+        {
+            const double ratio = (1.0 + allpassCoefficient) / (1.0 + previous);
+            if (ratio > 1.0 + 2.0 * refit)
+            {
+                const double amount = math::Min(1.0, (ratio - 1.0 - 2.0 * refit) / (2.0 * refit));
+                const float scale = static_cast<float>(1.0 + amount * (1.0 / ratio - 1.0));
+                for (Plane* plane : {&poles, &top})
+                    for (float& state : plane->allpassState)
+                        state *= scale;
+            }
+        }
+    }
 
     const double w0 = 2.0 * pi * fundamental / sampleRate;
     double s0 = 0.0, c0 = 0.0;
@@ -792,7 +766,14 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     const double half = 0.5 * total;
     const int halfWhole = static_cast<int>(half);
 
-    if (!tuned || (fretMoved && !glide))
+    // A large pitch jump can shorten the round trip faster than the
+    // left rail can walk (one cell per sample). If the right rail would
+    // run out of history for its eight taps, move the split as on a
+    // refret. The converse jump must also fit on the right rail.
+    const double rightAtTarget = total - leftLength;
+    const double minRead = 3.0 + stretch + math::Max(0.0, topShortfall - neckDelay);
+    const bool relocate = rightAtTarget < minRead || rightAtTarget > railSize - 5.0;
+    if (!tuned || relocate || (fretMoved && !glide))
     {
         // Stop the string at the new fret now. Waves beyond a shorter
         // string are trapped behind the finger; a longer string has nothing
@@ -817,6 +798,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
         loopDelayStep = 0.0;
         rampRemaining = 0;
         tuned = true;
+        updateMicSpacing(speaking);
         setTaps(tapMetres);
         placeDampers();
         tunedLeftLength = leftLength;
@@ -825,18 +807,34 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
 
     // A bend keeps the left rail and lets the right rail's read absorb the
     // change, until the split drifts from the string's middle; a glide
-    // follows the middle. The left rail then moves one sample at a time.
+    // follows the middle. A split already in motion must follow the
+    // new midpoint too. Otherwise a reversed bend inside the deadband
+    // can keep lengthening the left rail until the right disappears.
     const double split = total - leftLength;
-    if (glide || math::Abs(split - half) > 0.1 * half + 2.0)
+    if (glide || leftLength != leftTarget || math::Abs(split - half) > 0.1 * half + 2.0)
         leftTarget = halfWhole;
     loopDelayTarget = total;
     rampRemaining = rampSamples;
     loopDelayStep = (loopDelayTarget - loopDelay) / rampSamples;
+    updateMicSpacing(speaking);
     setTaps(tapMetres);
     placeDampers();
     // The skip above needs the rails where this call placed the taps: a
     // left rail still walking to its target has not arrived there yet.
     tunedLeftLength = leftLength == leftTarget ? leftLength : -1;
+}
+
+void StratString::updateMicSpacing(double speakingMetres) noexcept
+{
+    // Do not drop moving sources on a bend and differentiate them
+    // against silence on release. Fit the entire walk between saddle
+    // and fret, then restore the physical spacing at its destination.
+    // Two fixed grids avoid redesigning hundreds of mic paths at each
+    // one-cell step. Retargeting or damping computes both again.
+    const double spacing = 1.0 / samplesPerMetre;
+    const int longest = math::Max(leftLength, leftTarget);
+    movingSpacing = longest * spacing > speakingMetres ? speakingMetres / longest : spacing;
+    settledSpacing = leftTarget * spacing > speakingMetres ? speakingMetres / leftTarget : spacing;
 }
 
 double StratString::lastUsablePosition() const noexcept
@@ -1013,17 +1011,19 @@ void StratString::updateDamperTuning() noexcept
         loopDelay = loopDelayTarget = total;
         loopDelayStep = 0.0;
         rampRemaining = 0;
+        updateMicSpacing(fretMetres(fret));
         setTaps(tapMetres);
         placeDampers();
         tunedLeftLength = leftLength;
         return;
     }
     const double split = total - leftLength;
-    if (math::Abs(split - half) > 0.1 * half + 2.0)
+    if (leftLength != leftTarget || math::Abs(split - half) > 0.1 * half + 2.0)
         leftTarget = halfWhole;
     loopDelayTarget = total;
     rampRemaining = rampSamples;
     loopDelayStep = (loopDelayTarget - loopDelay) / rampSamples;
+    updateMicSpacing(fretMetres(fret));
     setTaps(tapMetres);
     placeDampers();
     tunedLeftLength = leftLength == leftTarget ? leftLength : -1;
@@ -1242,6 +1242,14 @@ void StratString::bakePickArrest() noexcept
     pickArrestLength = pickArrestRemaining = 0;
 }
 
+bool StratString::validStroke(double force, double position, double seconds, double speed,
+                              double held, double stiffness, double scrape) const noexcept
+{
+    return isFinite(force) && isFinite(position) && isFinite(seconds)
+        && seconds * sampleRate <= std::numeric_limits<int>::max()
+        && isFinite(speed) && isFinite(held) && isFinite(stiffness) && isFinite(scrape);
+}
+
 void StratString::pluck(double forceNewtons, double metresFromBridge,
                         double releaseSeconds, double strokeMetresPerSecond,
                         bool opposedPlanes, double heldShare,
@@ -1249,7 +1257,9 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
                         double wrapScrapeScale, double strokeSeed,
                         double pickTransient, double pickJitter) noexcept
 {
-    if (!tuned || spec == nullptr)
+    if (!tuned || spec == nullptr
+        || !validStroke(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
+                        heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale))
         return;
     if (openJoinPending)
         finishOpenJoin();
@@ -1375,6 +1385,8 @@ void StratString::rub(double metresFromBridge, double speed, double newtons) noe
 {
     if (!tuned || spec == nullptr)
         return;
+    if (!isFinite(metresFromBridge) || !isFinite(speed) || !isFinite(newtons))
+        return;
     if (speed == 0.0 && !isRubbing())
         return;
     if (speed != 0.0)
@@ -1399,12 +1411,15 @@ void StratString::rub(double metresFromBridge, double speed, double newtons) noe
 
 void StratString::press(double depthMetres, double seconds, double landingScale) noexcept
 {
+    if (!isFinite(depthMetres) || !isFinite(seconds) || !isFinite(landingScale)
+        || seconds * sampleRate > std::numeric_limits<int>::max())
+        return;
     pressDepth = depthMetres;
     // Up to twice the rigid stroke's speed the path still runs one way,
     // starting slower and landing faster: a finger driven into the fret.
     pressLanding = math::Min(landingShare * landingScale, 2.0);
     pressPosition = 0;
-    pressLength = math::Max(1, static_cast<int>(math::Ceil(seconds * sampleRate)));
+    pressLength = seconds > 0.0 ? math::Max(1, static_cast<int>(math::Ceil(seconds * sampleRate))) : 1;
 }
 
 float StratString::fingerForce() noexcept
@@ -1495,71 +1510,6 @@ float StratString::readRight(const Plane& plane, const Tap& tap) const noexcept
          + tap.weight[1] * plane.right[static_cast<size_t>((index - 1) & railMask)]
          + tap.weight[2] * plane.right[static_cast<size_t>((index - 2) & railMask)]
          + tap.weight[3] * plane.right[static_cast<size_t>((index - 3) & railMask)];
-}
-
-float StratString::readRight(const Plane& plane, const LoopTap& tap) const noexcept
-{
-    const int index = (write - tap.base) & railMask;
-    if (index >= 7)
-    {
-        const float* r = plane.right.data() + index;
-        const float* w = tap.weight;
-        return ((((((w[0] * r[0] + w[1] * r[-1]) + w[2] * r[-2]) + w[3] * r[-3])
-                  + w[4] * r[-4]) + w[5] * r[-5]) + w[6] * r[-6]) + w[7] * r[-7];
-    }
-    const float* w = tap.weight;
-    const float* r = plane.right.data();
-    return ((((((w[0] * r[static_cast<size_t>(index)]
-               + w[1] * r[static_cast<size_t>((index - 1) & railMask)])
-              + w[2] * r[static_cast<size_t>((index - 2) & railMask)])
-             + w[3] * r[static_cast<size_t>((index - 3) & railMask)])
-            + w[4] * r[static_cast<size_t>((index - 4) & railMask)])
-           + w[5] * r[static_cast<size_t>((index - 5) & railMask)])
-          + w[6] * r[static_cast<size_t>((index - 6) & railMask)])
-         + w[7] * r[static_cast<size_t>((index - 7) & railMask)];
-}
-
-ELECTRY_FORCE_INLINE void StratString::readRightPair(const LoopTap& polesTap, const LoopTap& topTap,
-                                                       float& polesOut, float& topOut) const noexcept
-{
-    const int ip = (write - polesTap.base) & railMask;
-    const int it = (write - topTap.base) & railMask;
-    const float* pw = polesTap.weight;
-    const float* tw = topTap.weight;
-    if (ip >= 7 && it >= 7)
-    {
-        const float* pr = poles.right.data() + ip;
-        const float* tr = top.right.data() + it;
-        Float2 acc = Float2::Of(pw[1], tw[1]) * Float2::Of(pr[-1], tr[-1]);
-        acc = math::MulAdd(acc, Float2::Of(pw[0], tw[0]), Float2::Of(pr[0], tr[0]));
-#if defined(__clang__)
-#pragma unroll
-#endif
-        for (int k = 2; k < 8; ++k)
-            acc = math::MulAdd(acc, Float2::Of(pw[k], tw[k]), Float2::Of(pr[-k], tr[-k]));
-        polesOut = acc[0];
-        topOut = acc[1];
-        return;
-    }
-    const float* pr = poles.right.data();
-    const float* tr = top.right.data();
-    Float2 acc = Float2::Of(pw[1], tw[1]) * Float2::Of(pr[static_cast<size_t>((ip - 1) & railMask)],
-                                                      tr[static_cast<size_t>((it - 1) & railMask)]);
-    acc = math::MulAdd(acc, Float2::Of(pw[0], tw[0]),
-                       Float2::Of(pr[static_cast<size_t>(ip)], tr[static_cast<size_t>(it)]));
-#if defined(__clang__)
-#pragma unroll
-#endif
-    for (int k = 2; k < 8; ++k)
-    {
-        acc = math::MulAdd(
-            acc,
-            Float2::Of(pw[k], tw[k]),
-            Float2::Of(pr[static_cast<size_t>((ip - k) & railMask)],
-                       tr[static_cast<size_t>((it - k) & railMask)]));
-    }
-    polesOut = acc[0];
-    topOut = acc[1];
 }
 
 float StratString::readLeft(const Plane& plane, const Tap& tap) const noexcept
@@ -1933,30 +1883,7 @@ float StratString::arrive() noexcept
     // Both planes share the string's tension, and so its stretch.
     const double readAt = loopDelay - stretch - leftLength;
     const double topAt = readAt - topShortfall + neckDelay;
-    if (topAt != top.loopTapPosition && readAt != poles.loopTapPosition)
-    {
-        top.loopTapPosition = topAt;
-        poles.loopTapPosition = readAt;
-        loopTapPair(topAt, readAt, top.loopTap, poles.loopTap);
-    }
-    else
-    {
-        if (topAt != top.loopTapPosition)
-        {
-            top.loopTapPosition = topAt;
-            top.loopTap = loopTapAt(topAt);
-        }
-        if (readAt != poles.loopTapPosition)
-        {
-            poles.loopTapPosition = readAt;
-            poles.loopTap = loopTapAt(readAt);
-        }
-    }
-    // Process top and poles loop filter + wrap + 4-stage allpass together in Float2.
-    float polesAtFret = 0.0f;
-    float topAtFret = 0.0f;
-    readRightPair(poles.loopTap, top.loopTap, polesAtFret, topAtFret);
-    const Float2 atFret = Float2::Of(polesAtFret, topAtFret);
+    const Float2 atFret = fretTap.Read(poles.right, top.right, write, readAt, topAt);
     const Float2 lGain = Float2::Splat(lossGain);
     const Float2 lZero = Float2::Splat(lossZero);
     const Float2 lPole = Float2::Splat(lossPole);

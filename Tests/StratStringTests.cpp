@@ -892,6 +892,58 @@ void testBendAndGlide()
     }
 }
 
+void testLargeBendRelocatesBothRails()
+{
+    // At 4x pitch, the old left rail alone is longer than a full new
+    // period. Neither a 32 nor a 64 sample ramp can walk it far enough.
+    // The safe split must therefore be immediate and independent of the
+    // ramp duration. The old allpass states must not burst into the rail.
+    for (double rate : {48000.0, 384000.0})
+        for (int s : {0, 5})
+        {
+            const auto jump = [&](int ramp) {
+                auto string = std::make_unique<StratString>();
+                string->prepare(rate, s, ramp);
+                string->setTaps({bridgeMetres, 0.098, neckMetres});
+                string->pluck(lightNewtons, pickMetres, 0.0002);
+                run(*string, rate, 0.2, 0);
+                string->setTuning(0.0, 16.0);
+                return run(*string, rate, 0.1, 0);
+            };
+            const auto bent = jump(32);
+            check(bent == jump(64), "a two-octave bend relocates the split before reading the shorter loop");
+            const auto& spec = StratString::construction(s);
+            const double z = spec.kilogramsPerMetre * 2.0 * StratString::scaleMetres * spec.openHz;
+            const double peak = peakAbs(bent);
+            check(peak > 0.0 && peak < lightNewtons / z,
+                  "relocating the rails keeps the peak below two incident pluck waves");
+        }
+}
+
+void testReversedBend()
+{
+    // Begin opening a very short loop, then reverse while the split
+    // passes the midpoint of the new note. An old target used to keep
+    // walking past that note's entire period.
+    constexpr double rate = 48000.0;
+    constexpr int index = 1; // A2, 110 Hz
+    auto string = std::make_unique<StratString>();
+    string->prepare(rate, index, 32);
+    string->setTaps({bridgeMetres, 0.098, neckMetres});
+    string->pluck(lightNewtons, pickMetres, 0.0002);
+    run(*string, rate, 0.2, 0);
+    string->setTuning(0.0, 16.0);
+    run(*string, rate, 0.1, 0);
+    string->setTuning(0.0, 1.0);
+    run(*string, rate, 34.0 / rate, 0);
+    string->setTuning(0.0, 2.4 * 2.4);
+    const auto after = run(*string, rate, 0.71, 0);
+    const double target = 2.4 * StratString::construction(index).openHz;
+    const double hz = peakFrequency(after, rate, target, 4.0);
+    std::printf("reversed bend %.3f Hz, target %.3f Hz\n", hz, target);
+    check(std::abs(cents(hz, target)) < 1.0, "a rapid bend reversal stays in tune");
+}
+
 void testFretJumpsStayBounded()
 {
     const double rate = 44100.0;
@@ -1451,6 +1503,8 @@ int main()
     testPalm();
     testTensionModulation();
     testBendAndGlide();
+    testLargeBendRelocatesBothRails();
+    testReversedBend();
     testFretJumpsStayBounded();
     testPickContact();
     testRestingDeflection();

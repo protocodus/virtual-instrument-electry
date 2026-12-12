@@ -12,6 +12,7 @@
 // everything else it must get right: the geometry, the delays, the image,
 // the weights and the sum over its points.
 #include "DSP/StringMic.h"
+#include "DSP/StratEngine.h"
 #include "DSP/StratBody.h"
 
 #include <cmath>
@@ -210,10 +211,123 @@ void runWood(int mode, double hz, double rate)
     std::snprintf(what, sizeof what, "wood mode %d at %.0f Hz: phase within 1 degree of the exact integral", mode, hz);
     check(std::fabs(degrees) <= 1.0, what);
 }
+void checkRetune()
+{
+    // One point near the old end moves. Shorten the speaking length and
+    // change the wave speed mid-block. With all velocities now zero, no
+    // acceleration from that old point can return when the string grows.
+    auto mic = std::make_unique<electry::StringMic>();
+    for (bool reset : {false, true})
+    {
+        mic->prepare(48000.0);
+        float z[80] {}, y[80] {};
+        z[72] = 0.1f;
+        mic->add(0, z, y, 80, 0.002);
+        mic->next();
+        if (reset)
+        {
+            mic->reset();
+            mic->prepare(48000.0);
+        }
+        z[72] = 0.0f;
+        for (int n = 0; n < 128; ++n)
+        {
+            mic->add(0, z, y, 32, 0.0021);
+            mic->next();
+        }
+        bool quiet = true;
+        for (int n = 0; n < 128; ++n)
+        {
+            mic->add(0, z, y, 80, 0.002);
+            quiet = mic->next() == 0.0 && quiet;
+        }
+        check(quiet, "reopened end has no stale acceleration");
+    }
+
+    mic->prepare(384000.0);
+    auto s = std::make_unique<electry::StratString>();
+    s->prepare(384000.0, 0, 128);
+    s->pluck(0.5, 0.1, 0.0008);
+    std::array<float, 3> poles {}, top {};
+    std::array<float, electry::StringMic::maxPoints> z {}, y {};
+    for (int n = 0; n < 512; ++n)
+        s->process(poles, top);
+    const int initialPoints = s->velocities(z.data(), y.data(), mic->pointStride(0),
+                                            static_cast<int>(z.size()));
+    s->setTuning(0.0, 1.4);
+    check(s->velocities(z.data(), y.data(), mic->pointStride(0), static_cast<int>(z.size())) == initialPoints,
+          "changing wave speed preserves the live radiating points before the split has moved");
+    for (double ratio : {1.4, 16.0, 1.0})
+    {
+        s->setTuning(0.0, ratio);
+        bool inRange = true;
+        double previous = s->metresPerSample();
+        int gridChanges = 0;
+        for (int n = 0; n < 4096; ++n)
+        {
+            s->process(poles, top);
+            const int stride = mic->pointStride(0);
+            const int points = s->velocities(z.data(), y.data(), stride, static_cast<int>(z.size()));
+            const double spacing = s->metresPerSample();
+            if (spacing != previous)
+                ++gridChanges;
+            previous = spacing;
+            inRange = inRange && (points - 1) * stride * s->metresPerSample() <= s->fretMetres(0.0) + 1e-12;
+        }
+        check(inRange, "mic points stay on the physical string through a bend");
+        check(gridChanges <= 1, "mic grid changes only at the destination of a split walk");
+    }
+    // A held tone must not develop a pressure spike as the moving
+    // sources return to their resting positions on a whole-tone release.
+    for (int factor : {1, 4})
+        for (int index : {0, 5})
+        {
+            auto bent = std::make_unique<electry::StratEngine>();
+            bent->prepare(96000.0);
+            bent->setOversampling(factor);
+            bent->pluck(index, 0.5, 0.10, 0.0008);
+            const auto peak = [&]() {
+                float jack[2048], air[2048];
+                bent->process(jack, air, 2048);
+                float value = 0.0f;
+                for (float v : air)
+                {
+                    if (!std::isfinite(v))
+                        return -1.0f;
+                    if (std::abs(v) > value)
+                        value = std::abs(v);
+                }
+                return value;
+            };
+            for (int i = 0; i < 5; ++i)
+                peak();
+            bent->setBend(index, std::exp2(2.0 / 12.0));
+            peak();
+            const float held = peak();
+            bent->setBend(index, 1.0);
+            const float released = peak();
+            check(held > 0.0f && released > 0.0f && released < 1.5f * held,
+                  "whole-tone bend release keeps the mic peak within 3.6 dB of the held note");
+        }
+
+    auto engine = std::make_unique<electry::StratEngine>();
+    engine->prepare(96000.0);
+    engine->setOversampling(4);
+    engine->pluck(0, 0.5, 0.10, 0.0008);
+    float jack[2048], air[2048];
+    engine->process(jack, air, 2048);
+    engine->setBend(0, 4.0);
+    engine->process(jack, air, 2048);
+    bool audible = false;
+    for (float v : air)
+        audible = audible || std::abs(v) > 0.0f;
+    check(audible, "mic still sounds after a large bend at 384 kHz");
+}
 } // namespace
 
 int main()
 {
+    checkRetune();
     // The strings' rail spacing at their open pitches: twice the scale a
     // period, over the rate.
     const double lowE = 2.0 * scale * 82.41, a = 2.0 * scale * 110.0, highE = 2.0 * scale * 329.63;

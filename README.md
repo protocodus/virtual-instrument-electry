@@ -61,6 +61,19 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.7.0 — 2026-12-12 — Bends, string radiation and cabinet microphones
+
+- **String motion.** Large jumps immediately relocate the waveguide split when
+  the new delay would run out of history. A reversing bend retargets a split
+  still in motion. Dispersion changes can no longer dump a large stored state
+  into the string. Invalid strokes leave the sounding note alone.
+- **String Mic.** Moving points stay on the physical string through a bend.
+  A newly opened fret cannot reuse old acceleration.
+- **ProtocodusDSP 0.34.0.** Mic gain, polarity and pan apply once to the room return. This takes
+  2.17 dB of extra room send out of a unity pair panned 55% each way. Room
+  and spring timing hold through 384 kHz. Changing amp oversampling clears
+  the previous cabinet's filter histories.
+
 ### 3.6.1 — 2026-12-11 — The String Mic for less CPU
 
 - **String Mic** costs about 40% less at 1x, 30% less at 2x and 25% less at
