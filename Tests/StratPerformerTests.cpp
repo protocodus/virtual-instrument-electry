@@ -361,8 +361,10 @@ void testFingerKey()
 
 void testReleasedChordCancelsLatePick()
 {
-    for (bool pedal : {false, true})
+    enum class Stop { lift, sustain, damp };
+    for (Stop stop : {Stop::lift, Stop::sustain, Stop::damp})
     {
+        const bool pedal = stop == Stop::sustain;
         auto p = makePerformer();
         electry::StratControls c;
         c.strumSeconds = 0.040;
@@ -377,14 +379,26 @@ void testReleasedChordCancelsLatePick()
         render(*p, 0.030);
         p->noteOff(0, 40);
         p->noteOff(0, 64);
-        render(*p, 0.250);
+        render(*p, 0.040);
+        if (stop == Stop::damp)
+            p->noteOn(0, StratPerformer::dampKey, 100);
+        render(*p, 0.030);
+        if (stop == Stop::damp)
+            p->noteOff(0, StratPerformer::dampKey);
+        render(*p, 0.180);
         // Here the chord grace period has expired. Only a pedal can
         // keep the high E under the hand for its pick at 600 ms.
         check(p->stringNote(5) == (pedal ? 64 : -1), "only the pedal retains the late string");
-        const auto tail = render(*p, 0.550);
-        const double late = energy(tail, 0.36, 0.15);
-        check(pedal ? late > 1.0 : late < 0.01,
-              "an unplayed string sounds only while the chord still belongs to the hand");
+        render(*p, 0.310);
+        // Briefly laying the palm across the chord can leave a low E
+        // tail. Detect the high string's actual drive independently.
+        const auto first = onsets(*p, static_cast<int>(0.020 * rate));
+        check(first[5] == (pedal ? static_cast<int>(0.010 * rate) : -1),
+              "only the sustained chord gets a late high E attack at 600 ms");
+        const auto tail = render(*p, 0.220);
+        if (stop != Stop::damp)
+            check(pedal ? energy(tail, 0.03, 0.15) > 1.0 : energy(tail, 0.03, 0.15) < 0.01,
+                  "an unplayed string sounds only while the chord still belongs to the hand");
     }
     auto p = makePerformer();
     electry::StratControls c;

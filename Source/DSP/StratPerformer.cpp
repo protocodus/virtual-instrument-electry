@@ -1328,6 +1328,10 @@ void StratPerformer::dampStrings(bool down) noexcept
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
         StringState& st = strings[static_cast<size_t>(s)];
+        // A sweep already in flight ends at the damping hand. New
+        // strokes played under the hand will still be muted normally.
+        cancelEvents(s, EventKind::strike);
+        cancelEvents(s, EventKind::letGo);
         cancelEvents(s, EventKind::liftTouch);
         cancelEvents(s, EventKind::leaveString);
         cancelEvents(s, EventKind::shift);
