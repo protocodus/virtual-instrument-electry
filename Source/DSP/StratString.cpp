@@ -433,10 +433,31 @@ void StratString::designLoss(double share) noexcept
     // wound strings' pole-zero is held near flat above the eighth harmonic,
     // at 15, 20 and 28 dB/s at 4 kHz, and their wraps' lowpass gives their
     // top (wrapLoss).
-    const filters::WaveguideLossTargets targets {
+    filters::WaveguideLossTargets targets {
         spec->openHz, spec->t60Fundamental, spec->t60EighthHarmonic, spec->highHz,
         spec->t60High, wrapHz, spec->wrapLoss
     };
+    // The per-trip fit above covers one octave. Beyond it, increasing
+    // both the trip rate and the loss at higher frequencies drained the
+    // plain strings' top twice over. On the high E at fret 21, partials
+    // 2 and 4 lost 36 and 76 dB/s. The '62 gives 18 and 21, SummerOf84
+    // 26 and 55 (early envelopes, Docs/validation/fender-2026-12-12.md).
+    // Keep the low-frequency end loss per trip. Hold only the *extra*
+    // loss above it to its rate per second at the octave, as for friction
+    // distributed along the wire. Rates add in inverse T60. This leaves
+    // the filter passive and preserves the separately fitted wound strings.
+    if (!spec->wound && fundamental > 2.0 * spec->openHz)
+    {
+        const double ratio = fundamental / spec->openHz;
+        const double scale = (2.0 - plainPerSecondShare)
+            / (plainPerSecondShare + (1.0 - plainPerSecondShare) * ratio);
+        const double base = 1.0 / spec->t60Fundamental;
+        const auto limitExcess = [base, scale](double t60) {
+            return 1.0 / (base + (1.0 / t60 - base) * scale);
+        };
+        targets.t60EighthHarmonic = limitExcess(spec->t60EighthHarmonic);
+        targets.t60High = limitExcess(spec->t60High);
+    }
     // The guitar fit reaches a ratio of 0.9994 on the low E at 192 kHz.
     // Clamp the ratio monotonically at 0.9999 to keep the pole inside
     // the unit circle without a discontinuity at unity.

@@ -678,6 +678,63 @@ void testPerSecondLoss()
     check(worst < 0.05, "a fretted note loses the per-second share for as long as its trip");
 }
 
+// The two highest sampled notes with an unambiguous string in the '62
+// library are the high E at frets 18 and 21. Other recordings disagree
+// about how long the fundamental lasts, but the model was losing its
+// upper partials exceptionally fast on both notes. Measure them on the
+// string itself, away from the pickup, amp and their nonlinear products.
+void testUpperRegisterDecay()
+{
+    // For a real one-pole, one-zero filter the squared response is a
+    // ratio of affine functions of cos(w). Its extrema are at DC and
+    // Nyquist. Exercise the octave boundary and bends on all plain strings.
+    for (double rate : {44100.0, 96000.0, 384000.0})
+        for (int s : {3, 4, 5})
+        {
+            auto string = makeString(rate, s, 0.0);
+            for (double fret : {11.9, 12.0, 12.1, 15.0, 18.0, 21.0})
+                for (double tension : {1.0, 0.8, 1.6})
+                {
+                    string->setTuning(fret, tension);
+                    const double gain = string->lossFilterGain();
+                    const double zero = string->lossFilterZero();
+                    const double pole = string->lossFilterPole();
+                    const double dc = gain * (1.0 + zero) / (1.0 + pole);
+                    const double top = gain * (1.0 - zero) / (1.0 - pole);
+                    check(std::abs(pole) < 1.0 && top > 0.0 && top < dc && dc < 1.0,
+                          "the plain strings' loss stays passive on a bend across the octave");
+                }
+        }
+
+    for (double rate : {44100.0, 96000.0})
+        for (int fret : {18, 21})
+        {
+            auto string = makeString(rate, 5, fret);
+            // 74 mm keeps the pick clear of nodes of partials 1, 2 and 4
+            // on both speaking lengths.
+            string->pluck(lightNewtons, 0.074, 0.0001);
+            const auto y = run(*string, rate, 0.8, 2);
+            const double b = StratString::construction(5).stiffness * std::pow(2.0, fret / 6.0);
+            const auto decay = [&](int n) {
+                const double hz = n * equalTempered(openNotes[5] + fret)
+                    * std::sqrt((1.0 + b * n * n) / (1.0 + b));
+                const double early = magnitude(y, rate, 0.08, 0.20, hz);
+                const double late = magnitude(y, rate, 0.56, 0.20, hz);
+                return decibels(early / late) / 0.48;
+            };
+            const double first = decay(1), second = decay(2), fourth = decay(4);
+            std::printf("%.0f Hz high E fret %d: partials 1/2/4 lose %.2f/%.2f/%.2f dB/s\n",
+                        rate, fret, first, second, fourth);
+            // The higher-register references span roughly 19-28 dB/s at
+            // partial 2 and 21-55 at partial 4. Retain the rapid decay
+            // of the fundamental on short strings and a falling top.
+            check(first > 12.0 && first < 18.0 && first < second && second < fourth,
+                  "the high E keeps its own sustain and its upper partials fade faster");
+            check(second > 15.0 && second < 30.0 && fourth > 20.0 && fourth < 55.0,
+                  "the last frets retain the upper partials without ringing indefinitely");
+        }
+}
+
 void testNodes()
 {
     const double rate = 48000.0;
@@ -1515,6 +1572,7 @@ int main()
     testFingerForceDoesNotFollowThePick();
     testNeck();
     testPerSecondLoss();
+    testUpperRegisterDecay();
     testNodes();
     testTouchHarmonic();
     testPalm();

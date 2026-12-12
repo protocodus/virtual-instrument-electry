@@ -61,6 +61,14 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.7.5 — 2026-12-12 — Upper frets keep more of their overtones
+
+On both guitars the plain strings keep more of their upper harmonics
+above the twelfth fret. High bends and sustained notes lose less of
+their bite as they ring. The wound strings use the same damping as before.
+
+[Measurements and limitations](Docs/validation/fender-2026-12-12.md)
+
 ### 3.7.4 — 2026-12-12 — Bends, doubled parts and open strings
 
 Fast pitch automation now moves the tremolo arm even between control
