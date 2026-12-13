@@ -392,6 +392,7 @@ void StratEngine::prepare(double sampleRate) noexcept
     bodyVoicingTrim = 0.92;
     designKaiserDecimator<16>(decimator, halfbandBeta);
     designKaiserDecimator<8>(decimator2, halfbandBeta);
+    recorder.Prepare(decimator, decimator2);
     designKaiserDecimator<16>(micDecimator, halfbandBeta);
     designKaiserDecimator<8>(micDecimator2, halfbandBeta);
     mic.prepare(stringRate);
@@ -420,6 +421,7 @@ void StratEngine::reset() noexcept
     topSmooth.Clear();
     decimator.Reset();
     decimator2.Reset();
+    recorder.Reset();
     micRunning = false;
     phase = 0;
 }
@@ -923,7 +925,7 @@ double StratEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
     return bodyVoicingTrim * topSmooth.Process(bodyWarmth.Process(raw));
 }
 
-void StratEngine::process(float* jackVolts, float* micPascals, int samples) noexcept
+void StratEngine::process(float* jackVolts, float* micPascals, int samples, CoilBuffers coils) noexcept
 {
     if (!jackVolts || samples <= 0)
         return;
@@ -932,6 +934,7 @@ void StratEngine::process(float* jackVolts, float* micPascals, int samples) noex
         micRunning = false;
     else if (!micRunning)
         startMic();
+    const bool record = recorder.Begin(coils);
     if (oversampling == 1)
     {
         for (int i = 0; i < samples; ++i)
@@ -941,6 +944,7 @@ void StratEngine::process(float* jackVolts, float* micPascals, int samples) noex
             phase = (phase + 1) & (controlPeriod - 1);
             float emf[coilCount] {0.0f, 0.0f, 0.0f};
             stepStrings(emf);
+            if (record) recorder.Push(coils, i, 0, 1, emf);
             const float out = static_cast<float>(stepCircuit(emf));
             jackVolts[i] = math::IsFinite(out) ? out : 0.0f;
             if (micRunning)
@@ -961,6 +965,7 @@ void StratEngine::process(float* jackVolts, float* micPascals, int samples) noex
             {
                 float emf[coilCount] {0.0f, 0.0f, 0.0f};
                 stepStrings(emf);
+                if (record) recorder.Push(coils, i, k, 4, emf);
                 sub[k] = static_cast<float>(stepCircuit(emf));
                 if (micRunning)
                     air[k] = micSample();
@@ -996,6 +1001,7 @@ void StratEngine::process(float* jackVolts, float* micPascals, int samples) noex
         {
             float emf[coilCount] {0.0f, 0.0f, 0.0f};
             stepStrings(emf);
+            if (record) recorder.Push(coils, i, k, 2, emf);
             sub[k] = static_cast<float>(stepCircuit(emf));
             if (micRunning)
                 air[k] = micSample();

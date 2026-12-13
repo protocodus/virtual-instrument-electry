@@ -3033,7 +3033,8 @@ void StratPerformer::controlUpdate() noexcept
     }
 }
 
-void StratPerformer::renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut) noexcept
+void StratPerformer::renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut,
+                                    StratEngine::CoilBuffers coils) noexcept
 {
     if (pendingCount > 0)
         startStroke();
@@ -3069,7 +3070,9 @@ void StratPerformer::renderRawJack(float* jackOut, int samples, bool includeRigF
             chunk = events[0].time - now;
         if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
             chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
-        guitar->process(jackOut + done, micOut ? micOut + done : nullptr, static_cast<int>(chunk));
+        guitar->process(jackOut + done, micOut ? micOut + done : nullptr, static_cast<int>(chunk), coils);
+        for (auto& buffer : coils)
+            if (buffer) buffer += chunk;
         done += static_cast<int>(chunk);
         now += chunk;
     }
@@ -3141,7 +3144,7 @@ void StratPerformer::finishFrame(std::array<float, 2>& frame) noexcept
     limiter.Process(frame);
 }
 
-void StratPerformer::render(float* left, float* right, int samples) noexcept
+void StratPerformer::render(float* left, float* right, int samples, Taps taps) noexcept
 {
     if (!left || !right || samples <= 0)
         return;
@@ -3169,6 +3172,13 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
             side.fill(0.0f);
     }
     micRan = micOn;
+    // Recording the dry mic does not enable its sends or touch the main mix.
+    const bool captureMic = micOn || taps.stringMic;
+    const auto copyMic = [](protocodus::dsp::rigs::StereoTap tap, const float* l, const float* r, int n) {
+        if (tap)
+            for (int i = 0; i < n; ++i)
+                tap.Write(i, micVoltsPerPascal * l[i], micVoltsPerPascal * r[i]);
+    };
     if (current.doubleMode && doublePartner)
     {
         int offset = 0;
@@ -3179,19 +3189,21 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
                               : static_cast<int>(partnerBuf.size());
             float* lPtr = left + offset;
             float* rPtr = right + offset;
-            renderRawJack(lPtr, n, current.amp.on, micOn ? micBuf.data() : nullptr);
+            const auto part = taps.Offset(offset);
+            renderRawJack(lPtr, n, current.amp.on, captureMic ? micBuf.data() : nullptr, part.Coils<3>(false, false));
             doublePartner->renderRawJack(partnerBuf.data(), n, current.amp.on,
-                                         micOn ? partnerMicBuf.data() : nullptr);
+                                         captureMic ? partnerMicBuf.data() : nullptr, part.Coils<3>(true, false));
+            copyMic(part.stringMic, micBuf.data(), partnerMicBuf.data(), n);
             // Bypassed, the stage passes both guitars through and keeps the
             // dry signal's history for its mix to line up with when it wakes.
             if (micOn)
             {
                 routeMic(micBuf.data(), partnerMicBuf.data(), n);
-                amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n, micL.sends(), micR.sends());
+                amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n, micL.sends(), micR.sends(), part.rig);
                 addMic(lPtr, rPtr, n);
             }
             else
-                amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n);
+                amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n, {}, {}, part.rig);
             for (int i = 0; i < n; ++i)
             {
                 const double g = nextGain();
@@ -3217,10 +3229,11 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
             r[i] = frame[1];
         }
     };
-    if (!micOn)
+    if (!captureMic)
     {
-        renderRawJack(left, samples, current.amp.on);
-        amp.process(left, left, right, samples);
+        renderRawJack(left, samples, current.amp.on, nullptr, taps.Coils<3>(false, true));
+        taps.MirrorCoils(samples);
+        amp.process(left, left, right, samples, {}, taps.rig);
         limit(left, right, samples);
         return;
     }
@@ -3230,10 +3243,15 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
                                                                           : static_cast<int>(micBuf.size());
         float* l = left + offset;
         float* r = right + offset;
-        renderRawJack(l, n, current.amp.on, micBuf.data());
-        routeMic(micBuf.data(), micBuf.data(), n);
-        amp.process(l, l, r, n, micL.sends());
-        addMic(l, r, n);
+        const auto part = taps.Offset(offset);
+        renderRawJack(l, n, current.amp.on, micBuf.data(), part.Coils<3>(false, true));
+        part.MirrorCoils(n);
+        copyMic(part.stringMic, micBuf.data(), micBuf.data(), n);
+        if (micOn)
+            routeMic(micBuf.data(), micBuf.data(), n);
+        amp.process(l, l, r, n, micOn ? micL.sends() : StratAmp::Sends {}, part.rig);
+        if (micOn)
+            addMic(l, r, n);
         limit(l, r, n);
         offset += n;
     }

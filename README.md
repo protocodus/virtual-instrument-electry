@@ -62,6 +62,12 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.11.0 — 2026-12-13 — Recording outputs
+
+Optional pre-fader DI, amp and stereo cabinet feeds, individual open-circuit
+pickup voltages and the dry string microphone. Disconnected pickups skip
+the extra decimation. Uses ProtocodusDSP 0.95.0.
+
 ### 3.10.5 — 2026-12-13 — Lower CPU use
 
 - Pick and damper contacts process four adjacent string samples together.

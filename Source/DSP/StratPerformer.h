@@ -167,7 +167,12 @@ public:
     void allNotesOff() noexcept;
 
     // Each side: the amp's microphones, or with the amp off the jack on both.
-    void render(float* left, float* right, int samples) noexcept;
+    using Taps = protocodus::dsp::rigs::InstrumentTaps;
+    // Recording feeds are pre-fader volts. The host can compensate the
+    // stages after the tap without changing the main limiter or its gain.
+    void render(float* left, float* right, int samples, Taps taps = {}) noexcept;
+    int limiterDelay() const noexcept { return limiter.DelaySamples(); }
+    int ampDelay() const noexcept { return amp.delaySamples(); }
     // Both sides' mean; with the amp off, the jack.
     void render(float* out, int samples) noexcept;
     // What the output is delayed by: lookahead (when on), string-engine
@@ -368,7 +373,8 @@ private:
     void applyPalm() noexcept;
     void controlUpdate() noexcept;
     // micOut, where given, takes the microphone over the strings, pascals.
-    void renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut = nullptr) noexcept;
+    void renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut,
+                       StratEngine::CoilBuffers coils) noexcept;
     void syncDoublePartnerState() noexcept;
     // Adds each side's microphone to the rig's output by its level: in Double,
     // each guitar's microphone on that guitar's side.

@@ -122,17 +122,19 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     current.cabBlend = sanitized.cabBlend;
 }
 
-void StratAmp::process(const float* jack, float* left, float* right, int samples, Sends sends) noexcept
+void StratAmp::process(const float* jack, float* left, float* right, int samples, Sends sends,
+                     protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
     if (stage)
-        stage->Process(jack, left, right, samples, sends);
+        stage->Process(jack, left, right, samples, sends, taps);
 }
 
 void StratAmp::processDual(const float* jackL, const float* jackR, float* left, float* right, int samples,
-                           Sends sendL, Sends sendR) noexcept
+                           Sends sendL, Sends sendR,
+                     protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
     if (stage)
-        stage->ProcessDual(jackL, jackR, left, right, samples, sendL, sendR);
+        stage->ProcessDual(jackL, jackR, left, right, samples, sendL, sendR, taps);
 }
 
 } // namespace electry

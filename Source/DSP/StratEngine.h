@@ -5,6 +5,7 @@
 #include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "ProtocodusDSP/Pickups/MagneticPickup.h"
+#include "ProtocodusDSP/Rigs/InstrumentTaps.h"
 #include "StratBridge.h"
 #include "StratCircuit.h"
 #include "StratString.h"
@@ -167,7 +168,8 @@ public:
     // And, where micPascals is given, of the sound at the microphone over the
     // strings (StringMic), on the jack's latency. The microphone runs only
     // while it is asked for, and starts clean when it is asked again.
-    void process(float* jackVolts, float* micPascals, int samples) noexcept;
+    using CoilBuffers = std::array<float*, coilCount>;
+    void process(float* jackVolts, float* micPascals, int samples, CoilBuffers coils = {}) noexcept;
 
 private:
     struct Pending
@@ -226,6 +228,7 @@ private:
     int oversampling = 1;
     protocodus::dsp::oversampling::KaiserHalfband2xN<16, float, 1> decimator {};
     protocodus::dsp::oversampling::KaiserHalfband2xN<8, float, 1> decimator2 {};
+    protocodus::dsp::rigs::PickupRecorder<coilCount, decltype(decimator), decltype(decimator2)> recorder;
 
     // The microphone over the strings, and its own decimators, made as the
     // jack's so it keeps their latency.

@@ -54,9 +54,11 @@ public:
     void setSettings(const AmpSettings& settings) noexcept;
     const AmpSettings& settings() const noexcept { return current; }
     using Sends = protocodus::dsp::rigs::AmpSends;
-    void process(const float* jack, float* left, float* right, int samples, Sends sends = {}) noexcept;
+    void process(const float* jack, float* left, float* right, int samples, Sends sends = {},
+                     protocodus::dsp::rigs::AmpTaps taps = {}) noexcept;
     void processDual(const float* jackL, const float* jackR, float* left, float* right, int samples,
-                     Sends sendL = {}, Sends sendR = {}) noexcept;
+                     Sends sendL = {}, Sends sendR = {},
+                     protocodus::dsp::rigs::AmpTaps taps = {}) noexcept;
     bool engaged() const noexcept { return stage && stage->Engaged(); }
     int delaySamples() const noexcept { return stage ? stage->DelaySamples() : 0; }
     bool lowCpuAmpMode() const noexcept { return useLowCpuMode; }
