@@ -62,6 +62,12 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.10.3 — 2026-12-13 — Repeated muted strokes
+
+- On connected palm mutes and dead strokes, the picking wrist carries pressure and pick angle across nearby strokes. Pick position, stiffness, slip time and force move together. Each guitar in Double has its own hand.
+- Each chord shares one gesture. The lead string stays on time and a zero strum stays simultaneous. A half-second break ends the gesture.
+- On wound strings the angle also changes how quickly the string slides under the heel. Player Noise still adds extra variation. The physical movement remains at zero Player Noise.
+
 ### 3.10.2 — 2026-12-13 — Muted pick contact
 
 - A braced pick yields against wound strings. Force, speed, pick hardness and heel pressure shape a brief variation in damping as the winding slips under the palm. The moving string supplies the energy. Lifting the palm ends the contact.

@@ -149,7 +149,7 @@ public:
                double wrapScrapeScale = 1.0,
                double strokeSeed = 0.0,
                double pickTransient = 0.0,
-               double pickJitter = 0.0) noexcept;
+               double pickJitter = 0.0, double pickRoll = 0.0) noexcept;
 
     double fundamentalHz(int stringIndex) const noexcept;
     // Moving under a pickup, from its own stroke or another's through the

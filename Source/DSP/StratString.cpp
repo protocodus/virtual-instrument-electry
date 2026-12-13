@@ -315,7 +315,6 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 3800.0 / pickClockRate));
     pickTopCap.Set(9000.0, pickClockRate);
     palm.texture = filters::Design(filters::Shape::BandPass, 2900.0, 0.9, 0.0, palmTextureRate);
-    palm.step = static_cast<float>(palmTextureRate / sampleRate);
 
     tuned = false;
     openDispersionHz = -1.0;
@@ -1271,7 +1270,7 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
                         bool opposedPlanes, double heldShare,
                         double contactStiffnessNewtonsPerMetre,
                         double wrapScrapeScale, double strokeSeed,
-                        double pickTransient, double pickJitter) noexcept
+                        double pickTransient, double pickJitter, double pickRoll) noexcept
 {
     if (!tuned || spec == nullptr
         || !validStroke(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
@@ -1336,6 +1335,13 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         && pickTransientDepth > 0.0 && activeWrapScrape > 0.0)
     {
         palm.seed = pickStrokeNoiseState != 0u ? pickStrokeNoiseState : pickBaseNoiseState;
+        // With more edge the string slips faster. The surface passes
+        // under the heel sooner and excites a brighter, shorter rub.
+        const double roll = sanitizeClamped(pickRoll, -1.0, 1.0, 0.0);
+        const double speed = 1.0 + 0.32 * roll;
+        palm.step = static_cast<float>(palmTextureRate * speed / sampleRate);
+        if (roll != 0.0 && pickStrokeNoiseState == 0u)
+            palm.seed = mixSeed(palm.seed ^ static_cast<std::uint32_t>((1.0 + roll) * 1.0e8));
         palm.previous = palm.current = palm.phase = 0.0f;
         palm.texture.Clear();
         // The pick gauge and stroke speed control how much the moving
@@ -1346,7 +1352,7 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         const double slip = 0.04 + 0.96 * load * load * (3.0 - 2.0 * load);
         palm.depth = static_cast<float>(slip * clamp(
             0.49 * pickTransientDepth + 0.13 * strokeMetresPerSecond, 0.0, 1.0));
-        palm.remaining = static_cast<int>(sampleRate * palmContactSeconds);
+        palm.remaining = static_cast<int>(sampleRate * palmContactSeconds / speed);
     }
     // A release or a contact still running completes first; re-centre the
     // reference on forceEnd so heldShare offsets do not accumulate across
@@ -1807,7 +1813,7 @@ void dampSpanPair(float* __restrict polesRight, float* __restrict polesLeft,
 
 // Vary the load of the heel as a picked winding slides under it. Scattering
 // the incident waves this way cannot inject a noise floor into a silent rail.
-// Use a fixed texture clock so oversampling does not change the surface.
+// The texture clock is independent of the oversampling factor.
 float StratString::palmLoss(float mean) noexcept
 {
     palm.phase += palm.step;

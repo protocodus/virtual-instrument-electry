@@ -157,7 +157,8 @@ public:
     // leaving the string at the other tilt does (StratPerformer draws it).
     // With a heldShare the push starts from that share of the slip force,
     // taken up so slowly that the string stands at rest under it, as it does
-    // under the whole force without a push.
+    // under the whole force without a push. Pick roll (-1 to 1) changes
+    // the speed of the wound string under a resting palm.
     void pluck(double forceNewtons, double metresFromBridge, double releaseSeconds,
                double strokeMetresPerSecond = 0.0, bool opposedPlanes = false,
                double heldShare = 0.0,
@@ -165,7 +166,7 @@ public:
                double wrapScrapeScale = 1.0,
                double strokeSeed = 0.0,
                double pickTransient = 0.0,
-               double pickJitter = 0.0) noexcept;
+               double pickJitter = 0.0, double pickRoll = 0.0) noexcept;
     // The spring between the hand and the string: fitted with the stroke
     // (StratPerformer's heldShare and pushRatio) to the attacks of two Strats
     // recorded direct. 400 and 1600 N/m leave the neck pickup's first swing

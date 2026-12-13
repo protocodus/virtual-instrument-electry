@@ -269,6 +269,7 @@ private:
         bool pinch = false;
         bool fingerStroke = false; // a keyswitch cannot change a strum already in flight
         int harmonicPartial = 0; // natural harmonic partial (2..6), 0 otherwise
+        double edge = 0.0;       // roll of the pick at the start of this stroke
         double pickOffset = 0.0; // the hand's wander this stroke
         std::int64_t due = 0;    // prepare: when the notes are picked
         double from = 0.0, to = 0.0; // shift: fingertip metres from the bridge
@@ -310,6 +311,7 @@ private:
 
     double velocityForce(int velocity) const noexcept;
     double releaseSeconds(int stringIndex, double force, bool fingerStroke) const noexcept;
+    double mutedStroke(double position, double pressure, double amount) noexcept;
     void startStroke() noexcept;
     bool playOnSoundingString(const Pending& p) noexcept;
     // The string of the latest line that reaches p's note, -1 none, and the
@@ -473,6 +475,9 @@ private:
     protocodus::dsp::math::Random scatter { scatterSeed }; // and its place and push
     protocodus::dsp::math::Random press { pressSeed };     // and the palm's from stroke to stroke
     protocodus::dsp::math::Random fretHand { fretHandSeed }; // and the fretting hand's
+    // Wrist position and roll are shared by all strings in a muted stroke.
+    double heel = 0.0, roll = 0.0;
+    bool lastMutedPick = false;
     double strokePick = 0.0;    // this stroke's pick offset from the control
     bool steadyStroke = true;   // the first stroke after a reset
     std::int64_t lastStroke = -1000000;

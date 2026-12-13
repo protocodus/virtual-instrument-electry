@@ -706,6 +706,8 @@ void StratPerformer::reset() noexcept
     rigFloorEnv = 0.0f;
     rigHoldSamples = 0;
     rigPinkState = 0.0f;
+    heel = roll = 0.0;
+    lastMutedPick = false;
     strokePick = 0.0;
     steadyStroke = true;
     lastStroke = -1000000;
@@ -2068,6 +2070,39 @@ double StratPerformer::strumTravelSeconds(double strumSeconds, double velocity) 
     return strumSeconds * ordinaryVelocity / math::Max(velocity, 0.5 * ordinaryVelocity);
 }
 
+// During a run the heel rocks on the bridge over several notes. The pick
+// rotates in the grip a little faster. Reuse the two independent draws for
+// position and pressure, retaining a short, time-based memory of each.
+// These time constants and depths are voicing estimates. No tempo grid,
+// extra strikes or shifts to the player's note and release times.
+double StratPerformer::mutedStroke(double position, double pressure, double amount) noexcept
+{
+    const double gap = static_cast<double>(now - lastStroke) / sampleRate;
+    const bool connected = amount > 0.0 && lastMutedPick && gap < 0.5;
+    lastMutedPick = amount > 0.0;
+    if (!connected)
+    {
+        heel = roll = 0.0;
+        return 0.0;
+    }
+
+    // Ease back into separate strokes after a rest. Keep the variance
+    // of the hand motion similar at eighth- and sixteenth-note speeds.
+    const double link = clamp((0.5 - gap) / 0.25, 0.0, 1.0);
+    const auto follow = [gap, link](double prior, double draw, double seconds) {
+        const double a = link * math::Exp(-gap / seconds);
+        return clamp(a * prior + math::Sqrt(1.0 - a * a) * draw, -2.0, 2.0);
+    };
+    heel = follow(heel, pressure, 0.92);
+    roll = follow(roll, position, 0.52);
+    const double blend = link * amount;
+    // The wrist anchors the pick. Deeper contact brings it slightly
+    // forward while reducing independent stroke-to-stroke scatter.
+    strokePick += blend * pickScatterMetres * (0.78 * roll + 0.36 * heel - 0.65 * position);
+    palmOffset += blend * palmScatter * (0.78 * heel - 0.72 * pressure);
+    return blend * clamp(0.55 * roll - 0.21 * heel, -1.0, 1.0);
+}
+
 void StratPerformer::startStroke() noexcept
 {
     // Sort what arrived together, lowest first.
@@ -2086,7 +2121,8 @@ void StratPerformer::startStroke() noexcept
     steadyStroke = lastStroke < 0;
     const double feel = current.playerNoise;
     const double feel2 = feel * feel;
-    strokePick = pickScatterMetres * nextScatter();
+    const double position = nextScatter();
+    strokePick = pickScatterMetres * position;
     if (!fingers && feel > 0.0)
     {
         strokePick *= 1.0 + 1.15 * feel;
@@ -2094,9 +2130,15 @@ void StratPerformer::startStroke() noexcept
             strokePick += 0.014 * (0.45 * feel + 0.55 * feel2) * (2.0 * uniformDraw(playerHand) - 1.0);
     }
     const bool palmDown = math::Max(wheel, wheelTarget) > 0.0;
-    palmOffset = palmDown && !steadyStroke ? palmScatter * normalDraw(press) : 0.0;
+    const double pressure = palmDown && !steadyStroke ? normalDraw(press) : 0.0;
+    palmOffset = palmScatter * pressure;
+    const bool stopped = damping || latched == Articulation::deadNote;
+    const double amount = stopped ? 1.0 : latched == Articulation::sustain ? wheel : 0.0;
+    const double edge = mutedStroke(position, pressure, fingers ? 0.0 : amount);
     if (palmDown)
         applyPalm();
+    else
+        palmOffset = 0.0;
     // The stroke keys are the pick's: the fingers pluck a chord from its
     // lowest string up whatever stroke was latched before them (owner,
     // 2026-11-25).
@@ -2171,7 +2213,10 @@ void StratPerformer::startStroke() noexcept
     double velocity = 0.0;
     for (int i = 0; i < count; ++i)
         velocity += notes[i].velocity;
-    const double travel = effectiveStrumSeconds(current.strumSeconds, velocity / count);
+    // A freer stroke crosses the remaining strings faster. Keep the lead
+    // on its MIDI frame and leave a zero strum exactly simultaneous.
+    const double nominalTravel = effectiveStrumSeconds(current.strumSeconds, velocity / count);
+    const double travel = nominalTravel - edge * math::Min(0.32 * nominalTravel, 0.00065);
 
     std::array<int, 6> stringFor {};
     std::array<bool, 6> held {};
@@ -2256,14 +2301,17 @@ void StratPerformer::startStroke() noexcept
             ? (1.0 + 0.14 * feel * (2.0 * uniformDraw(playerHand) - 1.0))
             : 1.0;
         Event e;
-        // A single pick lands at the MIDI frame. On a chord, only the chosen
-        // strum speed, the stroke's velocity and the strings crossed offset
-        // each pick.
+        // All strings in this strike share the same wrist motion.
         e.time = now + math::Lround(crossed * travel * sampleRate);
         e.kind = EventKind::strike;
         e.string = s;
         e.fret = dead ? 0.0 : fret;
-        e.force = sign * strumArc * singleContour * chordDynamic * strokeForce(notes[i].velocity);
+        e.edge = edge;
+        // A little more exposed tip loads the whole stroke, with a
+        // smaller change on the trailing strings of a chord.
+        const double leverage = 1.0 - 0.35 * static_cast<double>(crossed) / span;
+        e.force = sign * strumArc * singleContour * chordDynamic * strokeForce(notes[i].velocity)
+            * (1.0 + 0.070 * edge * leverage);
         e.touchMetres = dead
             ? clamp(fingerMetres(*guitar, s, fret, place), 0.12, guitar->fretMetres(s, 0.0) - 0.06)
             : 0.0;
@@ -2685,12 +2733,18 @@ void StratPerformer::runEvent(const Event& e) noexcept
         const double effort = clamp(force / ordinaryForce - 0.75, 0.0, 1.0);
         relSeconds += (0.30 * brace + 0.05 * effort * seated) / guitar->fundamentalHz(s);
     }
+    // A pick rolled onto its edge slips sooner, excites a sharper attack
+    // and catches the winding more strongly. Apply the same angle to each
+    // string, even if the strum spans several render blocks.
+    relSeconds *= 1.0 - 0.32 * e.edge;
     const double contactStiffness = e.fingerStroke
         ? 500.0
-        : StratString::contactStiffness * (0.65 + 0.70 * current.pick) * (1.0 - 0.72 * seated);
+        : StratString::contactStiffness * (0.65 + 0.70 * current.pick) * (1.0 - 0.72 * seated)
+            * (1.0 + 0.32 * e.edge);
     double wrapScrapeScale = e.fingerStroke
         ? 0.0
-        : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * brace);
+        : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * brace)
+            * (1.0 + 0.36 * e.edge);
     double pickTransient = 0.0;
     double strokeSeed = 0.0;
     double pickJitter = 0.0;
@@ -2717,7 +2771,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
     const double stickSpeed = clamp(pushRatio * force / (2.0 * impedance(s)), -50.0, 50.0);
     guitar->pluck(s, force, pickAt, relSeconds,
                   stickSpeed, nextTiltOpposed(), heldShare + 0.15 * seated,
-                  contactStiffness, wrapScrapeScale, strokeSeed, pickTransient, pickJitter);
+                  contactStiffness, wrapScrapeScale, strokeSeed, pickTransient, pickJitter, e.edge);
     if (e.slideFrets != 0.0 && !damping)
     {
         st.slide = true;
