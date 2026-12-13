@@ -952,9 +952,9 @@ double StratPerformer::velocityForce(int velocity) const noexcept
     return ordinaryForce * share(velocity) / share(ordinaryVelocity);
 }
 
-double StratPerformer::releaseSeconds(int s, double force) const noexcept
+double StratPerformer::releaseSeconds(int s, double force, bool fingerStroke) const noexcept
 {
-    if (fingers)
+    if (fingerStroke)
     {
         const double tip = 0.5 * pi * math::Sqrt(mediumTipKilograms / mediumStiffness);
         return fingerReleaseShare * (impedance(s) * gripDepth / force + tip);
@@ -1773,10 +1773,19 @@ bool StratPerformer::playHarmonic(const Pending& p, double force) noexcept
     int string = -1, partial = 0;
     double fret = 0.0;
     // A string asked for, as a tab names it, plays it if it can.
-    if (p.string >= 0 && p.string < StratEngine::stringCount && partialOn(p.string) > 0)
+    if (p.string >= 0 && p.string < StratEngine::stringCount
+        && !strings[static_cast<size_t>(p.string)].keyDown)
     {
-        string = p.string;
-        partial = partialOn(string);
+        partial = partialOn(p.string);
+        const int stopped = p.note - 12 - openNote[p.string];
+        if (partial > 0)
+            string = p.string;
+        else if (stopped >= 1 && stopped <= frets)
+        {
+            string = p.string;
+            partial = 2;
+            fret = stopped;
+        }
     }
     // The soloed strings first, then all of them. Untabbed playing prefers
     // 12-TET-compatible natural harmonics (2, 3, 4, 6) and artificial octave
@@ -1826,6 +1835,7 @@ bool StratPerformer::playHarmonic(const Pending& p, double force) noexcept
     e.fret = fret;
     e.force = force;
     e.harmonicPartial = partial;
+    e.fingerStroke = fingers;
     // The node nearest the nut, where a player touches.
     e.touchMetres = guitar->fretMetres(string, fret) * (partial - 1) / partial;
     e.touchResistance = harmonicTouchShare * impedance(string);
@@ -2237,6 +2247,7 @@ void StratPerformer::startStroke() noexcept
         e.touchWidth = dead ? deadFingerWidth : 0.0;
         e.pinch = latched == Articulation::pinch;
         e.pickOffset = strokePick;
+        e.fingerStroke = fingers;
         e.slideFrets = latched == Articulation::slideIn || shiftSlide ? rise : 0.0;
         e.bendSemitones
             = latched == Articulation::bend || latched == Articulation::halfBend ? rise : 0.0;
@@ -2587,7 +2598,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
         effectiveForce *= 1.85;
     else if (naturalHarmonic)
         effectiveForce *= (e.harmonicPartial <= 2 ? 1.40 : 1.55);
-    else if (deadOrDamp && !fingers)
+    else if (deadOrDamp && !e.fingerStroke)
         effectiveForce *= 1.45;
     const double force = math::Abs(effectiveForce);
     // An upstroke catches the string from the treble side at a slightly steeper
@@ -2600,12 +2611,12 @@ void StratPerformer::runEvent(const Event& e) noexcept
         pickAt = clamp(pickAt, 0.010, math::Max(0.010, speaking - 0.010));
     else if (naturalHarmonic)
     {
-        const double pref = fingers ? pickAt + fingerOffsetMetres : pickAt;
+        const double pref = e.fingerStroke ? pickAt + fingerOffsetMetres : pickAt;
         pickAt = harmonicPickAntinode(speaking, e.harmonicPartial, pref);
     }
     else
     {
-        if (fingers)
+        if (e.fingerStroke)
             pickAt += fingerOffsetMetres;
         else if (upstroke)
             pickAt -= 0.0025;
@@ -2619,14 +2630,14 @@ void StratPerformer::runEvent(const Event& e) noexcept
         ? math::Pow(clamp(current.pickMetres / 0.109, 0.35, 2.2), 0.22)
         : math::Pow(clamp(pickAt / refPick, 0.35, 2.2), 0.22);
     double relSeconds
-        = boundaryYield * (upstroke && !fingers ? 0.92 : 1.0) * releaseSeconds(s, force);
+        = boundaryYield * (upstroke && !e.fingerStroke ? 0.92 : 1.0) * releaseSeconds(s, force, e.fingerStroke);
     if (pinched)
         relSeconds *= 0.50;
     else if (naturalHarmonic)
         relSeconds *= 0.72;
     if (current.playerNoise > 0.0)
     {
-        if (!fingers)
+        if (!e.fingerStroke)
         {
             // The edge can catch or slip sooner as the pick rotates in the grip.
             // This varies the existing physical contact, including on an open string.
@@ -2635,7 +2646,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
         if (st.fretted && e.touchResistance == 0.0 && !damping)
             pressForAttack(s, force);
     }
-    if (!fingers && wheel > 0.0)
+    if (!e.fingerStroke && wheel > 0.0)
     {
         // A braced picking hand releases the pick over a longer effective contact.
         // Fit to the first 48 ms of Clean El. Guitar palm mutes with the palm's
@@ -2645,16 +2656,16 @@ void StratPerformer::runEvent(const Event& e) noexcept
         // stays on the string, including when the wheel moves after this stroke.
         relSeconds += 0.30 * wheel * wheel / guitar->fundamentalHz(s);
     }
-    const double contactStiffness = fingers
+    const double contactStiffness = e.fingerStroke
         ? 500.0
         : StratString::contactStiffness * (0.65 + 0.70 * current.pick);
-    double wrapScrapeScale = fingers
+    double wrapScrapeScale = e.fingerStroke
         ? 0.0
         : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * wheel * wheel);
     double pickTransient = 0.0;
     double strokeSeed = 0.0;
     double pickJitter = 0.0;
-    if (!fingers && !naturalHarmonic)
+    if (!e.fingerStroke && !naturalHarmonic)
     {
         const double gaugeShare = clamp(impedance(s) / 0.30, 0.35, 1.0);
         pickTransient = gaugeShare * (0.25 + 1.05 * current.pick) * clamp(force / ordinaryForce, 0.45, 1.35)

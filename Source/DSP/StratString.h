@@ -128,6 +128,10 @@ public:
     // (setTuning).
     void press(double depthMetres, double seconds, double landingScale = 1.0) noexcept;
 
+    // A fretboard below the speaking length. One crown stands for the
+    // row beyond the finger. A nonpositive clearance removes the board.
+    void setFretObstacle(double metresFromBridge, double clearanceMetres) noexcept;
+
     // A damper on the string (palm, a touching finger): a point, or a
     // contact spread evenly along a width of string centred there.
     // Resistance in kg/s, in all; 0 lifts it. Optional rampSeconds smooths
@@ -286,6 +290,10 @@ private:
 
     struct LoopTap
     {
+        // When the physical aperture is wider than the eight-sample
+        // stencil, keep the three cubic reads at their actual positions.
+        bool wide = false;
+        Tap center {}, near {}, far {};
         int base = 3;
         float weight[8] {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     };
@@ -319,6 +327,20 @@ private:
     void clearLeft(int fromPosition, int toPosition) noexcept;
     void clearRight(int fromPosition, int toPosition) noexcept;
     void inject(Plane& plane, const Tap& at, float velocity) noexcept;
+    struct Crown
+    {
+        double metres = 0.0;
+        double clearance = 0.0;
+        double displacement = 0.0;
+        double lineShare = 0.0;
+        double stiffness = 0.0;
+        double a = 0.0, b = 0.0;
+        double dt = 0.0;
+        int position = 0; // zero outside the speaking string
+    };
+    Crown crown {};
+    void meetCrown(float fretMotion) noexcept;
+
     // Every damper on both planes.
     void damp() noexcept;
 
@@ -445,6 +467,7 @@ private:
     int releaseLength = 0;
     int releasePosition = 0;
     double releaseRate = 1.0;
+    double releaseLead = 0.0; // fraction of the slip sample already spent releasing
     // While the pick carries the string: its speed, the force the string
     // slips at, the force before the contact, and the release to follow.
     int pickArrestLength = 0;
@@ -463,12 +486,19 @@ private:
     std::uint32_t pickStrokeNoiseState = 0u;
     float pickNoiseBlend = 0.0f;
     float pickHpPole = 0.59f;
-    float pickNoiseGain = 1.0f;
+    std::array<double, 4> pickNoise {};
+    double pickNoiseTick = 0.0;
+    double noiseAtSlip(double ageSamples) noexcept;
     float pickHpX1 = 0.0f;
     float pickHpY1 = 0.0f;
     float pickHpY2 = 0.0f;
     protocodus::dsp::filters::OnePole pickTopCap {};
     double pickTransientDepth = 0.0;
+    // Geometry and band limit of this release, fixed at slip.
+    double edgeGain = 1.0;
+    double clickEnd = 0.5;
+    double clickGain = 1.0;
+    double scrapeCycles = 0.0;
     double pickScrapeJitter = 1.0;
     double pickClickJitter = 1.0;
     void startRelease(double from, double to, double seconds) noexcept;

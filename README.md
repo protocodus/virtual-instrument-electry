@@ -61,6 +61,19 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.8.0 — 2026-12-13 — Pick release, fret contact and pickup motion
+
+A hard stroke can now brush the frets on either guitar. A lighter
+stroke clears them. The pickup follows the body beneath it, and the
+pick releases at the same point in its stroke across sample rates.
+
+Changing from pick to fingers during a strum leaves the remaining notes
+with the hand that started it. A harmonic follows a playable string
+specified in the tab. Palm mutes reach their intended tuning and clear
+on reset.
+
+[Measurements and limitations](Docs/validation/string-contact-2026-12-13.md)
+
 ### 3.7.5 — 2026-12-12 — Upper frets keep more of their overtones
 
 On both guitars the plain strings keep more of their upper harmonics
@@ -844,9 +857,10 @@ and 432 Hz), each with its shape along the frets and its twist across the
 strings, and one broad fitted mode at 130 Hz. A fret that a mode moves at the
 note's pitch is a dead spot: the note's fundamental fades fast while its upper
 partials ring on. A fret near a mode's node is a live one. Strings sharing a
-moving fret ring each other through it. The pickups hear the wood only this
-way, through what it does to the strings; the body's own motion under the
-pickups is left out (Known gaps).
+moving fret ring each other through it. Each pickup also moves with its
+mount. Its signal depends on the string's motion relative to the pole,
+with the saddle as the common reference. The bridge pickup follows the
+body at a different point under each string because it sits at an angle.
 
 A fretting-hand and picking-hand biomechanical solver (`Source/DSP/StratPerformer.*`)
 assigns notes across the six strings (4-fret stretch span, barre continuity,
@@ -1021,8 +1035,9 @@ the declared RPN 0 bend range.
 
 - **Telecaster specimen measurements:** The Telecaster shares its string decay
   and neck behavior with the Stratocaster; its bridge coil capacitance/sensitivity
-  and steel bridge-plate eddy losses remain estimates awaiting single-note DI
-  capture of a reference Telecaster.
+  and steel bridge-plate eddy losses remain estimates. The available
+  [neck-pickup notes](Docs/validation/string-contact-2026-12-13.md)
+  cannot establish the bridge response.
 - **Two-plane partial beating:** High partials above ~2 kHz on the Strat model
   beat slightly faster/deeper than recorded Strat direct takes because the
   in-plane/out-of-plane split currently scales linearly across frequency rather
@@ -1035,9 +1050,14 @@ the declared RPN 0 bend range.
   the headstock or above 500 Hz. The broad 130 Hz mode covers the remaining
   mean low-register loss in the bearing model. Some low notes still fade
   faster than the recordings. Individual sympathetic lines and wire losses
-  need a joint fit. The vibrato block's give at the saddles, the neck's 58 Hz
-  mode and the wood's motion under the pickups are left out: by the published
-  figures each is far below the neck's effect at the output.
+  need a joint fit. The vibrato block's give at the saddles and the neck's
+  58 Hz mode are omitted. The pickups follow the three measured shapes.
+  Flex in their mounts is unknown.
+- **Fret contact.** One compliant contact at the last fret represents
+  the row under the speaking string. The gap follows the setup. The
+  stiffness estimate comes from the bass model and scales with the
+  remaining length of fretboard. Individual uneven frets and neck relief
+  are outside this approximation.
 - **Amplifier calibration:** `AmpStage` gain staging rests on nominal single-coil
   jack voltages (`0.248 V/V` scaling from jack to amp input) and matched studio
   microphone radiation rather than a side-by-side re-amp capture of a single physical combo.

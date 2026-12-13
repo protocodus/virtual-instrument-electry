@@ -1053,6 +1053,169 @@ void testFretJumpsStayBounded()
     check(peak < 40.0, "frets, bends and plucks keep the string bounded");
 }
 
+void testPhysicalPickupWidth()
+{
+    // At this string clock the two flanks of the pole aperture lie
+    // exactly three samples away. On the first sample no propagation
+    // has occurred, so the weights are directly observable.
+    const double speed = 2.0 * StratString::scaleMetres * StratString::construction(0).openHz;
+    const double rate = 3.0 * speed / 0.0022;
+    const double pick = 180.0 * speed / rate;
+    auto string = makeString(rate, 0, 0.0);
+    string->setTaps({pick - 0.0022, pick, pick + 0.0022});
+    string->pluck(lightNewtons, pick, 0.0);
+    std::array<float, 3> p {}, t {};
+    string->process(p, t);
+    const double v = -lightNewtons / (2.0 * string->impedance());
+    for (size_t i = 0; i < p.size(); ++i)
+    {
+        const double weight = i == 1 ? 0.50 : 0.25;
+        check(std::abs(p[i] / v - weight) < 1e-5 && std::abs(t[i] / v - weight) < 1e-5,
+              "oversampling preserves the pickup's physical aperture on both planes");
+    }
+}
+
+void testFractionalSlip()
+{
+    // Drive the spring to the slip force a quarter sample in, before
+    // any wave has returned. At the end of the sample the release is
+    // already 3/4 sample old. The centred coil reads half the velocity.
+    const double speed = 2.0 * StratString::scaleMetres * StratString::construction(0).openHz;
+    for (int width : {1, 3})
+    {
+        const double rate = width * speed / 0.0022;
+        const double x = 60.0 * width * speed / rate;
+        const double seconds = 4.0 / rate, u = 0.75 / 4.0;
+        const double fraction = 0.66 * std::cos(0.5 * pi * u) + 0.17 * (1.0 + std::cos(pi * u));
+        for (double force : {-lightNewtons, lightNewtons})
+        {
+            auto string = makeString(rate, 0, 0.0);
+            string->setTaps({x, 0.098, bridgeMetres});
+            const double twoZ = 2.0 * string->impedance();
+            const double k = StratString::contactStiffness;
+            const double hand = std::abs(force) / (twoZ * -std::expm1(-0.25 * k / (rate * twoZ)));
+            string->pluck(force, x, seconds, hand, false, 0.0, k, 0.0);
+            const auto v = run(*string, rate, 1.0 / rate, 0);
+            check(std::abs(v.front() / (0.50 * force / twoZ) - fraction) < 1e-5,
+                  "the tip starts releasing inside the slip sample in either direction");
+            string->reset();
+            string->pluck(force, x, 0.5 / rate, hand, false, 0.0, k, 0.0);
+            check(run(*string, rate, 1.0 / rate, 0).front() == 0.0f,
+                  "a release shorter than the remainder of the sample is complete");
+        }
+    }
+}
+
+void testPickClock()
+{
+    // Subtract the same stroke with its texture off. On this first
+    // trip towards the nut the texture should be the same waveform
+    // when the clock is doubled or quadrupled. Place the pick and
+    // both aperture flanks on rail points at every rate so their
+    // spatial interpolation does not colour the comparison.
+    auto texture = [](int scale) {
+        const double speed = 2.0 * StratString::scaleMetres * StratString::construction(0).openHz;
+        const double rate = (speed / 0.0022) * scale;
+        auto stroke = [rate, scale](double level) {
+            auto string = makeString(rate, 0, 0.0);
+            string->setTaps({75.0 * 0.0022, 0.098, bridgeMetres});
+            string->pluck(1.0, 60.0 * 0.0022, 0.001, 2.0 / string->impedance(), false, 0.5,
+                          StratString::contactStiffness, 1.0, 248.0, level, 0.8);
+            return run(*string, rate, 96.0 * scale / rate, 0);
+        };
+        auto wet = stroke(1.0);
+        const auto dry = stroke(0.0);
+        for (size_t i = 0; i < wet.size(); ++i)
+            wet[i] -= dry[i];
+        return wet;
+    };
+    const auto one = texture(1);
+    for (size_t scale : {2u, 4u})
+    {
+        const auto fast = texture(static_cast<int>(scale));
+        double xx = 0.0, xy = 0.0, yy = 0.0;
+        for (size_t i = 0; i < one.size(); ++i)
+        {
+            const double x = one[i], y = fast[(i + 1) * scale - 1];
+            xx += x * x;
+            xy += x * y;
+            yy += y * y;
+        }
+        const double similarity = xy / std::sqrt(xx * yy);
+        std::printf("pick texture at %zux against 1x: %.4f, energy %.4f\n", scale, similarity, yy / xx);
+        check(similarity > 0.999 && yy > 0.99 * xx && yy < 1.01 * xx,
+              "oversampling preserves the pick texture and its level");
+    }
+}
+
+void testCrown()
+{
+    // At t = 0 the held shape is known. Put the crown and the
+    // flanks of the pickup on rail points beyond the pick. Its wave
+    // has not arrived yet, so the first sample is just the contact.
+    constexpr double x = 88.0 * 0.0022;
+    const double speed = 2.0 * StratString::scaleMetres * StratString::construction(0).openHz;
+    for (int scale : {1, 2, 4})
+    {
+        const double rate = scale * speed / 0.0022;
+        auto string = makeString(rate, 0, 0.0);
+        string->setTaps({x, 0.098, bridgeMetres});
+        constexpr double clearance = 0.0015;
+        string->setFretObstacle(x, clearance);
+        string->pluck(2.0, pickMetres, 0.0004);
+        const double free = string->restingDeflection(2.0, x)
+            * std::exp(-2.0 * pi * 5.0 / rate) - clearance;
+        std::array<float, 3> poles {}, top {};
+        string->process(poles, top);
+        // Each rail gets dv. The centre of the aperture reads half
+        // their sum, the flanks are silent. Substitute that dv back
+        // into the quadratic contact law at the end of the sample.
+        const double depth = free + poles[0] / rate;
+        check(depth > 0.0 && poles[0] < 0.0f && top[0] == 0.0f
+                  && std::abs(poles[0] + depth * depth / 3.0e-6) < 1e-6,
+              "only the normal plane meets the crown, with the expected contact force");
+        string->reset();
+        auto bare = makeString(rate, 0, 0.0);
+        bare->setTaps({x, 0.098, bridgeMetres});
+        for (auto* st : {string.get(), bare.get()})
+            st->pluck(lightNewtons, pickMetres, 0.0003);
+        check(run(*string, rate, 0.05, 0) == run(*bare, rate, 0.05, 0),
+              "a light stroke after reset clears the fret without residual buzz");
+        for (auto* st : {string.get(), bare.get()})
+        {
+            st->reset();
+            st->setTuning(21.0, 1.0);
+            st->pluck(2.0, pickMetres, 0.0003);
+        }
+        check(run(*string, rate, 0.05, 1) == run(*bare, rate, 0.05, 1),
+              "a crown beyond the finger does not touch the speaking string");
+    }
+}
+
+void testPalmRampAndReset()
+{
+    for (double rate : {44100.0, 96000.0})
+    {
+        auto ramped = makeString(rate, 2, 5.0), placed = makeString(rate, 2, 5.0);
+        ramped->setDamper(0, 0.020, 2.0, 0.015, 0.004);
+        placed->setDamper(0, 0.020, 2.0, 0.015);
+        for (auto* string : {ramped.get(), placed.get()})
+        {
+            run(*string, rate, 0.010, 0);
+            string->pluck(lightNewtons, pickMetres, 0.0002);
+        }
+        check(run(*ramped, rate, 0.10, 0) == run(*placed, rate, 0.10, 0),
+              "a palm ramp lands at the same tuned contact as a stationary palm");
+        ramped->reset();
+        ramped->setTuning(7.0, 1.0);
+        auto fresh = makeString(rate, 2, 7.0);
+        for (auto* string : {ramped.get(), fresh.get()})
+            string->pluck(lightNewtons, pickMetres, 0.0002);
+        check(run(*ramped, rate, 0.10, 0) == run(*fresh, rate, 0.10, 0),
+              "a former palm mute cannot return on the next fret after reset");
+    }
+}
+
 void testPickContact()
 {
     // Until its reflections return, the string meets the pick as 2Z, so the
@@ -1581,6 +1744,11 @@ int main()
     testLargeBendRelocatesBothRails();
     testReversedBend();
     testFretJumpsStayBounded();
+    testPhysicalPickupWidth();
+    testFractionalSlip();
+    testPickClock();
+    testCrown();
+    testPalmRampAndReset();
     testPickContact();
     testRestingDeflection();
     testDeterminism();

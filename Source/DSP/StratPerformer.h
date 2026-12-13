@@ -263,6 +263,7 @@ private:
         double touchResistance = 0.0;
         double touchWidth = 0.0;
         bool pinch = false;
+        bool fingerStroke = false; // a keyswitch cannot change a strum already in flight
         int harmonicPartial = 0; // natural harmonic partial (2..6), 0 otherwise
         double pickOffset = 0.0; // the hand's wander this stroke
         std::int64_t due = 0;    // prepare: when the notes are picked
@@ -304,7 +305,7 @@ private:
     };
 
     double velocityForce(int velocity) const noexcept;
-    double releaseSeconds(int stringIndex, double force) const noexcept;
+    double releaseSeconds(int stringIndex, double force, bool fingerStroke) const noexcept;
     void startStroke() noexcept;
     bool playOnSoundingString(const Pending& p) noexcept;
     // The string of the latest line that reaches p's note, -1 none, and the

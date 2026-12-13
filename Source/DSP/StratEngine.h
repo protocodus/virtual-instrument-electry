@@ -190,6 +190,11 @@ private:
     std::array<double, stringCount> stringDetuneRatio {{1.0, 1.0, 1.0, 1.0, 1.0, 1.0}};
     StratCircuit::Guitar guitar = StratCircuit::Guitar::strat;
     StratBody body;
+    // The straight pickups share their motion across the six strings.
+    // The slanted bridge coil samples the body at each pole.
+    StratBody::Port neckMount {}, middleMount {};
+    std::array<StratBody::Port, stringCount> bridgeMounts {};
+    void placePickups() noexcept;
     std::array<Pending, stringCount> pending {};
     std::array<int, stringCount> quietSamples {};
     std::array<int, stringCount> quietLimit {};

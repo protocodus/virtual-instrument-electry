@@ -1005,6 +1005,52 @@ void testArticulationsTogether()
     }
 }
 
+void testQueuedStrokeHand()
+{
+    // At 40 ms per string the hand is still crossing the chord when
+    // the next style is selected. Only the next stroke may use it.
+    for (bool ahead : {false, true})
+        for (bool plucked : {false, true})
+        {
+            const auto take = [&](bool change) {
+                auto p = makePerformer();
+                auto c = p->controls();
+                c.lookahead = ahead;
+                c.strumSeconds = 0.040;
+                p->setControls(c);
+                const auto latch = [&](int key) {
+                    p->noteOn(0, key, 100);
+                    p->noteOff(0, key);
+                };
+                latch(plucked ? 35 : 31);
+                for (int n : {40, 47, 52, 56, 59, 64})
+                    p->noteOn(0, n, 77);
+                render(*p, 0.020);
+                if (change)
+                    latch(plucked ? 31 : 35);
+                auto chord = render(*p, 0.30);
+                p->noteOn(0, 67, 94);
+                return std::make_pair(chord, render(*p, 0.16));
+            };
+            const auto a = take(false), b = take(true);
+            check(a.first == b.first, "all six strings keep the hand that started the sweep");
+            check(a.second != b.second, "the next stroke takes the new hand");
+        }
+}
+
+void testTabbedOctaveHarmonic()
+{
+    auto p = makePerformer();
+    p->noteOn(0, 28, 90);
+    p->noteOff(0, 28);
+    // An A is also available on the open A string. A tab calls for
+    // stopping the E at fret five and touching its octave instead.
+    p->noteOn(0, 57, 88, 0);
+    render(*p, 0.10);
+    check(p->stringNote(0) == 57 && p->stringFret(0) == 5,
+          "an artificial octave honors a playable tabbed string");
+}
+
 void testHarmonics()
 {
     // Natural harmonics on the low E (12th and 7th fret), the high E (12th)
@@ -4355,6 +4401,8 @@ int main()
     testPlayableKeys();
     testMasterTune();
     testGestureKeys();
+    testTabbedOctaveHarmonic();
+    testQueuedStrokeHand();
     testHarmonics();
     testPinch();
     testPalm();

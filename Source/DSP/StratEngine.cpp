@@ -343,6 +343,17 @@ void StratEngine::setOversampling(int factor) noexcept
     setControls(savedControls);
 }
 
+void StratEngine::placePickups() noexcept
+{
+    const auto mount = [&](int coil, int s) {
+        return StratBody::pickupPort(coilMetres(guitar, coil, s) / StratString::scaleMetres);
+    };
+    neckMount = mount(0, 0);
+    middleMount = mount(1, 0);
+    for (int s = 0; s < stringCount; ++s)
+        bridgeMounts[static_cast<size_t>(s)] = mount(2, s);
+}
+
 void StratEngine::prepare(double sampleRate) noexcept
 {
     hostSampleRate = sanitizeSampleRate(sampleRate);
@@ -372,6 +383,7 @@ void StratEngine::prepare(double sampleRate) noexcept
     teleCoils.prepare(stringRate);
     circuit.prepare(stringRate);
     body.prepare(stringRate);
+    placePickups();
     bodyWarmth = protocodus::dsp::filters::Design(
         protocodus::dsp::filters::Shape::LowShelf, 320.0, 0.65, 2.0, stringRate);
     topSmooth = protocodus::dsp::filters::Design(
@@ -430,6 +442,7 @@ void StratEngine::setControls(const StratCircuit::Controls& controls) noexcept
         return;
     // The other guitar's coils read the same strings from their own places.
     guitar = controls.guitar;
+    placePickups();
     for (int s = 0; s < stringCount; ++s)
     {
         strings[static_cast<size_t>(s)].setTaps(
@@ -653,6 +666,11 @@ void StratEngine::updateCoilGeometry(int stringIndex) noexcept
     const double saddle = actionSaddleMetres;
     const double end = fret > 0.0 ? 0.0 : actionNutMetres;
     const double setSpeaking = gapSetSpeaking[static_cast<size_t>(stringIndex)];
+    // The last fret stands under this very same line. When the player
+    // stops the string there (or higher) there is no further crown.
+    const double clearance = speaking > setSpeaking
+        ? saddle + (end - saddle) * (setSpeaking / speaking) : 0.0;
+    strings[static_cast<size_t>(stringIndex)].setFretObstacle(setSpeaking, clearance);
     const bool includeMiddle = guitar != StratCircuit::Guitar::tele;
     for (int c = 0; c < coilCount; ++c)
     {
@@ -834,6 +852,8 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
     }
 
     const bool includeMiddle = guitar != StratCircuit::Guitar::tele;
+    const float neckMotion = body.velocityAt(neckMount);
+    const float middleMotion = includeMiddle ? body.velocityAt(middleMount) : 0.0f;
     std::array<float, StratString::tapCount> taps {};
     std::array<float, StratString::tapCount> alongTop {};
     for (int s = 0; s < stringCount; ++s)
@@ -855,6 +875,10 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
             strings[k].setTuning(0.0, tremolo.tensionRatio(s), false);
             updateCoilGeometry(s);
         }
+        // The field responds to the string relative to the pole. Only
+        // the normal plane moves with these bending modes. Keep the
+        // string microphone and the rest detector in the rail frame.
+        const float mount[coilCount] = {neckMotion, middleMotion, body.velocityAt(bridgeMounts[k])};
         bool quiet = true;
         for (int c = 0; c < coilCount; ++c)
         {
@@ -864,7 +888,7 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
             const float u = alongTop[static_cast<size_t>(c)];
             quiet = quiet && scalarAbs(v) < quietVelocity && scalarAbs(u) < quietVelocity;
             const auto coil = static_cast<size_t>(c);
-            emf[c] = pickupField.Process(v, u, gapSteps[k][coil], bendOffset[k][coil],
+            emf[c] = pickupField.Process(v - mount[c], u, gapSteps[k][coil], bendOffset[k][coil],
                                          steel[k], swing[k][coil], swingTop[k][coil], emf[c]);
         }
         // Asked last: a sounding string is rarely quiet at every coil, and
