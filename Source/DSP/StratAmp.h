@@ -33,6 +33,7 @@ struct AmpSettings
     bool ampDryInvert = false;
     bool cabDryInvert = false;
     protocodus::dsp::rigs::AmpOutputMixer mixer {};
+    protocodus::dsp::rigs::ToneSettings inputEq {}, cabEq {};
 
     bool operator==(const AmpSettings& o) const noexcept;
 };
