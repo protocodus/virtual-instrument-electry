@@ -654,6 +654,8 @@ void StratPerformer::reset() noexcept
     {
         amp.reset();
         limiter.Reset();
+        for (auto& side : takeSwitch)
+            side.Reset();
     }
     guitar->setArm(0.0);
     armFrom = armTo = armNow = 0.0;
@@ -821,6 +823,9 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
         amp.setSettings(current.amp);
         current.amp = amp.settings();
         current.doubleMode = current.amp.doubleMode;
+        if (prevDouble != current.doubleMode)
+            for (auto& side : takeSwitch)
+                side.Start(static_cast<int>(sampleRate * 0.004));
     }
     outputGain = math::Pow(10.0, current.outputDecibels / 20.0);
     {
@@ -3051,6 +3056,15 @@ void StratPerformer::renderRawJack(float* jackOut, int samples, bool includeRigF
     }
 }
 
+// A second take starts on the next note. Bridge the routing change
+// before the limiter so a held note cannot step to silence or back.
+void StratPerformer::finishFrame(std::array<float, 2>& frame) noexcept
+{
+    for (size_t side = 0; side < frame.size(); ++side)
+        frame[side] = static_cast<float>(takeSwitch[side].Process(frame[side]));
+    limiter.Process(frame);
+}
+
 void StratPerformer::render(float* left, float* right, int samples) noexcept
 {
     if (!left || !right || samples <= 0)
@@ -3107,7 +3121,7 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
                 const double g = nextGain();
                 std::array<float, 2> frame {static_cast<float>(lPtr[i] * g),
                                             static_cast<float>(rPtr[i] * g)};
-                limiter.Process(frame);
+                finishFrame(frame);
                 lPtr[i] = frame[0];
                 rPtr[i] = frame[1];
             }
@@ -3122,7 +3136,7 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
             // delay line stays one look-ahead long.
             const double g = nextGain();
             std::array<float, 2> frame {static_cast<float>(l[i] * g), static_cast<float>(r[i] * g)};
-            limiter.Process(frame);
+            finishFrame(frame);
             l[i] = frame[0];
             r[i] = frame[1];
         }

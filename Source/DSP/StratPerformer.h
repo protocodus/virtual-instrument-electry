@@ -418,6 +418,8 @@ private:
     double outputGainAlpha = 1.0;
     StratAmp amp;
     protocodus::OutputStage<2> limiter;
+    std::array<protocodus::dsp::control::SourceSwitch, 2> takeSwitch;
+    void finishFrame(std::array<float, 2>& frame) noexcept;
     Articulation latched = Articulation::sustain;
     Stroke strokes = Stroke::alternate;
     bool damping = false;

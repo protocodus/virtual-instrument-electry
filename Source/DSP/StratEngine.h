@@ -2,6 +2,7 @@
 
 #include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/OnePole.h"
+#include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "ProtocodusDSP/Pickups/MagneticPickup.h"
 #include "StratBridge.h"
@@ -213,6 +214,8 @@ private:
     bool bridgeMoved = false;
     TeleCoils teleCoils;
     StratCircuit circuit;
+    protocodus::dsp::control::StateCrossfade<StratCircuit> pickupFade;
+    protocodus::dsp::control::SourceSwitch modelFade;
     protocodus::dsp::filters::Biquad bodyWarmth {};
     protocodus::dsp::filters::Biquad topSmooth {};
     double bodyVoicingTrim = 1.0;

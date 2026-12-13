@@ -382,6 +382,7 @@ void StratEngine::prepare(double sampleRate) noexcept
     bridgeMoved = false;
     teleCoils.prepare(stringRate);
     circuit.prepare(stringRate);
+    pickupFade.Prepare(stringRate, 0.004);
     body.prepare(stringRate);
     placePickups();
     bodyWarmth = protocodus::dsp::filters::Design(
@@ -413,6 +414,8 @@ void StratEngine::reset() noexcept
     body.reset();
     teleCoils.reset();
     circuit.reset();
+    pickupFade.Reset();
+    modelFade.Reset();
     bodyWarmth.Clear();
     topSmooth.Clear();
     decimator.Reset();
@@ -437,6 +440,17 @@ float StratEngine::micSample() noexcept
 
 void StratEngine::setControls(const StratCircuit::Controls& controls) noexcept
 {
+    if (controls == circuit.controls())
+        return;
+    if (controls.guitar != circuit.controls().guitar)
+    {
+        // Moving the taps changes the input itself. The former network
+        // cannot be driven from these coils, so bridge at the jack.
+        pickupFade.Reset();
+        modelFade.Start(static_cast<int>(0.004 * stringRate));
+    }
+    else
+        pickupFade.BeforeChange(circuit);
     circuit.setControls(controls);
     if (controls.guitar == guitar)
         return;
@@ -903,7 +917,9 @@ double StratEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
     double neckVolts = emf[0], bridgeVolts = emf[2];
     if (guitar == StratCircuit::Guitar::tele)
         teleCoils.process(neckVolts, bridgeVolts);
-    const double raw = circuit.process(neckVolts, emf[1], bridgeVolts);
+    const double raw = modelFade.Process(pickupFade.Process(circuit, [&](StratCircuit& path) noexcept {
+        return path.process(neckVolts, emf[1], bridgeVolts);
+    }));
     return bodyVoicingTrim * topSmooth.Process(bodyWarmth.Process(raw));
 }
 
