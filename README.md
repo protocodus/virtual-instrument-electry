@@ -1110,13 +1110,14 @@ the displayed values before a preset is applied.
 Clone with `--recursive` (or run `git submodule update --init`) so
 `External/ProtocodusDSP` is populated.
 
-JUCE-free C++17 DSP core, standalone unit tests, fuzz replay and tools:
+JUCE-free C++17 DSP core, unit and pick audio tests, fuzz replay and tools
 
 ```bash
 cmake -S . -B build-dsp -DCMAKE_BUILD_TYPE=Release \
   -DELECTRY_BUILD_PLUGIN=OFF -DBUILD_TESTING=ON
 cmake --build build-dsp --parallel
 ctest --test-dir build-dsp --output-on-failure -L unit
+ctest --test-dir build-dsp --output-on-failure -L audio
 ```
 
 Full JUCE plug-in (VST3, Audio Unit on macOS, CLAP, Standalone), processor tests,

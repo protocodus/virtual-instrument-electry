@@ -68,6 +68,29 @@ whole row's stiffness at every fret jumped by 7.6 dB on the high E.
 The largest 2.5–6 kHz difference against 192 kHz was 0.57 dB after
 scaling the row. The comparison covers the first 150 ms.
 
+### Repeatable pick audio check
+
+`ctest --test-dir build-dsp -R Electry.PickAudio -V` plays those same
+54 downstrokes through each guitar at 48 kHz, first at 1× then at 4×.
+This includes the actual decimator and needs no external recording.
+Start at the first sample above 8% of the peak. Sum the first 80 ms
+of power in 25 ms periodic Hann windows, 320 samples apart, with
+2,048-point transforms. Compare each stroke to its own 1× render.
+
+| Band | Maximum change on S, 3.7.5 → 3.8.0 | Maximum change on T, 3.7.5 → 3.8.0 |
+| --- | ---: | ---: |
+| 50–800 Hz | 0.35 → 0.14 dB | 0.35 → 0.14 dB |
+| 0.8–2.5 kHz | 0.43 → 0.21 dB | 0.44 → 0.20 dB |
+| 2.5–6 kHz | 2.93 → 0.43 dB | 3.75 → 0.43 dB |
+| 6–12 kHz | 13.51 → 1.65 dB | 12.98 → 1.75 dB |
+
+In 3.7.5 both guitars changed most with the heavy pick, on A at
+velocity 102 for 2.5–6 kHz and D at 127 for 6–12 kHz. In 3.8.0 the
+largest differences in those bands occur with the thin pick at 127
+on the high E and B respectively. The test allows 0.25, 0.35, 0.75
+and 2.5 dB in ascending order. These are regression limits for this
+model. They say nothing about how listeners rank the two versions.
+
 ## Recorded guitars
 
 The [EGFxSet clean Strat recordings](https://zenodo.org/records/7044411)

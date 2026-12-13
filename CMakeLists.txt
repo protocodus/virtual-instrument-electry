@@ -160,6 +160,11 @@ if(BUILD_TESTING)
     target_link_libraries(ElectryStratBridgeTests PRIVATE ElectryDSP)
     add_test(NAME Electry.StratBridge COMMAND ElectryStratBridgeTests)
 
+    add_executable(ElectryPickAudioTests Tests/PickAudioTests.cpp)
+    target_link_libraries(ElectryPickAudioTests PRIVATE ElectryDSP)
+    add_test(NAME Electry.PickAudio COMMAND ElectryPickAudioTests)
+    set_tests_properties(Electry.PickAudio PROPERTIES LABELS audio)
+
     add_executable(ElectryStratPerformerTests Tests/StratPerformerTests.cpp)
     target_link_libraries(ElectryStratPerformerTests PRIVATE ElectryDSP)
     add_test(NAME Electry.StratPerformer COMMAND ElectryStratPerformerTests)
