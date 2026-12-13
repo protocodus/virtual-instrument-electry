@@ -34,23 +34,24 @@ microphones and room.
 
 ### More demos
 
-Four techniques and contrasts rendered from
-[`Docs/audio/midi/more/`](Docs/audio/midi/more) through the presets named
-beside them:
+These four examples use the [showcase MIDI](Docs/audio/midi/more)
+and the factory presets listed below.
 
-- [Full range](Docs/audio/more/01-full-range.wav) (`Init (Strat Neck)`): open
-  strings E2–E4, a climb to fret 22 on the high E, and vibrato swells.
-- [Strat pickups](Docs/audio/more/02-strat-pickups.wav) (`In Between`): chordal
-  voicings showing neck+middle/bridge-middle comb coloration and strum sweep.
-- [Telecaster twang](Docs/audio/more/03-telecaster-twang.wav) (`Tele Twang`):
-  covered neck and steel-baseplate bridge pickups with bends and damped chucks.
-- [Lead stack](Docs/audio/more/04-lead-stack.wav) (`Lead Stack`): sustained
-  vibrato, bends, hammer-on/pull-off legato and pinches through the OD/Dist
-  4x12 rig.
+- [Full range](Docs/audio/more/01-full-range.wav) uses **Init (S-Style Neck)**.
+  Hear all six open strings, a climb to fret 21 on the high E and a
+  sustained C♯6 with vibrato.
+- [S-Style pickups](Docs/audio/more/02-s-style-pickups.wav) uses **S Glassy Chime**.
+  Listen to the middle and neck pickups together as the player alternates
+  strokes on individual strings between two chords.
+- [T-Style twang](Docs/audio/more/03-t-style-twang.wav) uses **T British Crunch**.
+  A rising riff leads into repeated notes with increasing palm pressure,
+  a bend and an open chord.
+- [Lead stack](Docs/audio/more/04-lead-stack.wav) uses **S Modern Metal**.
+  A low chord dips in pitch and returns. A held high E follows with
+  finger vibrato and a bend.
 
-Start with **Init (Strat Neck)** for a direct guitar jack, or load
-**Clean Combo**, **Crunch Room**, **Lead Stack**, **Metal Stack** or **Tele Clean Combo** for
-the full amplified and mic'd room path.
+Start with **Init (S-Style Neck)** for the direct guitar sound. Try
+**S Clean Studio** or **T Clean Studio** to hear each guitar through a clean amp.
 See [factory presets and quick start](#factory-presets-and-quick-start) for
 playing instructions.
 
