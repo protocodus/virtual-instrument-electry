@@ -32,6 +32,7 @@ struct AmpSettings
     double cabBlend = 1.0;
     bool ampDryInvert = false;
     bool cabDryInvert = false;
+    protocodus::dsp::rigs::AmpOutputMixer mixer {};
 
     bool operator==(const AmpSettings& o) const noexcept;
 };
@@ -51,8 +52,10 @@ public:
     void reset() noexcept;
     void setSettings(const AmpSettings& settings) noexcept;
     const AmpSettings& settings() const noexcept { return current; }
-    void process(const float* jack, float* left, float* right, int samples) noexcept;
-    void processDual(const float* jackL, const float* jackR, float* left, float* right, int samples) noexcept;
+    using Sends = protocodus::dsp::rigs::AmpSends;
+    void process(const float* jack, float* left, float* right, int samples, Sends sends = {}) noexcept;
+    void processDual(const float* jackL, const float* jackR, float* left, float* right, int samples,
+                     Sends sendL = {}, Sends sendR = {}) noexcept;
     bool engaged() const noexcept { return stage && stage->Engaged(); }
     int delaySamples() const noexcept { return stage ? stage->DelaySamples() : 0; }
     bool lowCpuAmpMode() const noexcept { return useLowCpuMode; }

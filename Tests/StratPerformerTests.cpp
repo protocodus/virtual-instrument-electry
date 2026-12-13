@@ -4212,6 +4212,55 @@ void testDoubleMode()
 // which keeps its own level (owner, 2026-12-11): the mic and its inverse
 // average back to the rig alone, bit for bit within float rounding. In
 // Double each guitar's microphone sounds on its own side.
+void testStringMicSends()
+{
+    for (bool twin : {false, true})
+    {
+        const auto take = [&](bool amp, bool cab, double toAmp, double toCab, double room) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.doubleMode = twin;
+            c.amp.on = amp;
+            c.amp.cabinetOn = cab;
+            c.amp.mixer = {true, 0.0, 1.0, 1.0, true};
+            c.outputDecibels = -24.0;
+            c.micLevel = 0.0;
+            c.micAmp = toAmp;
+            c.micCab = toCab;
+            c.micRoom = room;
+            p->setControls(c);
+            p->reset();
+            p->noteOn(0, 48, 100);
+            std::vector<float> v(24000);
+            p->render(v.data(), v.data() + 12000, 12000);
+            return v;
+        };
+        const auto silent = take(false, false, 1, 1, 0);
+        const auto room = take(false, false, 0, 0, 1);
+        const auto direct = take(true, false, 0, 0, 0);
+        const auto head = take(true, false, 1, 0, 0);
+        const auto plain = take(true, true, 0, 0, 0);
+        const auto driven = take(true, true, 0, 1, 0);
+        const auto clean = take(false, true, 0, 0, 0);
+        const auto speaker = take(false, true, 0, 1, 0);
+        for (size_t start : {0u, 12000u})
+        {
+            double acoustic = 0.0, ampDiff = 0.0, cabDiff = 0.0, cleanDiff = 0.0;
+            for (size_t i = start; i < start + 12000; ++i)
+            {
+                check(silent[i] == 0.0f, "bypassed mic sends stay silent");
+                acoustic += std::abs(room[i]);
+                ampDiff += std::abs(head[i] - direct[i]);
+                cabDiff += std::abs(driven[i] - plain[i]);
+                cleanDiff += std::abs(speaker[i] - clean[i]);
+            }
+            check(acoustic > 0.01, "mic room works alone");
+            check(ampDiff > 0.01, "mic can drive the amp alone");
+            check(cabDiff > 0.01 && cleanDiff > 0.01, "cabinet send works with and without the amp");
+        }
+    }
+}
+
 void testStringMicAdds()
 {
     for (const bool twin : {false, true})
@@ -4443,6 +4492,7 @@ int main()
     testDoubleJoinsGesture();
     testDoubleMode();
     testStringMicAdds();
+    testStringMicSends();
     testStringMicFollowsAmpDelay();
     testDoubleLateGuitar();
     if (failures == 0)

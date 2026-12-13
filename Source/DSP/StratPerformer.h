@@ -37,6 +37,7 @@ struct StratControls
     // (the jack, or the amp after its cabinet), and its polarity.
     double micLevel = 0.0;
     bool micInvert = false;
+    double micRoom = 0.0, micAmp = 0.0, micCab = 0.0;
 
     bool operator==(const StratControls& o) const noexcept
     {
@@ -47,7 +48,8 @@ struct StratControls
             && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead
             && timingSync == o.timingSync && articulationTiming == o.articulationTiming
             && oversampling == o.oversampling && doubleMode == o.doubleMode
-            && micLevel == o.micLevel && micInvert == o.micInvert;
+            && micLevel == o.micLevel && micInvert == o.micInvert
+            && micRoom == o.micRoom && micAmp == o.micAmp && micCab == o.micCab;
     }
 };
 
@@ -366,7 +368,8 @@ private:
     void syncDoublePartnerState() noexcept;
     // Adds each side's microphone to the rig's output by its level: in Double,
     // each guitar's microphone on that guitar's side.
-    void addMic(float* left, float* right, const float* micLeft, const float* micRight, int samples) noexcept;
+    void routeMic(const float* micLeft, const float* micRight, int samples) noexcept;
+    void addMic(float* left, float* right, int samples) noexcept;
 
     bool isDoublePartner = false;
     std::unique_ptr<StratPerformer> doublePartner;
@@ -388,6 +391,15 @@ private:
     int micDelayHead = 0;
     int micTap = 0, micNextTap = 0;
     double micTapMix = 0.0;
+    struct MicBus
+    {
+        std::array<float, 64> amp {}, cab {};
+        std::array<double, 64> direct {};
+        StratAmp::Sends sends() const noexcept { return {amp.data(), cab.data()}; }
+    };
+    MicBus micL, micR;
+    protocodus::dsp::rigs::AmpStage::RoomSend micRoom;
+    double micAmpNow = 0.0, micCabNow = 0.0, micRoomNow = 0.0;
     double micLevelNow = 0.0;
     double micSignNow = 1.0;
     double micStep = 1.0;

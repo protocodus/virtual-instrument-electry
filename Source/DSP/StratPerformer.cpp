@@ -628,6 +628,7 @@ void StratPerformer::prepare(double rate)
     else
     {
         amp.prepare(rate);
+        micRoom.Prepare(sampleRate);
         protocodus::LimiterSettings limiterSettings = protocodus::kTruePeakLimiter;
         limiterSettings.ceiling = static_cast<float>(StratPerformer::outputCeiling / jackToHost);
         limiter.Prepare(rate, {}, limiterSettings);
@@ -708,6 +709,10 @@ void StratPerformer::reset() noexcept
     now = 0;
     outputGainCurrent = outputGain;
     micLevelNow = current.micLevel;
+    micAmpNow = current.micAmp;
+    micCabNow = current.micCab;
+    micRoomNow = current.micRoom;
+    micRoom.Reset();
     micSignNow = current.micInvert ? -1.0 : 1.0;
     for (auto& side : micDelay)
         side.fill(0.0f);
@@ -791,6 +796,9 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.outputDecibels = sanitizeClamped(controls.outputDecibels, -24.0, 12.0, 0.0);
     current.articulationTiming = sanitizeClamped(controls.articulationTiming, 0.0, 1.0, 0.5);
     current.micLevel = sanitizeClamped(controls.micLevel, 0.0, 1.0, 0.0);
+    current.micAmp = sanitizeClamped(controls.micAmp, 0.0, 1.0, 0.0);
+    current.micCab = sanitizeClamped(controls.micCab, 0.0, 1.0, 0.0);
+    current.micRoom = sanitizeClamped(controls.micRoom, 0.0, 1.0, 0.0);
     current.oversampling = controls.oversampling >= 4 ? 4 : (controls.oversampling == 2 ? 2 : 1);
     current.doubleMode = isDoublePartner ? false : (controls.doubleMode || controls.amp.doubleMode);
     current.amp.oversampling = current.oversampling;
@@ -3060,7 +3068,9 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
     };
     // The microphone runs while it is heard or fading out; when it starts
     // again it starts clean.
-    const bool micOn = current.micLevel > 0.0 || micLevelNow > 0.0;
+    const bool micOn = current.micLevel > 0.0 || micLevelNow > 0.0
+        || current.micAmp > 0.0 || micAmpNow > 0.0 || current.micCab > 0.0 || micCabNow > 0.0
+        || current.micRoom > 0.0 || micRoomNow > 0.0 || micRoom.Active();
     if (micOn && !micRan)
     {
         micTap = math::Min(amp.delaySamples(), micDelaySize - 1);
@@ -3084,9 +3094,14 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
                                          micOn ? partnerMicBuf.data() : nullptr);
             // Bypassed, the stage passes both guitars through and keeps the
             // dry signal's history for its mix to line up with when it wakes.
-            amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n);
             if (micOn)
-                addMic(lPtr, rPtr, micBuf.data(), partnerMicBuf.data(), n);
+            {
+                routeMic(micBuf.data(), partnerMicBuf.data(), n);
+                amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n, micL.sends(), micR.sends());
+                addMic(lPtr, rPtr, n);
+            }
+            else
+                amp.processDual(lPtr, partnerBuf.data(), lPtr, rPtr, n);
             for (int i = 0; i < n; ++i)
             {
                 const double g = nextGain();
@@ -3126,24 +3141,27 @@ void StratPerformer::render(float* left, float* right, int samples) noexcept
         float* l = left + offset;
         float* r = right + offset;
         renderRawJack(l, n, current.amp.on, micBuf.data());
-        amp.process(l, l, r, n);
-        addMic(l, r, micBuf.data(), micBuf.data(), n);
+        routeMic(micBuf.data(), micBuf.data(), n);
+        amp.process(l, l, r, n, micL.sends());
+        addMic(l, r, n);
         limit(l, r, n);
         offset += n;
     }
 }
 
-void StratPerformer::addMic(float* left, float* right, const float* micLeft, const float* micRight,
-                            int samples) noexcept
+void StratPerformer::routeMic(const float* micLeft, const float* micRight, int samples) noexcept
 {
-    const double target = current.micLevel;
+    const auto smooth = [this](double& value, double target) noexcept {
+        value = value < target ? math::Min(value + micStep, target) : math::Max(value - micStep, target);
+    };
     const double sign = current.micInvert ? -1.0 : 1.0;
     const int delay = math::Min(amp.delaySamples(), micDelaySize - 1);
     for (int i = 0; i < samples; ++i)
     {
-        if (micLevelNow != target)
-            micLevelNow = micLevelNow < target ? math::Min(micLevelNow + micStep, target)
-                                           : math::Max(micLevelNow - micStep, target);
+        smooth(micLevelNow, current.micLevel);
+        smooth(micAmpNow, current.micAmp);
+        smooth(micCabNow, current.micCab);
+        smooth(micRoomNow, current.micRoom);
         if (micSignNow != sign)
             micSignNow = micSignNow < sign ? math::Min(micSignNow + 2.0 * micStep, sign)
                                            : math::Max(micSignNow - 2.0 * micStep, sign);
@@ -3170,11 +3188,25 @@ void StratPerformer::addMic(float* left, float* right, const float* micLeft, con
             }
         }
         micDelayHead = (micDelayHead + 1) & (micDelaySize - 1);
-        // Added on top of the rig, which keeps its own level (owner,
-        // 2026-12-11: a dry microphone added after the cabinet, not a mix).
-        const double air = micVoltsPerPascal * micSignNow * micLevelNow;
-        left[i] = static_cast<float>(left[i] + air * l);
-        right[i] = static_cast<float>(right[i] + air * r);
+        // Amp input precedes oversampling. All other destinations follow
+        // the amp's group delay, including the independent studio return.
+        const double volts = micVoltsPerPascal * micSignNow;
+        micL.amp[i] = static_cast<float>(volts * micAmpNow * micLeft[i]);
+        micR.amp[i] = static_cast<float>(volts * micAmpNow * micRight[i]);
+        micL.cab[i] = static_cast<float>(volts * micCabNow * l);
+        micR.cab[i] = static_cast<float>(volts * micCabNow * r);
+        micL.direct[i] = volts * micLevelNow * l;
+        micR.direct[i] = volts * micLevelNow * r;
+        micRoom.Process(volts * micRoomNow * l, volts * micRoomNow * r, micL.direct[i], micR.direct[i]);
+    }
+}
+
+void StratPerformer::addMic(float* left, float* right, int samples) noexcept
+{
+    for (int i = 0; i < samples; ++i)
+    {
+        left[i] = static_cast<float>(left[i] + micL.direct[i]);
+        right[i] = static_cast<float>(right[i] + micR.direct[i]);
     }
 }
 

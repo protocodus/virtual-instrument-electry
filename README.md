@@ -62,6 +62,10 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.9.0 — 2026-12-13 — Parallel outputs
+
+Expose ProtocodusDSP 0.90.0's optional DI, amp and cabinet output levels to the Reason wrapper. Existing clients keep the serial signal path by default.
+
 ### 3.8.1 — 2026-12-13 — Oversampling after release
 
 A pending quality change could stall playback when the last note faded, even
