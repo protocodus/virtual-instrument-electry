@@ -1328,6 +1328,82 @@ void testPalmPickAttack()
     }
 }
 
+// Straight sixteenths at 100 BPM with no MIDI or Player Noise variation.
+// A hand carries some motion into the next stroke without looping a bar
+// or turning timbre changes into large jumps in level.
+void testMutedRun()
+{
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.circuit.position = electry::StratCircuit::Position::bridge;
+    c.pickMetres = 0.1015;
+    c.pick = 0.60;
+    c.playerNoise = 0.0;
+    c.lookahead = false;
+    c.strumSeconds = 0.002;
+    p->setControls(c);
+    constexpr int strokes = 64;
+    const auto run = [&](bool chord, bool dead, int block) {
+        p->reset();
+        p->modWheel(dead ? 0.0 : 1.0);
+        p->noteOn(0, 31, 100);
+        p->noteOn(0, dead ? 25 : 24, 100); // reset preserves the selected articulation
+        std::array<double, strokes> colour {}, levels {};
+        std::vector<float> take;
+        for (int i = 0; i < strokes; ++i)
+        {
+            for (int note : {40, 47, 52})
+                if (chord || note == 40)
+                    p->noteOn(0, note, 106);
+            const auto x = render(*p, 0.104, block);
+            for (int note : {40, 47, 52})
+                if (chord || note == 40)
+                    p->noteOff(0, note);
+            const auto tail = render(*p, 0.046, block);
+            take.insert(take.end(), x.begin(), x.end());
+            take.insert(take.end(), tail.begin(), tail.end());
+            // First differences emphasize the edge of the attack.
+            // Normalize by the same 12 ms window to reject simple gain changes.
+            double bite = 0.0;
+            for (size_t j = 1; j < static_cast<size_t>(0.012 * rate); ++j)
+            {
+                const double change = x[j] - x[j - 1];
+                bite += change * change;
+            }
+            const double power = energy(x, 0.0, 0.103);
+            check(power > 1e-8 && std::isfinite(power), "each muted strike sounds");
+            levels[i] = 10.0 * std::log10(power + 1e-20);
+            colour[i] = 10.0 * std::log10((bite + 1e-20) / (energy(x, 0.0, 0.012) + 1e-20));
+        }
+        double mean = 0.0, variance = 0.0, neighbour = 0.0, bar = 0.0;
+        for (double v : colour)
+            mean += v / strokes;
+        for (int i = 0; i < strokes; ++i)
+        {
+            const double v = colour[i] - mean;
+            variance += v * v;
+            if (i > 0)
+                neighbour += v * (colour[i - 1] - mean);
+            if (i >= 16)
+                bar += std::abs(colour[i] - colour[i - 16]);
+        }
+        const auto bounds = std::minmax_element(levels.begin(), levels.end());
+        const double range = *bounds.second - *bounds.first;
+        const double sd = std::sqrt(variance / strokes);
+        const double memory = neighbour / (variance + 1e-20);
+        std::printf("Muted run chord %d dead %d: attack SD %.2f dB, adjacent %.2f, bar %.2f, range %.2f dB\n",
+                    chord, dead, sd, memory, bar / (strokes - 16), range);
+        check(sd > 0.55 && sd < 4.0 && range < 14.0, "muted tone changes with controlled dynamics");
+        check(memory > 0.10 && memory < 0.95, "the next muted stroke carries some of the previous gesture");
+        check(bar / (strokes - 16) > 0.4, "identical MIDI bars do not repeat the same pick pattern");
+        return take;
+    };
+    const auto first = run(true, false, 64);
+    run(false, false, 64);
+    run(true, true, 64);
+    check(first == run(true, false, 317), "a reset reproduces the muted run across block boundaries");
+}
+
 // A picked winding still moves under the heel after the pick lets go.
 // Check the middle of the stroke separately from the edge and the rest.
 void testPalmContact()
@@ -4597,6 +4673,7 @@ int main()
     testPalm();
     testPalmPickAttack();
     testPalmContact();
+    testMutedRun();
     testWheelAndPressure();
     testDeadNotes();
     testArmAndBends();
