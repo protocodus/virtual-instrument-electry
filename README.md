@@ -72,7 +72,8 @@ keeps the stretch of the low E and A strings' upper partials.
 Changing from pick to fingers during a strum leaves the remaining notes
 with the hand that started it. A harmonic follows a playable string
 specified in the tab. Palm mutes reach their intended tuning and clear
-on reset.
+on reset. The optional string microphone reads four points at a time
+where possible, reducing CPU use with the same output.
 
 [Measurements and limitations](Docs/validation/string-contact-2026-12-13.md)
 
@@ -840,7 +841,7 @@ are not notarized. Audio Unit is available only on macOS.
 ## How it works
 
 [Build from source](#build) · [Keyswitches and playing controls](#keyswitches-and-playable-range)
-· [34 host parameters](#34-host-parameters) · [Sound architecture](#sound-architecture)
+· [Host parameters](#host-parameters) · [Sound architecture](#sound-architecture)
 · [References and claim boundaries](#references-and-claim-boundaries) · [Known gaps](#known-gaps)
 · [Licensing](#licensing)
 
@@ -876,12 +877,10 @@ and passive cable/amp loading.
 
 After the guitar jack, **Amp** toggles the shared `ProtocodusDSP` tube
 amplifier stage (`Source/DSP/StratAmp.*` wrapping `protocodus::dsp::rigs::AmpStage`):
-Clean, Overdrive and Distortion channels feeding a 1x12 Open Combo, 4x12 Classic
-or 4x12 Modern cabinet, captured by two independently positionable studio
-microphones (`DPA 4006A`, `Schoeps MK4`, `Schoeps MK2S`, `Neumann M150`,
-`Telefunken ELA M 251E`, `Shure SM57`, `Royer R-121`, `Neumann U87 Ai`) and a
-stereo room. With **Amp** off, the plug-in delivers the direct pickup jack
-without amp coloration. **Amp Mix** and **Cab Mix** blend each section with its
+American, British and California models with Clean, Overdrive and Distortion
+channels. **Cabinet** independently enables the 1x12 Open, 4x12 T or 4x12 V
+speaker, two microphones with six choices each, and a stereo room.
+For the direct pickup signal, start with both sections off. **Amp Mix** and **Cab Mix** blend each section with its
 dry signal (the jack past the amp, the cabinet's feed past the cabinet), each
 with a **Ø** switch that inverts that dry signal.
 
@@ -902,17 +901,13 @@ with the amp (in Double, each guitar's on its own side), and **Ø** inverts it.
 
 ### Factory presets and quick start
 
-Fourteen factory presets configure the Stratocaster, Telecaster, and Amp/Cabinet/Mic
-paths:
+The 19 presets include a direct neck sound and nine pairs of amplified
+sounds. **S** selects the Stratocaster and **T** selects the Telecaster.
+Each guitar has Clean Studio, Glassy Chime, Funk Quack, Warm Blues,
+British Crunch, Vintage Drive, Hot Rod Lead, British Rock and Modern Metal.
 
-- Direct DI preset (`Amp` off): **Init (Strat Neck)**
-- Amplified presets (`Amp` and `Cabinet` on): **Bridge Twang**, **Glassy Middle**,
-  **In Between**, **Quack Rhythm**, **Neck Blues**, **Tele Twang**, **Clean Combo**,
-  **Crunch Room**, **Lead Stack**, **Tele Clean Combo**, **Slow Strum**,
-  **Gentle Overdrive**, **Metal Stack**
-
-1. Load **Init (Strat Neck)** for a clean direct Strat neck tone or **Crunch Room**
-   / **Lead Stack** for the amp, cabinet, dual-mic and room rig.
+1. Load **Init (S-Style Neck)** for a direct Strat neck tone, **S Funk Quack**
+   for a two-pickup rhythm sound, or **T British Crunch** for an amplified Tele.
 2. Play **E2–C#6** (MIDI notes 40–85, the 21-fret range shown in white on the
    on-screen keyboard).
 3. Use octave **C1–D2** (notes 24–38) to select articulations and pick strokes,
@@ -983,44 +978,67 @@ the declared RPN 0 bend range.
   with smooth control changes, a bypass fade, two microphone positions
   and stereo room ambience.
 
-### 34 host parameters
+### Host parameters
 
-| # | ID | Name | Range and default |
-| --- | --- | --- | --- |
-| 1 | `guitar` | Guitar | **Strat** / Tele |
-| 2 | `pickupSelector` | Strat pickup | Bridge / Bridge + Mid / Middle / Mid + Neck / **Neck** |
-| 3 | `telePickup` | Tele pickup | **Bridge** / Bridge + Neck / Neck |
-| 4 | `volume` | Volume | 0.0–10.0 (`0.0–1.0`), default **10.0** |
-| 5 | `toneNeck` | Tone neck | 0.0–10.0 (`0.0–1.0`), default **10.0** |
-| 6 | `toneMiddle` | Tone middle | 0.0–10.0 (`0.0–1.0`), default **10.0** |
-| 7 | `pickPosition` | Pick position | 25–250 mm from bridge, default **109 mm** |
-| 8 | `pick` | Pick | 0–100%, default **50%** |
-| 9 | `strum` | Strum | 0.0–40.0 ms (`Block chord` at 0), default **8.0 ms** |
-| 10 | `releaseNoise` | Release noise | 0–100%, default **50%** |
-| 11 | `playerNoise` | Player feel | 0–100%, default **0%** |
-| 12 | `fingerBend` | Finger bend wheel | **Off** / On |
-| 13 | `lookahead` | Lookahead | **Off** / On (50 ms hand lookahead) |
-| 14 | `output` | Output level | -24.0..+12.0 dB, default **0.0 dB** |
-| 15 | `ampEnabled` | Amp enabled | **Off** / On |
-| 16 | `ampChannel` | Amp channel | **Clean** / Overdrive / Distortion |
-| 17 | `ampGain` | Gain | 0.0–10.0, default **5.0** |
-| 18 | `ampBass` | Bass | 0.0–10.0, default **5.0** |
-| 19 | `ampMiddle` | Middle | 0.0–10.0, default **5.0** |
-| 20 | `ampTreble` | Treble | 0.0–10.0, default **5.0** |
-| 21 | `ampPresence` | Presence | 0.0–10.0, default **5.0** |
-| 22 | `ampMaster` | Master | 0.0–10.0, default **5.0** |
-| 23 | `cabinet` | Cabinet | **1x12 Open Combo** / 4x12 Classic / 4x12 Modern |
-| 24 | `micLeftEnabled` | Mic L enabled | Off / **On** |
-| 25 | `micLeftType` | Mic L type | 8 studio mics, default **Shure SM57** |
-| 26 | `micLeftPosition` | Mic L position | 0.0–15.0 cm cone offset, default **0.0 cm** |
-| 27 | `micLeftDistance` | Mic L distance | 1.0–100.0 cm, default **3.0 cm** |
-| 28 | `micLeftAngle` | Mic L angle | 0–90 deg, default **0 deg** |
-| 29 | `micRightEnabled` | Mic R enabled | Off / **On** |
-| 30 | `micRightType` | Mic R type | 8 studio mics, default **Shure SM57** |
-| 31 | `micRightPosition` | Mic R position | 0.0–15.0 cm cone offset, default **0.0 cm** |
-| 32 | `micRightDistance` | Mic R distance | 1.0–100.0 cm, default **3.0 cm** |
-| 33 | `micRightAngle` | Mic R angle | 0–90 deg, default **0 deg** |
-| 34 | `room` | Room | 0–100%, default **100%** |
+The plug-in exposes 52 automatable controls. **Oversampling** is a separate
+non-automatable setting. The table follows the processor's order and shows
+the displayed values before a preset is applied.
+
+| # | ID | Name | Range or choices | Default |
+| --- | --- | --- | --- | --- |
+| 1 | `guitar` | Guitar | S-Style / T-Style | S-Style |
+| 2 | `pickupSelector` | S pickup | Bridge / Bridge + Mid / Middle / Mid + Neck / Neck | Neck |
+| 3 | `telePickup` | T pickup | Bridge / Bridge + Neck / Neck | Bridge |
+| 4 | `volume` | Volume | 0.0 to 10.0 | 10.0 |
+| 5 | `toneNeck` | Tone neck | 0.0 to 10.0 | 10.0 |
+| 6 | `toneMiddle` | Tone middle | 0.0 to 10.0 | 10.0 |
+| 7 | `pickPosition` | Pick position | 25 mm to 250 mm from bridge | 109 mm |
+| 8 | `pick` | Pick | 0% to 100% | 50% |
+| 9 | `strum` | Strum | 0 (block chord) to 40.0 ms | 8.0 ms |
+| 10 | `releaseNoise` | Release noise | 0% to 100% | 50% |
+| 11 | `playerNoise` | Player feel | 0% to 100% | 0% |
+| 12 | `timingSync` | Timing sync | Off / On | Off |
+| 13 | `articulationTiming` | Articulation timing | 0.50x to 2.00x | 1.00x |
+| 14 | `fingerBend` | Finger bend wheel | Off / On | Off |
+| 15 | `lookahead` | Lookahead | Off / On (50 ms) | Off |
+| 16 | `output` | Output level | -24.0 dB to +12.0 dB | +0.0 dB |
+| 17 | `ampEnabled` | Amp enabled | Off / On | Off |
+| 18 | `cabinetEnabled` | Cabinet enabled | Off / On | Off |
+| 19 | `ampModel` | Amp model | American / British / California | American |
+| 20 | `ampChannel` | Amp channel | Clean / Overdrive / Distortion | Clean |
+| 21 | `ampGain` | Gain | 0.0 to 10.0 | 5.0 |
+| 22 | `ampBass` | Bass | 0.0 to 10.0 | 5.0 |
+| 23 | `ampMiddle` | Middle | 0.0 to 10.0 | 5.0 |
+| 24 | `ampTreble` | Treble | 0.0 to 10.0 | 5.0 |
+| 25 | `ampPresence` | Presence | 0.0 to 10.0 | 5.0 |
+| 26 | `ampMaster` | Master | 0.0 to 10.0 | 5.0 |
+| 27 | `cabinet` | Cabinet | 1x12 Open / 4x12 T / 4x12 V | 1x12 Open |
+| 28 | `micLeftEnabled` | Mic L enabled | Off / On | On |
+| 29 | `micLeftType` | Mic L type | Dynamic / Large Dynamic / Ribbon / FET Condenser / Tube Condenser / Omni Condenser | Dynamic |
+| 30 | `micLeftPosition` | Mic L position | 0.0 cm to 15.0 cm from cone centre | 0.0 cm |
+| 31 | `micLeftDistance` | Mic L distance | 1.0 cm to 100.0 cm | 3.0 cm |
+| 32 | `micLeftAngle` | Mic L angle | 0 deg to 90 deg | 0 deg |
+| 33 | `micLeftVolume` | Mic L volume | -24.0 dB to +6.0 dB | +0.0 dB |
+| 34 | `micLeftPan` | Mic L pan | L 100 to R 100 | L 100 |
+| 35 | `micLeftPhase` | Mic L phase | Off / On | Off |
+| 36 | `micRightEnabled` | Mic R enabled | Off / On | On |
+| 37 | `micRightType` | Mic R type | Dynamic / Large Dynamic / Ribbon / FET Condenser / Tube Condenser / Omni Condenser | Dynamic |
+| 38 | `micRightPosition` | Mic R position | 0.0 cm to 15.0 cm from cone centre | 0.0 cm |
+| 39 | `micRightDistance` | Mic R distance | 1.0 cm to 100.0 cm | 3.0 cm |
+| 40 | `micRightAngle` | Mic R angle | 0 deg to 90 deg | 0 deg |
+| 41 | `micRightVolume` | Mic R volume | -24.0 dB to +6.0 dB | +0.0 dB |
+| 42 | `micRightPan` | Mic R pan | L 100 to R 100 | R 100 |
+| 43 | `micRightPhase` | Mic R phase | Off / On | Off |
+| 44 | `room` | Room | 0% to 100% | 100% |
+| 45 | `spring` | Spring Reverb | 0% to 100% | 0% |
+| 46 | `doubleMode` | Double | Off / On | Off |
+| 47 | `oversampling` | Oversampling | 1x / 2x / 4x | 1x |
+| 48 | `ampMix` | Amp mix | 0% to 100% | 100% |
+| 49 | `ampDryPhase` | Amp dry phase | Off / On | Off |
+| 50 | `cabinetMix` | Cabinet mix | 0% to 100% | 100% |
+| 51 | `cabinetDryPhase` | Cabinet dry phase | Off / On | Off |
+| 52 | `stringMicMix` | String mic level | 0% to 100% | 0% |
+| 53 | `stringMicPhase` | String mic phase | Off / On | Off |
 
 ### References and claim boundaries
 
@@ -1078,10 +1096,10 @@ the declared RPN 0 bend range.
   gives the microphone about 25 dB less than the same chord in open position,
   where it reads as loud as the jack. The broad 130 Hz mode, which would fill
   this in, has no measured shape and does not radiate.
-- **String mic CPU:** With it on, the engine takes about 14% of one
-  development-machine core at 1x (4% with it off), 41% at 2x and 117% at 4x,
-  above the 10% budget (U12): every point of every string is a source. It is
-  off by default, and costs nothing at Level 0.
+- **String mic CPU** with the Init patch at 48 kHz on an M1 Max averaged
+  9.7% of one core at 1×, 24.3% at 2× and 61.5% at 4×. At 96 kHz and 4×
+  it exceeds one core. Level 0 skips the microphone by default.
+  See [measurements and limitations](Docs/validation/string-contact-2026-12-13.md#string-microphone-cpu).
 - **String mic aliasing and droop:** At 44.1 and 48 kHz every rail sample is a
   point, so the high E's line also carries its 21.4 kHz grating lobe; the
   backward differences and interpolated delays droop 0.64 dB by 5 kHz.
@@ -1091,7 +1109,7 @@ the declared RPN 0 bend range.
 Clone with `--recursive` (or run `git submodule update --init`) so
 `External/ProtocodusDSP` is populated.
 
-JUICE-free C++17 DSP core, standalone unit tests, fuzz replay and tools:
+JUCE-free C++17 DSP core, standalone unit tests, fuzz replay and tools:
 
 ```bash
 cmake -S . -B build-dsp -DCMAKE_BUILD_TYPE=Release \

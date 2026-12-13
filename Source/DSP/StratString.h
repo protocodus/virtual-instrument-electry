@@ -224,10 +224,16 @@ public:
     }
     int velocities(float* towardPoles, float* alongTop, int stride, int maxPoints) const noexcept
     {
+        if (stride <= 0 || maxPoints <= 0 || !towardPoles || !alongTop)
+            return 0;
         const int count = leftLength / stride + 1;
         const int points = count < maxPoints ? count : maxPoints;
-        // In runs that neither rail index wraps over, so that the loop is
-        // plain strided reads the compiler can unroll and vectorize.
+        // Split at each wrap. A group of four microphone points reads
+        // the two rails in opposite directions, with the same gain
+        // and the same sum per point as the single reads at the ends.
+        using protocodus::dsp::math::Float4;
+        const float gain = arrestGain;
+        const Float4 scale = Float4::Splat(gain);
         int r = (write - 1) & railMask;
         int l = (write - 1 + leftOffset) & railMask;
         for (int i = 0; i < points;)
@@ -239,12 +245,43 @@ public:
             const float* pl = poles.left.data() + l;
             const float* tr = top.right.data() + r;
             const float* tl = top.left.data() + l;
-            for (int j = 0; j < run; ++j)
+            int j = 0;
+            if (stride == 1)
             {
-                towardPoles[i + j] = arrestGain * (pr[-j * stride] + pl[j * stride]);
-                alongTop[i + j] = arrestGain * (tr[-j * stride] + tl[j * stride]);
+                const auto take = [&](const float* right, const float* left) {
+                    const Float4 v = Float4::Load(right - 3);
+                    return scale * (Float4::Of(v[3], v[2], v[1], v[0]) + Float4::Load(left));
+                };
+                for (; j + 4 <= run; j += 4)
+                {
+                    take(pr - j, pl + j).Store(towardPoles + i + j);
+                    take(tr - j, tl + j).Store(alongTop + i + j);
+                }
+            }
+            else if (stride == 2)
+            {
+                const auto take = [&](const float* right, const float* left) {
+                    const Float4 a = Float4::Load(right - 3), b = Float4::Load(right - 7);
+                    const Float4 c = Float4::Load(left), d = Float4::Load(left + 4);
+                    return scale * (Float4::Of(a[3], a[1], b[3], b[1]) + Float4::Of(c[0], c[2], d[0], d[2]));
+                };
+                // The two loads span eight cells to read offsets 0,
+                // 2, 4, 6. Only do this when another point follows,
+                // so even the unused eighth cell precedes the wrap.
+                for (; j + 4 < run; j += 4)
+                {
+                    take(pr - 2 * j, pl + 2 * j).Store(towardPoles + i + j);
+                    take(tr - 2 * j, tl + 2 * j).Store(alongTop + i + j);
+                }
+            }
+            for (; j < run; ++j)
+            {
+                towardPoles[i + j] = gain * (pr[-j * stride] + pl[j * stride]);
+                alongTop[i + j] = gain * (tr[-j * stride] + tl[j * stride]);
             }
             i += run;
+            if (i == points)
+                break; // an arbitrarily large stride can give just one point
             r = (r - run * stride) & railMask;
             l = (l + run * stride) & railMask;
         }

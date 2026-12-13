@@ -168,3 +168,37 @@ each wide pickup tap together matched the scalar read sample for
 sample on 240 renders. These cover six strings, frets 0, 5, 12 and
 19, velocities 80 and 120, and 44.1, 48, 96, 192 and 384 kHz in
 an arm64 Release build.
+
+## String microphone CPU
+
+The strings feed the microphone in groups of four adjacent points
+or four points two rail cells apart. At either ring wrap, a short
+tail uses the original scalar calculation. The grid, gains, acoustic
+delays and sample clock are unchanged. `checkRailReads` compares
+the results through wraps and a retrigger at 192 kHz.
+
+Compared with the scalar reads in `73e4840`, 126 stereo renders were
+byte-identical. At 48 kHz, all 19 Rack patches ran at 1×, 2× and 4×
+with mic level zero and again with pitch bends, mic level changes and
+a polarity change. Init also ran at 44.1, 88.2, 96 and 192 kHz with
+the mic on, requesting each factor. The string clock caps at 384 kHz.
+
+Time the entire Init patch with the mic at 100%, a three-note chord,
+five single notes and a mod-wheel change. The Rack test host used
+64-frame buffers and 1.24 seconds of music, built for arm64 with
+Clang `-O2 -ffp-contract=off` on an M1 Max. Each row gives the median
+of five runs at 48 kHz or three at 96 kHz in alternating order after
+a warm-up. CPU is render-thread time as a percentage of one core.
+
+| Host and factor | Mean, scalar → grouped | 99th percentile, scalar → grouped |
+| --- | ---: | ---: |
+| 48 kHz, 1× | 9.88% → 9.70% | 11.02% → 10.79% |
+| 48 kHz, 2× | 26.55% → 24.32% | 29.31% → 26.66% |
+| 48 kHz, 4× | 67.80% → 61.52% | 75.11% → 68.24% |
+| 96 kHz, 4× | 183.89% → 176.33% | 206.26% → 198.76% |
+
+4× at 96 kHz with this microphone exceeds one core. Even 4× at 48 kHz
+can miss deadlines under competing load. In a separate run during a
+multithreaded test, the median block took 70% of a core before and
+63% after, yet both runs had blocks over 100%. For live use, start
+with the mic off or at 1× and measure the actual song.
