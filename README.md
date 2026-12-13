@@ -66,6 +66,8 @@ build from `main`. Per-change notes are in the
 A hard stroke can now brush the frets on either guitar. A lighter
 stroke clears them. The pickup follows the body beneath it, and the
 pick releases at the same point in its stroke across sample rates.
+The B and high E shimmer more slowly as they sustain. Oversampling
+keeps the stretch of the low E and A strings' upper partials.
 
 Changing from pick to fingers during a strum leaves the remaining notes
 with the hand that started it. A harmonic follows a playable string
@@ -1038,10 +1040,11 @@ the declared RPN 0 bend range.
   and steel bridge-plate eddy losses remain estimates. The available
   [neck-pickup notes](Docs/validation/string-contact-2026-12-13.md)
   cannot establish the bridge response.
-- **Two-plane partial beating:** High partials above ~2 kHz on the Strat model
-  beat slightly faster/deeper than recorded Strat direct takes because the
-  in-plane/out-of-plane split currently scales linearly across frequency rather
-  than levelling off at a neck-support resonance.
+- **Two-plane partial beating.** The plain strings now have different
+  effective lengths for the two planes based on wire stiffness. The
+  fastest beating is closer to the recorded Strat. Its depth and rate
+  still vary by note, especially on the G. The model still predicts
+  a split proportional to frequency for each individual string.
 - **Velocity curve & artifacts:** Pick velocity exponent (`1.275`) is set by ear
   between downstroke and upstroke fitted curves pending multi-layer direct Strat
   captures; behind-nut ring and loose-hardware chatter levels are procedural estimates.

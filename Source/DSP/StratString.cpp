@@ -277,6 +277,16 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     rampSamples = updateSamples < 1 ? 1 : updateSamples;
     stringIdx = stringIndex;
     spec = &construction(stringIndex);
+    // The two directions need not be held equally tightly at the
+    // ends. A plain wire bends into a support over sqrt(EI/T), or
+    // L sqrt(B)/pi. Keep the same fraction of that length as on the
+    // plain G. At nominal tension the B and high E then lose 0.40 and
+    // 0.23 mm. This slows their upper beats without turning down the
+    // sideways swing. A winding contacts the support through its wrap,
+    // so keep the measured common value there. See the 3.8.0 checks.
+    constexpr int plainG = 3;
+    shorteningMetres = inPlaneShortening
+        * (spec->wound ? 1.0 : math::Sqrt(spec->stiffness / strings[plainG].stiffness));
     const double openTension = spec->kilogramsPerMetre * math::Pow(2.0 * scaleMetres * spec->openHz, 2.0);
     stretchStiffness = 2.0 * scaleMetres * math::Sqrt(steelModulus * openTension * spec->stiffness / pi);
 
@@ -480,7 +490,10 @@ void StratString::designLoss(double share) noexcept
 void StratString::designDispersion(double stiffnessNow, double f0) noexcept
 {
     designedStiffness = stiffnessNow;
-    allpassCoefficient = filters::FitWaveguideDispersion<-950>(
+    // At 384 kHz the low E needs about 90 samples of DC delay in
+    // each section. The old -0.95 bound capped it at 39 and flattened
+    // the upper partials on an oversampled string.
+    allpassCoefficient = filters::FitWaveguideDispersion<-995>(
         sampleRate, f0, stiffnessNow, {lossGain, lossZero, lossPole, wrapPole},
         dispersionSections);
 }
@@ -562,7 +575,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     const double waveSpeed = 2.0 * intonedOpen * openNow;
     samplesPerMetre = sampleRate / waveSpeed;
     characteristicImpedance = spec->kilogramsPerMetre * waveSpeed;
-    topShortfall = 2.0 * inPlaneShortening * samplesPerMetre;
+    topShortfall = 2.0 * shorteningMetres * samplesPerMetre;
 
     // A string swinging with energy E is stretched along its speaking length
     // L, on average by E / T of slope squared, so its tension rises by
@@ -1583,12 +1596,38 @@ ELECTRY_FORCE_INLINE void StratString::readPickupPair(const LoopTap& tap, float&
 {
     if (tap.wide)
     {
-        const auto read = [&](const Plane& plane) {
-            const auto at = [&](const Tap& t) { return readRight(plane, t) + readLeft(plane, t); };
-            return 0.5f * at(tap.center) + 0.25f * (at(tap.near) + at(tap.far));
+        // Share the indices across the two planes, including when a
+        // four-point stencil straddles the end of the circular buffer.
+        const auto sample = [&](const Tap& t) {
+            const int r = write - t.base;
+            const int l = write + leftOffset + t.base;
+            const auto right = [&](int i) {
+                const size_t j = static_cast<size_t>((r - i) & railMask);
+                return Float2::Of(poles.right[j], top.right[j]);
+            };
+            const auto left = [&](int i) {
+                const size_t j = static_cast<size_t>((l + i) & railMask);
+                return Float2::Of(poles.left[j], top.left[j]);
+            };
+            // Match readRight/readLeft on arm64. Clang contracts the
+            // first product into the rounded second one, then each
+            // successive product into the running sum.
+            const Float2 w0 = Float2::Splat(t.weight[0]);
+            const Float2 w1 = Float2::Splat(t.weight[1]);
+            Float2 y = math::MulAdd(w1 * right(1), w0, right(0));
+            Float2 z = math::MulAdd(w1 * left(1), w0, left(0));
+            for (int i = 2; i < 4; ++i)
+            {
+                const Float2 weight = Float2::Splat(t.weight[i]);
+                y = math::MulAdd(y, weight, right(i));
+                z = math::MulAdd(z, weight, left(i));
+            }
+            return y + z;
         };
-        towardPoles = read(poles);
-        alongTop = read(top);
+        const Float2 total = Float2::Splat(0.5f) * sample(tap.center)
+            + Float2::Splat(0.25f) * (sample(tap.near) + sample(tap.far));
+        towardPoles = total[0];
+        alongTop = total[1];
         return;
     }
     // Both polarizations use the same spatial tap and rail cursor. Process both

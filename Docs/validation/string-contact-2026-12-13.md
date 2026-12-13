@@ -55,17 +55,17 @@ compares 48 kHz with the same 54 strokes at 192 kHz in dB.
 
 | Band | Median absolute difference, before → after | Largest difference, before → after |
 | --- | ---: | ---: |
-| 50–800 Hz | 0.10 → 0.02 | 0.35 → 0.17 |
-| 0.8–2.5 kHz | 0.08 → 0.04 | 0.42 → 0.22 |
-| 2.5–6 kHz | 0.54 → 0.13 | 2.94 → 0.46 |
-| 6–12 kHz | 1.92 → 0.70 | 13.51 → 1.72 |
-| 12–18 kHz | 6.88 → 4.52 | 17.61 → 11.27 |
+| 50–800 Hz | 0.10 → 0.01 | 0.35 → 0.14 |
+| 0.8–2.5 kHz | 0.08 → 0.03 | 0.42 → 0.22 |
+| 2.5–6 kHz | 0.54 → 0.11 | 2.94 → 0.44 |
+| 6–12 kHz | 1.92 → 0.69 | 13.51 → 1.66 |
+| 12–18 kHz | 6.88 → 4.39 | 17.61 → 10.83 |
 
 In a second sweep of 15 open and fretted positions, nine velocities
 from 63 to 127 and the four rates above, the largest change across
-eight velocity steps in 1.2–2.5 kHz was 2.56 dB. A trial with the
+eight velocity steps in 1.2–2.5 kHz was 2.38 dB. A trial with the
 whole row's stiffness at every fret jumped by 7.6 dB on the high E.
-The largest 2.5–6 kHz difference against 192 kHz was 0.60 dB after
+The largest 2.5–6 kHz difference against 192 kHz was 0.57 dB after
 scaling the row. The comparison covers the first 150 ms.
 
 ## Recorded guitars
@@ -90,14 +90,81 @@ absolute error across the note and harmonic pairs.
 | Recording | Assumed velocity | 3.7.5 | 3.8.0 |
 | --- | ---: | ---: | ---: |
 | Strat, 659 takes | 77 | 3.69 dB | 3.69 dB |
-| Tele, 45 takes | 50 | 3.47 dB | 3.40 dB |
-| Tele, 45 takes | 77 | 3.18 dB | 3.12 dB |
-| Tele, 45 takes | 105 | 3.14 dB | 3.20 dB |
+| Tele, 45 takes | 50 | 3.47 dB | 3.02 dB |
+| Tele, 45 takes | 77 | 3.18 dB | 3.01 dB |
+| Tele, 45 takes | 105 | 3.14 dB | 2.85 dB |
 
-The strongest result is consistency across render rates. The recordings
-show small, mixed changes in spectral balance. On the Strat, harmonics
-above −32 dB relative to the reference band move from 3.07 to 3.04 dB
-median error. In the first 75 ms the 8–12 kHz band moves from 8.38 to
-8.59 dB median error. The recordings do not identify the player's force,
-plectrum or exact picking position. No global gain or tone adjustment
-was fitted to these differences.
+On the Strat, harmonics above −32 dB relative to the reference band
+move from 3.07 to 3.01 dB median error. In the first 75 ms the
+8–12 kHz band moves from 8.38 to 8.56 dB median error. The recordings
+do not identify the player's force, plectrum or exact picking position.
+No global gain or tone adjustment was fitted to these differences.
+
+## Beating on a held note
+
+The [earlier measurements](../plans/twin-split-2026-11-07.md)
+found faster beating in the upper harmonics than in a recorded Strat.
+Grouping the EGFxSet takes by string shows why a single high-frequency
+correction could miss. On the neck pickup the G beats at about 4.5 Hz
+in 2–4 kHz, the B at 2.1 Hz and high E at 1.3 Hz. The number of
+sustained partials in this band is small, especially on the G.
+
+A plain wire bends into a support over a length of order
+`sqrt(EI/T) = L sqrt(B)/π`, where E is Young's modulus, I the second
+moment of area, T tension, L the open length and B the inharmonicity
+constant. [Fletcher's stiff-string analysis](https://howtotunepianos.com/wp-content/uploads/2019/07/Harvey_Fletcher_Inharmonicity_JASA_V36_N1_Jan_1964.pdf)
+compares ideal pinned and clamped ends. Our estimate assumes the two
+directions of motion differ by the same fraction of that length for
+each plain gauge at nominal tension. The reference shortening of
+0.66 mm on G gives 0.40 mm on B and 0.23 mm on high E. Leave the
+wound strings at 0.66 mm. The winding contacts the support through
+its wrap. These are effective lengths, not measured saddle dimensions.
+
+To check the rate, use the same 659 recorded notes and downstrokes as
+above. Locate each partial in a 100 ms Hann transform every 10 ms,
+within 0.38 fundamentals of the stiff-string frequency. Track its
+strongest average bin from 0.15 to 1.55 s after onset. Require a level
+above −66 dB early, above −79 dB late and at least 13 dB above the
+bins 30 Hz either side late, in all three renders. Levels refer to
+each note's peak with the window normalised to unit sum. Remove a
+quadratic trend in dB. Take the largest line from 0.6 to 12 Hz in
+the windowed envelope and the RMS modulation in the same band.
+Zero-padding places the frequency samples 0.05 Hz apart. The
+1.4 s window has much coarser resolving power.
+
+| Partial band | Common partials | Median absolute beat-rate error, before → after | Median absolute depth error, before → after |
+| --- | ---: | ---: | ---: |
+| 80–500 Hz | 970 | 0.15 → 0.15 Hz | 0.27 → 0.25 dB |
+| 0.5–1 kHz | 1,029 | 0.35 → 0.30 Hz | 0.71 → 0.71 dB |
+| 1–2 kHz | 796 | 0.90 → 0.45 Hz | 0.62 → 0.60 dB |
+| 2–4 kHz | 311 | 2.30 → 0.65 Hz | 0.53 → 0.63 dB |
+
+All five pickup settings improve on upper beat rate. The four settings
+other than the neck account for 248 of the 311 upper partials. There
+the error drops from 2.40 to 0.65 Hz, while the error in depth grows
+from 0.45 to 0.59 dB. Upper partials that fade quickly are missing
+from this comparison. The model still predicts a linear split within
+each string. Pickup sensitivity and the individual losses of the
+planes remain uncertain. `testSecondPlane` checks the physical split
+and decay on four strings, including the B, at the same tolerances.
+
+## Oversampling and tuning
+
+With four first-order allpasses per string, a coefficient of −0.95
+limits each section to 39 samples of delay at DC. The open low E
+needs about 90 samples at a 384 kHz string clock. Extending the fit
+to −0.995 restores the same model at 4× on a 96 kHz host. The open
+low E's 14th partial moves from 21.3 to 0.1 cents flat at that rate.
+
+`testOversampledWoundPartials` first searches between neighbouring
+harmonics. A ±3 Hz search around the ideal pitch can miss a detuned
+partial entirely. The open E's 14th, the E's ninth at fret 12 and
+the A's 13th at fret 12 differed by up to 41.255 cents from 48 kHz at
+192 and 384 kHz. The new maximum is 0.004 cents. This measures rate
+consistency. The four sections still approximate the ideal stiff string.
+
+With the new tuning and contact unchanged, reading the two planes of
+each wide pickup tap together matched the scalar read sample for
+sample on 240 renders. These cover six strings, frets 0, 5, 12 and
+19, velocities 80 and 120, and 44.1, 48, 96, 192 and 384 kHz in
+an arm64 Release build.

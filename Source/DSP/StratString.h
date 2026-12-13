@@ -25,9 +25,9 @@ namespace electry
 //
 // The string swings in two planes: toward the poles and along the top. Each
 // has its own pair of rails. The pick, the palm and a fret act on both, and
-// their ends differ only by the in-plane speaking length (inPlaneShortening),
-// so each partial is a pair a fraction of a hertz apart that the pickup hears
-// beating (StratEngine reads both). Toward the poles the wood also yields
+// their ends differ by the in-plane speaking length (shorteningMetres).
+// The pickup hears the resulting beats in each pair of partials
+// (StratEngine reads both). Toward the poles the wood also yields
 // under the fret, in the modes of the neck and body, and the strings that
 // share it reach one another through it (StratBody).
 class StratString
@@ -176,9 +176,8 @@ public:
     // Where a wound string's wraps loss is stated.
     static constexpr double wrapHz = 2800.0;
 
-    // The swing along the top reflects as if the string were this much
-    // shorter than its swing toward the poles (StratString.cpp has the
-    // measurement).
+    // Measured reference shortening in metres for the swing along the
+    // top. The B and high E scale it by their bending length in prepare().
     static const double inPlaneShortening;
     // The share of an open string's loss that goes per second rather than
     // per round trip, wound and plain (StratString.cpp).
@@ -375,7 +374,9 @@ private:
     // a tension of -1 asks for the next one in full.
     double tunedTension = -1.0;
     int tunedLeftLength = -1;
-    // The in-plane loop's shortfall, samples.
+    // The in-plane length difference at the supports, then its
+    // round-trip delay at the current wave speed.
+    double shorteningMetres = 0.0;
     double topShortfall = 0.0;
 
     // Tension modulation, the twang of a hard pluck: the swinging string

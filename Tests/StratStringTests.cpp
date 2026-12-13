@@ -172,6 +172,50 @@ void testTuningAndStiffness(double rate)
     check(worstPartial < 8.0, "partials follow the stiff string");
 }
 
+// At 4x oversampling a 96 kHz host clocks the rails at 384 kHz. A
+// dispersion fit clipped against its search bound can put a partial
+// tens of Hz outside the narrow peak search used above. Locate it first
+// between its neighbours, then refine around the strongest bin.
+void testOversampledWoundPartials()
+{
+    struct Probe { int string, fret, harmonic; };
+    double worst = 0.0;
+    for (Probe probe : {Probe{0, 0, 14}, Probe{0, 12, 9}, Probe{1, 12, 13}})
+    {
+        const double f0 = equalTempered(openNotes[probe.string] + probe.fret);
+        const double b = StratString::construction(probe.string).stiffness
+            * std::pow(2.0, probe.fret / 6.0);
+        const double n = probe.harmonic;
+        const double fn = n * f0 * std::sqrt((1.0 + b * n * n) / (1.0 + b));
+        double reference = 0.0;
+        for (double rate : {48000.0, 192000.0, 384000.0})
+        {
+            auto string = makeString(rate, probe.string, probe.fret);
+            string->pluck(0.06, 0.091, 0.00015);
+            const auto y = run(*string, rate, 0.36, 2);
+            double best = 0.0, centre = 0.0;
+            for (double hz = fn - 0.4 * f0; hz <= fn + 0.4 * f0; hz += 3.0)
+            {
+                const double level = magnitude(y, rate, 0.045, 0.30, hz);
+                if (level > best)
+                {
+                    centre = hz;
+                    best = level;
+                }
+            }
+            const double found = peakFrequency(y, rate, 0.045, 0.30, centre, 3.0);
+            check(best > 0.0, "upper wound-string partial is present");
+            if (probe.fret == 0)
+                check(std::abs(cents(found, fn)) < 1.0, "open low E's fourteenth partial follows its stiffness");
+            if (reference == 0.0)
+                reference = found;
+            worst = std::max(worst, std::abs(cents(found, reference)));
+        }
+    }
+    std::printf("wound partials at 48 to 384 kHz: within %.3f cents\n", worst);
+    check(worst < 0.25, "oversampling preserves the stretch of the upper partials");
+}
+
 // The wraps' lowpass as the table states it: the one pole that loses
 // wrapLoss at wrapHz on the open string, dB/s at hz.
 double wrapLoss(const StratString::Construction& spec, double rate, double hz)
@@ -367,15 +411,15 @@ void testRub()
     check(fastStops && slowStops, "the rub stops when the finger does");
 }
 
-// The two planes of the swing: the one along the top reflects as a string
-// inPlaneShortening shorter, so every partial of it sits that share of the
-// speaking length sharp, and it loses what the other loses each trip.
+// Both planes lose the same energy in the wire. The one along the top
+// reflects as a shorter string. Check the reference and the two thinner
+// plain gauges against the physical lengths, independently of prepare().
 
 void testSecondPlane()
 {
     const double rate = 48000.0;
     double worstSplit = 0.0, worstDecay = 0.0;
-    for (int s : {0, 3, 5})
+    for (int s : {0, 3, 4, 5})
         for (int fret : {0, 7, 12})
         {
             auto string = makeString(rate, s, fret);
@@ -390,15 +434,16 @@ void testSecondPlane()
                 top.push_back(alongTop[2]);
             }
             const double speaking = StratString::scaleMetres * std::pow(2.0, -fret / 12.0);
-            const double want = StratString::inPlaneShortening / speaking;
+            const double shortening = s == 4 ? 0.000400 : s == 5 ? 0.000231 : 0.000660;
+            const double want = shortening / speaking;
             const double f0 = equalTempered(openNotes[s] + fret);
             const double b = StratString::construction(s).stiffness * std::pow(2.0, fret / 6.0);
             for (int n : {1, 3})
             {
                 const double fn = n * f0 * std::sqrt((1.0 + b * n * n) / (1.0 + b));
                 const double fp = peakFrequency(poles, rate, 0.2, 2.0, fn, 3.0);
-                // Searched about where it should be: 4 Hz up at the 12th
-                // fret's third partial on the high E. The fret yields only
+                // The high E at fret 12 now splits by about 1.5 Hz at
+                // its third partial, down from 4 Hz. The fret yields only
                 // under the swing toward the poles, which it pulls.
                 // Lengths add in the period domain. At the open low E's
                 // third partial the two effects nearly cancel (only 0.0085
@@ -1723,6 +1768,7 @@ int main()
     testTuningAndStiffness(44100.0);
     testTuningAndStiffness(48000.0);
     testTuningAndStiffness(96000.0);
+    testOversampledWoundPartials();
     testDecay();
     testWraps();
     testRub();
