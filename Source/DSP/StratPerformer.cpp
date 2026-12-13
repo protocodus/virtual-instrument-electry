@@ -2690,7 +2690,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
         : StratString::contactStiffness * (0.65 + 0.70 * current.pick) * (1.0 - 0.72 * seated);
     double wrapScrapeScale = e.fingerStroke
         ? 0.0
-        : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * brace - 0.11 * seated);
+        : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * brace);
     double pickTransient = 0.0;
     double strokeSeed = 0.0;
     double pickJitter = 0.0;
