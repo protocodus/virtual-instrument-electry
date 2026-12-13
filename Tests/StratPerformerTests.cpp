@@ -1328,6 +1328,61 @@ void testPalmPickAttack()
     }
 }
 
+// A picked winding still moves under the heel after the pick lets go.
+// Check the middle of the stroke separately from the edge and the rest.
+void testPalmContact()
+{
+    const auto stroke = [](int velocity, double pressure, bool fingers, int factor, int block) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.circuit.position = electry::StratCircuit::Position::bridge;
+        c.pickMetres = 0.110;
+        c.pick = 0.58;
+        c.oversampling = factor;
+        p->setControls(c);
+        p->modWheel(pressure);
+        if (fingers)
+            p->noteOn(0, 35, 100);
+        p->noteOn(0, 40, velocity);
+        auto y = render(*p, 0.125, block);
+        p->noteOff(0, 40);
+        const auto rest = render(*p, 0.170, block);
+        y.insert(y.end(), rest.begin(), rest.end());
+        return y;
+    };
+    const auto band = [](const std::vector<float>& y, double t, int low, int high) {
+        double power = 0.0;
+        for (int freq = low; freq <= high; freq += 50)
+            power += std::pow(10.0, level(y, t, 0.030, freq) / 10.0);
+        return 10.0 * std::log10(power + 1e-30);
+    };
+    double baseline = 0.0;
+    for (int factor : {1, 2, 4})
+    {
+        const auto hard = stroke(112, 0.95, false, factor, 64);
+        const auto soft = stroke(60, 0.95, false, factor, 64);
+        const auto finger = stroke(112, 0.95, true, factor, 64);
+        const auto light = stroke(112, 0.35, false, factor, 64);
+        const double rub = band(hard, 0.035, 2400, 5900);
+        const double body = band(hard, 0.035, 50, 500);
+        const double quiet = band(soft, 0.035, 2400, 5900);
+        const double skin = band(finger, 0.035, 2400, 5900);
+        const double tail = band(hard, 0.230, 2400, 5900);
+        const double drop = band(light, 0.090, 50, 500) - band(hard, 0.090, 50, 500);
+        std::printf("Palm %dx body %.1f hard %.1f rel %.1f vs soft %.1f vs finger %.1f tail %.1f drop %.1f\n",
+                    factor, body, rub, rub - body, rub - quiet, rub - skin, tail - rub, drop);
+        check(rub - body > -28.0 && rub - body < -12.0, "an accent has texture below the pitched body");
+        check(rub - quiet > 15.0 && rub - skin > 18.0, "velocity and plectrum control the scrape");
+        check(tail < rub - 50.0, "the rough contact cannot leave a sustained noise floor");
+        check(drop > 3.0, "firm contact shortens the low string more than a light palm");
+        if (factor == 1)
+            baseline = rub - body;
+        else
+            check(std::abs(rub - body - baseline) < 2.0, "palm texture tracks physical time across rail rates");
+        check(hard == stroke(112, 0.95, false, factor, 317), "palm contact is independent of host block boundaries");
+    }
+}
+
 void testWheelAndPressure()
 {
     // The mod wheel lays the palm down across all play modes: off at the
@@ -4541,6 +4596,7 @@ int main()
     testPinch();
     testPalm();
     testPalmPickAttack();
+    testPalmContact();
     testWheelAndPressure();
     testDeadNotes();
     testArmAndBends();

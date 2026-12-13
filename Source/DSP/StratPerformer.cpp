@@ -626,7 +626,9 @@ void StratPerformer::prepare(double rate)
     guitar->prepare(rate);
     if (isDoublePartner)
     {
-        guitar->setStringDetuneCents({{-2.1, 1.7, -1.4, 2.3, -1.8, 1.5}});
+        // A second setup, with slightly more spread on the wound pairs.
+        // Leave the primary guitar and the player's tuning reference alone.
+        guitar->setStringDetuneCents({{-3.8, 3.2, -2.7, 2.3, -1.8, 1.5}});
     }
     else
     {
@@ -2670,22 +2672,25 @@ void StratPerformer::runEvent(const Event& e) noexcept
         if (st.fretted && e.touchResistance == 0.0 && !damping)
             pressForAttack(s, force);
     }
+    // On the wound strings the braced hand yields as the pick loads the
+    // wraps. More of the deflection is already there at slip, leaving less
+    // of an instantaneous shove. Keep the unbraced and finger laws intact.
+    const double brace = wheel * wheel;
+    const double seated = !e.fingerStroke && StratString::construction(s).wound
+        && !naturalHarmonic && !deadOrDamp && !pinched ? brace : 0.0;
     if (!e.fingerStroke && wheel > 0.0)
     {
-        // A braced picking hand releases the pick over a longer effective contact.
-        // Fit to the first 48 ms of Clean El. Guitar palm mutes with the palm's
-        // pitch shift compensated: at full pressure add 0.30 of the struck
-        // string's period (3.6 ms at E2, 0.91 ms at E4). Taper the extra
-        // duration toward a light touch; the heel's separately measured damping
-        // stays on the string, including when the wheel moves after this stroke.
-        relSeconds += 0.30 * wheel * wheel / guitar->fundamentalHz(s);
+        // A medium pick at full pressure adds 0.30 of a period. A heavy
+        // stroke pushes the winding farther into the hand before it slips.
+        const double effort = clamp(force / ordinaryForce - 0.75, 0.0, 1.0);
+        relSeconds += (0.30 * brace + 0.05 * effort * seated) / guitar->fundamentalHz(s);
     }
     const double contactStiffness = e.fingerStroke
         ? 500.0
-        : StratString::contactStiffness * (0.65 + 0.70 * current.pick);
+        : StratString::contactStiffness * (0.65 + 0.70 * current.pick) * (1.0 - 0.72 * seated);
     double wrapScrapeScale = e.fingerStroke
         ? 0.0
-        : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * wheel * wheel);
+        : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * brace - 0.11 * seated);
     double pickTransient = 0.0;
     double strokeSeed = 0.0;
     double pickJitter = 0.0;
@@ -2693,7 +2698,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
     {
         const double gaugeShare = clamp(impedance(s) / 0.30, 0.35, 1.0);
         pickTransient = gaugeShare * (0.25 + 1.05 * current.pick) * clamp(force / ordinaryForce, 0.45, 1.35)
-            * (1.0 - 0.35 * wheel * wheel);
+            * (1.0 - 0.35 * (brace - seated));
         if (deadOrDamp)
         {
             wrapScrapeScale *= 1.45;
@@ -2711,7 +2716,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
     }
     const double stickSpeed = clamp(pushRatio * force / (2.0 * impedance(s)), -50.0, 50.0);
     guitar->pluck(s, force, pickAt, relSeconds,
-                  stickSpeed, nextTiltOpposed(), heldShare,
+                  stickSpeed, nextTiltOpposed(), heldShare + 0.15 * seated,
                   contactStiffness, wrapScrapeScale, strokeSeed, pickTransient, pickJitter);
     if (e.slideFrets != 0.0 && !damping)
     {

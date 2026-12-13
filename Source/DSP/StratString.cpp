@@ -92,6 +92,8 @@ constexpr double roughHz = 2000.0;
 // host sample rates (44.1 / 48 kHz oversampled to 88.2 / 96 kHz, 192 kHz, etc.).
 constexpr double roughClockRate = 96000.0;
 constexpr double pickClockRate = 48000.0;
+constexpr double palmTextureRate = 24000.0;
+constexpr double palmContactSeconds = 0.090;
 // A pressing finger meets its fret at this share of the speed a rigid
 // quarter-cosine stroke would: fitted in StratPerformer so the ticks sit at
 // the recordings' level.
@@ -312,6 +314,8 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     rubLp2.Set(2000.0, sampleRate);
     pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 3800.0 / pickClockRate));
     pickTopCap.Set(9000.0, pickClockRate);
+    palm.texture = filters::Design(filters::Shape::BandPass, 2900.0, 0.9, 0.0, palmTextureRate);
+    palm.step = static_cast<float>(palmTextureRate / sampleRate);
 
     tuned = false;
     openDispersionHz = -1.0;
@@ -321,6 +325,7 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
 
 void StratString::settle() noexcept
 {
+    palm.remaining = 0;
     crown.displacement = 0.0;
     stretchCountdown = recountCountdown = historyLength = 0;
     pickLossRemaining = 0.0;
@@ -913,8 +918,13 @@ void StratString::setDamper(int damper, double metresFromBridge, double kilogram
         placeDampers();
         d.absorption = d.targetAbsorption;
     }
-    if (damper == 0 && tuned)
-        updateDamperTuning();
+    if (damper == 0)
+    {
+        if (d.resistance == 0.0)
+            palm.remaining = 0;
+        if (tuned)
+            updateDamperTuning();
+    }
 }
 
 double StratString::damperPhaseDelay(double omega) const noexcept
@@ -1319,6 +1329,24 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         pickNoiseBlend = 0.0f;
         pickScrapeJitter = 1.0;
         pickClickJitter = 1.0;
+    }
+    palm.remaining = 0;
+    if (spec->wound && dampers[0].resistance > 0.0 && dampers[0].width > 0.0
+        && forceNewtons != 0.0 && strokeMetresPerSecond > 0.0
+        && pickTransientDepth > 0.0 && activeWrapScrape > 0.0)
+    {
+        palm.seed = pickStrokeNoiseState != 0u ? pickStrokeNoiseState : pickBaseNoiseState;
+        palm.previous = palm.current = palm.phase = 0.0f;
+        palm.texture.Clear();
+        // The pick gauge and stroke speed control how much the moving
+        // winding disturbs the heel. Pressure already sets the mean load.
+        // Below the slip threshold most of the winding stays seated. The
+        // threshold spans a soft stroke through a firm accent, in newtons.
+        const double load = clamp(math::Abs(forceNewtons) - 1.40, 0.0, 1.0);
+        const double slip = 0.04 + 0.96 * load * load * (3.0 - 2.0 * load);
+        palm.depth = static_cast<float>(slip * clamp(
+            0.49 * pickTransientDepth + 0.13 * strokeMetresPerSecond, 0.0, 1.0));
+        palm.remaining = static_cast<int>(sampleRate * palmContactSeconds);
     }
     // A release or a contact still running completes first; re-centre the
     // reference on forceEnd so heldShare offsets do not accumulate across
@@ -1777,6 +1805,34 @@ void dampSpanPair(float* __restrict polesRight, float* __restrict polesLeft,
 }
 } // namespace
 
+// Vary the load of the heel as a picked winding slides under it. Scattering
+// the incident waves this way cannot inject a noise floor into a silent rail.
+// Use a fixed texture clock so oversampling does not change the surface.
+float StratString::palmLoss(float mean) noexcept
+{
+    palm.phase += palm.step;
+    while (palm.phase >= 1.0f)
+    {
+        palm.phase -= 1.0f;
+        palm.seed ^= palm.seed << 13;
+        palm.seed ^= palm.seed >> 17;
+        palm.seed ^= palm.seed << 5;
+        const float random = static_cast<float>(static_cast<std::int32_t>(palm.seed)) / 2147483648.0f;
+        palm.previous = palm.current;
+        palm.current = static_cast<float>(palm.texture.Process(random));
+    }
+    const float noise = palm.previous + palm.phase * (palm.current - palm.previous);
+    // The string first slides, then settles into the heel. The loss
+    // follows the remaining rail velocity even during this short window.
+    const float remaining = static_cast<float>(--palm.remaining) * palm.step;
+    constexpr float duration = static_cast<float>(palmContactSeconds * palmTextureRate);
+    constexpr float rise = static_cast<float>(0.016 * palmTextureRate);
+    constexpr float fall = static_cast<float>(0.050 * palmTextureRate);
+    const float fade = math::Clamp(math::Min(remaining / fall, (duration - remaining) / rise), 0.0f, 1.0f);
+    // Keep every instantaneous absorption passive, including a partial ramp.
+    return mean + mean * (1.0f - mean) * palm.depth * fade * math::Clamp(noise * 1.6f, -1.0f, 1.0f);
+}
+
 void StratString::damp() noexcept
 {
     // Both planes at once: they share every index, and their four rails are
@@ -1814,6 +1870,8 @@ void StratString::damp() noexcept
             top.left[l1] -= dv1[1];
             continue;
         }
+        const float loss = &d == &dampers[0] && palm.remaining > 0
+            ? palmLoss(d.absorption) : d.absorption;
         const int rStart = (write - d.position) & railMask;
         const int lStart = (write + leftOffset + d.position) & railMask;
         if (rStart >= d.count - 1 && lStart + d.count <= railSize)
@@ -1821,7 +1879,7 @@ void StratString::damp() noexcept
             const int low = rStart - (d.count - 1);
             dampSpanPair(poles.right.data() + low, poles.left.data() + lStart,
                          top.right.data() + low, top.left.data() + lStart,
-                         d.count, d.absorption);
+                         d.count, loss);
             continue;
         }
         for (Plane* plane : {&poles, &top})
@@ -1829,7 +1887,7 @@ void StratString::damp() noexcept
             {
                 float& r = plane->right[static_cast<size_t>((write - k) & railMask)];
                 float& l = plane->left[static_cast<size_t>((write + leftOffset + k) & railMask)];
-                const float v = d.absorption * (r + l);
+                const float v = loss * (r + l);
                 r -= v;
                 l -= v;
             }

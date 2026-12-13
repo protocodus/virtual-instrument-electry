@@ -62,6 +62,12 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.10.2 — 2026-12-13 — Muted pick contact
+
+- A braced pick yields against wound strings. Force, speed, pick hardness and heel pressure shape a brief variation in damping as the winding slips under the palm. The moving string supplies the energy. Lifting the palm ends the contact.
+- Double gives the second guitar slightly more tuning spread on the three low strings. Both closed 4×12 models shape the low mids and upper mids ahead of the microphones and room.
+- Regression tests cover touch, palm pressure, release, block size and oversampling.
+
 ### 3.10.1 — 2026-12-13 — Damping and drive
 
 Damp lifts for the next stroke without releasing old string motion.

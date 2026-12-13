@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StratBody.h"
+#include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Math/Complex.h"
@@ -529,6 +530,17 @@ private:
     std::array<double, 4> pickNoise {};
     double pickNoiseTick = 0.0;
     double noiseAtSlip(double ageSamples) noexcept;
+    // The wound string sliding under the heel after the pick lets go.
+    struct PalmContact
+    {
+        protocodus::dsp::filters::Biquad texture {};
+        std::uint32_t seed = 0;
+        float previous = 0.0f, current = 0.0f;
+        float phase = 0.0f, step = 0.0f;
+        float depth = 0.0f;
+        int remaining = 0;
+    } palm;
+    float palmLoss(float mean) noexcept;
     float pickHpX1 = 0.0f;
     float pickHpY1 = 0.0f;
     float pickHpY2 = 0.0f;
