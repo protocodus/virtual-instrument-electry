@@ -87,8 +87,8 @@ struct StratControls
 // Pitch bend on channels 2 to 16 bends that channel's string at MPE's 48-semitone range. The mod wheel lays
 // the picking hand's palm on the strings across all play modes, from off to
 // a full palm mute at the top; channel pressure adds fretting-hand vibrato;
-// the sustain pedal lets released notes ring. A chord's key let go holds its
-// string through to the next strum, for strumGraceSeconds
+// the sustain pedal lets released notes ring. A held chord's key-up carries its
+// string through to the next strum, for up to strumGraceSeconds
 // (StratPerformer.cpp), as a strumming hand keeps the shape between strokes.
 //
 // Events take effect where they are called: render up to an event's sample,
@@ -203,6 +203,7 @@ private:
         bool keyDown = false;
         bool sustained = false; // key up while the pedal is down
         bool chord = false;     // struck in a stroke across two strings or more
+        std::int64_t keyDownAt = 0; // before the pick travels across the chord
         bool strumHeld = false; // a chord's key up, held for the next strum
         double fret = 0.0;      // where the fretting hand is
         // Where its fingertip lies behind the fret, a share of the way to
@@ -210,6 +211,7 @@ private:
         double place = 1.0 / 3.0;
         bool fretted = false;   // pressed to the fret (not touching)
         bool released = false;  // let go, the finger still on it
+        bool stoppedByDamp = false; // another string cannot lift this contact
         bool handResting = false; // free, under the hand that let a note go
         double bend = 1.0;      // finger bend and vibrato, pitch ratio
         double wheelPull = 0.0, wheelMotion = 0.0; // finger travel in semitones and its smoothed target

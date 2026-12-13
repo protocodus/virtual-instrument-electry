@@ -440,6 +440,8 @@ private:
     void designLoss(double share) noexcept;
     double designedLossShare = -1.0;
     float lossGain = 1.0f;
+    float pickLossGain = 1.0f;
+    double pickLossRemaining = 0.0;
     float lossZero = 0.0f;
     float lossPole = 0.0f;
     // The wraps: a one-pole lowpass (1 - p) / (1 - p z^-1), unity at DC.

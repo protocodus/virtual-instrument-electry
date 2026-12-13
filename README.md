@@ -62,6 +62,16 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.10.1 — 2026-12-13 — Damping and drive
+
+Damp lifts for the next stroke without releasing old string motion.
+Chords of 125 ms or less stop at key-up. Longer gates add grace gradually
+up to 120 ms for a connected strum. The sustain pedal still holds notes.
+ProtocodusDSP 0.92.0 spreads Overdrive and Distortion across the Gain
+control and smooths both ends of speaker fades.
+Picked, fretted G, B and high E strings lose a little more energy in
+their first 600 ms. Their later decay and open strings are unchanged.
+
 ### 3.9.0 — 2026-12-13 — Parallel outputs
 
 Expose ProtocodusDSP 0.90.0's optional DI, amp and cabinet output levels to the Reason wrapper. Existing clients keep the serial signal path by default.

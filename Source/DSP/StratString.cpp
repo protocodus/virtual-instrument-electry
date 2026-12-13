@@ -19,6 +19,13 @@ constexpr double pi = math::kPi;
 // Young's modulus of the strings' steel.
 constexpr double steelModulus = 207e9;
 
+// Extra contact loss while a fretted plain string settles after a pick. A linear taper of
+// 1.1/s to zero in 600 ms adds about 2.4 dB from 50 to 560 ms. The four
+// upper-string EGFxSet neck examples lost about 3 dB more than our dry
+// notes there. Leave the measured long decay and wound strings alone.
+constexpr double pickLossSeconds = 0.60;
+constexpr double pickLossPerSecond = 1.10;
+
 // Fender's standard 10-46 set (.010 .013 .017 .026w .036w .046w, nickel-
 // plated steel, the gauges of D'Addario EXL110). Masses are D'Addario's
 // published unit weights (PL010 .00002215, PL013 .00003744, PL017 .00006402,
@@ -316,6 +323,8 @@ void StratString::settle() noexcept
 {
     crown.displacement = 0.0;
     stretchCountdown = recountCountdown = historyLength = 0;
+    pickLossRemaining = 0.0;
+    pickLossGain = 1.0f;
     for (Plane* plane : {&poles, &top})
     {
         plane->right.fill(0.0f);
@@ -1128,6 +1137,16 @@ void StratString::placeDampers(double lastUsable) noexcept
 void StratString::measureStretch() noexcept
 {
     stretchCountdown = controlPeriod - 1;
+    // One return per period. Scale the passive loop loss with the
+    // current pitch so a bend and a change of sample rate keep its time.
+    if (pickLossRemaining > 0.0)
+    {
+        const double loss = pickLossPerSecond * pickLossRemaining / pickLossSeconds;
+        pickLossGain = static_cast<float>(1.0 - loss / fundamental);
+        pickLossRemaining -= controlPeriod / sampleRate;
+    }
+    else
+        pickLossGain = 1.0f;
     // Each sample of each rail holds Z v^2 / rate of the string's energy,
     // and one period of what arrived at the bridge is all of it; the
     // arrivals stay behind the bridge on the left rail, untouched since.
@@ -1311,6 +1330,8 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     // The stretch is measured on a grid counted from the latest pluck, so a
     // string played again after silence sounds as a new one does.
     stretchCountdown = recountCountdown = 0;
+    pickLossRemaining = fret > 0.0 && !spec->wound && strokeMetresPerSecond > 0.0
+        && forceNewtons != 0.0 && activeWrapScrape > 0.0 ? pickLossSeconds : 0.0;
     pickArrestLength = pickArrestRemaining = 0;
     arrestGain = 1.0f;
     stickRemaining = 0;
@@ -1839,6 +1860,8 @@ void StratString::finishOpenJoin() noexcept
     stretch = stretchStep = 0.0;
     pickArrestLength = pickArrestRemaining = 0;
     arrestGain = 1.0f;
+    pickLossRemaining = 0.0;
+    pickLossGain = 1.0f;
     setTuning(0.0, openJoinTension, false);
     clearLeft(0, leftLength + 3);
     clearRight(0, static_cast<int>(loopDelay - leftLength) + 5);
@@ -1962,7 +1985,7 @@ float StratString::arrive() noexcept
     const double readAt = loopDelay - stretch - leftLength;
     const double topAt = readAt - topShortfall + neckDelay;
     const Float2 atFret = fretTap.Read(poles.right, top.right, write, readAt, topAt);
-    const Float2 lGain = Float2::Splat(lossGain);
+    const Float2 lGain = Float2::Splat(lossGain * pickLossGain);
     const Float2 lZero = Float2::Splat(lossZero);
     const Float2 lPole = Float2::Splat(lossPole);
     const Float2 lInput = Float2::Of(poles.lossInput, top.lossInput);

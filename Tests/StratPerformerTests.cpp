@@ -390,15 +390,13 @@ void testReleasedChordCancelsLatePick()
         // keep the high E under the hand for its pick at 600 ms.
         check(p->stringNote(5) == (pedal ? 64 : -1), "only the pedal retains the late string");
         render(*p, 0.310);
-        // Briefly laying the palm across the chord can leave a low E
-        // tail. Detect the high string's actual drive independently.
+        // Detect the high string independently of any low E tail.
         const auto first = onsets(*p, static_cast<int>(0.020 * rate));
         check(first[5] == (pedal ? static_cast<int>(0.010 * rate) : -1),
               "only the sustained chord gets a late high E attack at 600 ms");
         const auto tail = render(*p, 0.220);
-        if (stop != Stop::damp)
-            check(pedal ? energy(tail, 0.03, 0.15) > 1.0 : energy(tail, 0.03, 0.15) < 0.01,
-                  "an unplayed string sounds only while the chord still belongs to the hand");
+        check(pedal ? energy(tail, 0.03, 0.15) > 1.0 : energy(tail, 0.03, 0.15) < 0.01,
+              "an unplayed string sounds only while the chord still belongs to the hand");
     }
     auto p = makePerformer();
     electry::StratControls c;
@@ -547,6 +545,90 @@ void testGestureBoundsAtEveryHostRate()
         }
         check(valid, "extreme valid gestures stay finite and inside their host buffers");
     }
+}
+
+// Match the fretted G, B and high E examples from the dry neck comparison.
+// Measure relative to onset so latency and the initial finger landing do
+// not change the windows. The old median was about 5.6 dB.
+void testPlainPickDecay()
+{
+    std::array<double, 4> loss {};
+    const int keys[] {57, 64, 66, 69};
+    const int strings[] {3, 4, 5, 5};
+    for (size_t i = 0; i < loss.size(); ++i)
+    {
+        auto p = makePerformer();
+        electry::StratControls c;
+        c.playerNoise = 0.30;
+        c.lookahead = true;
+        p->setControls(c);
+        p->noteOn(0, 31, 100);
+        render(*p, 0.020);
+        p->noteOff(0, 31);
+        render(*p, 0.030);
+        p->noteOn(0, keys[i], 96, strings[i]);
+        const auto y = render(*p, 1.25);
+        float peak = 0.0f;
+        for (float v : y)
+            peak = std::max(peak, std::abs(v));
+        size_t first = 0;
+        while (first < y.size() && std::abs(y[first]) < 0.08f * peak)
+            ++first;
+        check(peak > 0.001f && first < 0.10 * rate, "the plain string speaks on time");
+        if (first >= 0.10 * rate)
+            return;
+        const double t = first / rate;
+        const double early = energy(y, t + 0.021, 0.050);
+        const double body = energy(y, t + 0.505, 0.100);
+        loss[i] = 10.0 * std::log10(2.0 * early / body);
+        check(energy(y, t + 1.005, 0.100) > 0.05 * body, "the plain string retains its sustain");
+    }
+    std::sort(loss.begin(), loss.end());
+    const double median = 0.5 * (loss[1] + loss[2]);
+    std::printf("upper plain pick decay %.2f dB\n", median);
+    check(median > 7.0 && median < 10.5, "a picked plain string settles after its attack");
+}
+
+void testShortChordRelease()
+{
+    auto p = makePerformer();
+    for (int n : {42, 49, 54})
+        p->noteOn(0, n, 99);
+    const auto chord = render(*p, 0.090);
+    for (int n : {42, 49, 54})
+        p->noteOff(0, n);
+    const auto rest = render(*p, 0.100);
+    const double held = energy(chord, 0.050, 0.035);
+    check(held > 1e-10 && energy(rest, 0.060, 0.035) < 0.05 * held,
+          "a short chord leaves the rest clear before the next sixteenth");
+}
+
+// Key-up ends the mute gesture. It must not uncover the old vibration,
+// even when Damp interrupted a pending strum release.
+void testDampTap()
+{
+    for (int root : {40, 42})
+        for (double tap : {0.020, 0.033, 0.075, 0.125, 0.400})
+        {
+            auto p = makePerformer();
+            for (int n : {root, root + 7, root + 12})
+                p->noteOn(0, n, 99);
+            const auto chord = render(*p, 0.106);
+            const double ringing = energy(chord, 0.056, 0.045);
+            for (int n : {root, root + 7, root + 12})
+                p->noteOff(0, n);
+            render(*p, 0.001);
+            p->noteOn(0, StratPerformer::dampKey, 100);
+            render(*p, tap);
+            p->noteOff(0, StratPerformer::dampKey);
+            const auto tail = render(*p, 0.700 - tap);
+            const double late = energy(tail, 0.550 - tap, 0.100);
+            check(ringing > 1e-10 && late < 1e-4 * ringing,
+                  "a short Damp tap cannot bring back an open or fretted chord");
+            p->noteOn(0, root, 99);
+            check(energy(render(*p, 0.150), 0.050, 0.090) > 0.01 * ringing,
+                  "the string speaks again on the next stroke after Damp");
+        }
 }
 
 // A#1 held lays the fretting hand across the strings: a chord the pedal holds
@@ -3282,7 +3364,7 @@ void testPerformerStateFixes()
         p->noteOn(0, 40, 77);
         p->noteOn(0, 47, 77);
         p->noteOn(0, 52, 77);
-        render(*p, 0.1);
+        render(*p, 0.3);
         p->noteOff(0, 40);
         p->noteOff(0, 47);
         p->noteOff(0, 52);
@@ -4434,6 +4516,9 @@ int main()
     testFirstUpstrokePickPosition();
     testGestureBoundsAtEveryHostRate();
     testFingerKey();
+    testPlainPickDecay();
+    testShortChordRelease();
+    testDampTap();
     testDampAll();
     testReleaseAndPedal();
     testStrumHoldsTheShape();
