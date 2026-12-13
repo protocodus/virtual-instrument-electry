@@ -314,7 +314,7 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     rubLp2.Set(2000.0, sampleRate);
     pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 3800.0 / pickClockRate));
     pickTopCap.Set(9000.0, pickClockRate);
-    palm.texture = filters::Design(filters::Shape::BandPass, 2900.0, 0.9, 0.0, palmTextureRate);
+    palm.texture = filters::Design(filters::Shape::BandPass, 1650.0, 0.88, 0.0, palmTextureRate);
 
     tuned = false;
     openDispersionHz = -1.0;
@@ -1350,8 +1350,11 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         // threshold spans a soft stroke through a firm accent, in newtons.
         const double load = clamp(math::Abs(forceNewtons) - 1.40, 0.0, 1.0);
         const double slip = 0.04 + 0.96 * load * load * (3.0 - 2.0 * load);
+        // The winding slips less as the heel bears down. Scale the
+        // contact variation only, leaving the pick edge intact.
         palm.depth = static_cast<float>(slip * clamp(
-            0.49 * pickTransientDepth + 0.13 * strokeMetresPerSecond, 0.0, 1.0));
+            0.49 * pickTransientDepth + 0.13 * strokeMetresPerSecond, 0.0, 1.0)
+            / (1.0 + 0.105 * dampers[0].resistance));
         palm.remaining = static_cast<int>(sampleRate * palmContactSeconds / speed);
     }
     // A release or a contact still running completes first; re-centre the

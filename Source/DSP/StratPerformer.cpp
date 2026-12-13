@@ -1001,12 +1001,18 @@ void StratPerformer::applyPalm() noexcept
         return;
     }
     const double engage = math::Min(wheel / 0.1, 1.0);
-    const double pressure = clamp((wheel - 0.1) / 0.9 + palmOffset, 0.0, 1.0);
+    // The heel seats into the windings under firm pressure. Increase
+    // the load on the existing contact without moving the rail taps.
+    // The hand has less freedom to lift at the top of the wheel.
+    const double u = clamp((wheel - 0.70) / 0.30, 0.0, 1.0);
+    const double firm = u * u * (3.0 - 2.0 * u);
+    const double pressure = clamp((wheel - 0.1) / 0.9 + palmOffset * (1.0 - 0.6 * firm), 0.0, 1.0);
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
-        const double rest = palmRestPerSecond * StratString::construction(s).kilogramsPerMetre;
-        const double resistance
-            = rest * math::Pow(palmPressedResistance / rest, pressure);
+        const auto& string = StratString::construction(s);
+        const double rest = palmRestPerSecond * string.kilogramsPerMetre;
+        const double pressed = palmPressedResistance * (string.wound ? 1.0 + 0.80 * firm : 1.0);
+        const double resistance = rest * math::Pow(pressed / rest, pressure);
         guitar->setDamper(s, 0, palmMetres, engage * resistance, palmWidth);
     }
 }

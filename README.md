@@ -62,6 +62,12 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.10.4 — 2026-12-13 — Palm pressure at high gain
+
+- The upper 30% of the wheel seats the palm more firmly on the wound strings. The winding slips less against the heel while the pick keeps its edge.
+- On Distortion, a falling signal progressively backs off the drive into the tube stages. Each guitar in Double follows its own input. The output and room decay continuously.
+- Tests cover low E decay, repeated distorted E5 chords at three pressures and the speaker response of all three guitar heads at high and maximum gain.
+
 ### 3.10.3 — 2026-12-13 — Repeated muted strokes
 
 - On connected palm mutes and dead strokes, the picking wrist carries pressure and pick angle across nearby strokes. Pick position, stiffness, slip time and force move together. Each guitar in Double has its own hand.

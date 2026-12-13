@@ -1274,6 +1274,7 @@ void testPalm()
     std::printf("palm on the low E's fundamental: %.1f, %.1f, %.1f dB/s at 0, 0.5, 1\n", light,
                 middle, heavy);
     check(light < middle && middle < heavy, "a harder palm damps more");
+    check(heavy > 48.0 && heavy < 85.0, "a fully seated heel shortens the low E without choking it");
     // Its heaviest mutes took the high E's fundamental at fret 5 down at 405
     // and 490 dB/s more than an open-handed note (quantizes to ~623 dB/s at 1x
     // 44.1 kHz and 405..490 dB/s at 2x 88.2 kHz).
@@ -1406,6 +1407,57 @@ void testMutedRun()
 
 // A picked winding still moves under the heel after the pick lets go.
 // Check the middle of the stroke separately from the edge and the rest.
+// Fast repeated E5s must separate at the speaker, even in Double with
+// the amp nearly dimed. Compare equal-length windows before the next
+// pick, with the same note length and velocity at each pressure.
+void testDistortedPalmMutes()
+{
+    namespace rigs = protocodus::dsp::rigs;
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.circuit.position = electry::StratCircuit::Position::bridge;
+    c.pickMetres = 0.1116;
+    c.pick = 0.49;
+    c.strumSeconds = 0.00184;
+    c.releaseNoise = 0.14;
+    c.articulationTiming = 0.35;
+    c.amp.on = c.amp.cabinetOn = c.doubleMode = true;
+    c.amp.amp = rigs::Amp::CaliforniaLead;
+    c.amp.cabinet = rigs::Cabinet::Modern412;
+    c.amp.controls = {2, 0.904, 0.94, 0.012, 0.545, 0.885, 0.69, 0.5};
+    c.amp.inputEq = {0.325, 0.89};
+    c.amp.cabEq = {0.856, 1.0};
+    c.amp.room = 0.265;
+    p->setControls(c);
+    const auto gap = [&](int wheel) {
+        p->reset();
+        p->modWheel(wheel / 127.0);
+        p->noteOn(0, 31, 108);
+        p->noteOff(0, 31);
+        render(*p, 0.15);
+        std::array<double, 9> drops {};
+        for (auto& drop : drops)
+        {
+            for (int key : {40, 47, 52})
+                p->noteOn(0, key, 106);
+            const auto body = render(*p, 0.104, 64);
+            for (int key : {40, 47, 52})
+                p->noteOff(0, key);
+            const auto rest = render(*p, 0.046, 64);
+            const double attack = energy(body, 0.014, 0.015);
+            const double tail = energy(rest, 0.030, 0.015);
+            check(attack > 1e-5 && std::isfinite(tail), "a distorted mute keeps its attack");
+            drop = 10.0 * std::log10(attack / (tail + 1e-20));
+        }
+        std::sort(drops.begin(), drops.end());
+        return drops[drops.size() / 2];
+    };
+    const double loose = gap(85), firm = gap(115), full = gap(127);
+    std::printf("Distorted E5 decay at CC1 85, 115, 127: %.1f, %.1f, %.1f dB\n", loose, firm, full);
+    check(full > 6.0 && full < 20.0, "a tight chug leaves room for the next pick");
+    check(full > firm + 1.0 && firm > loose + 1.0, "palm pressure controls separation through distortion");
+}
+
 void testPalmContact()
 {
     const auto stroke = [](int velocity, double pressure, bool fingers, int factor, int block) {
@@ -4674,6 +4726,7 @@ int main()
     testPalmPickAttack();
     testPalmContact();
     testMutedRun();
+    testDistortedPalmMutes();
     testWheelAndPressure();
     testDeadNotes();
     testArmAndBends();
