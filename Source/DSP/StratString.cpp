@@ -213,16 +213,7 @@ double StratString::lossPhaseDelay(double omega, double s, double c,
 
 StratString::Tap StratString::tapAt(double position) noexcept
 {
-    // Third-order Lagrange over the four samples at base..base+3, with the
-    // read point inside the middle interval.
-    const int base0 = protocodus::dsp::math::FloorToInt(position);
-    Tap tap;
-    tap.base = base0 - 1;
-    double w[4] {};
-    protocodus::dsp::filters::Lagrange3Weights(position - static_cast<double>(base0), w);
-    for (int i = 0; i < 4; ++i)
-        tap.weight[i] = static_cast<float>(w[i]);
-    return tap;
+    return Tap::Lagrange3(position);
 }
 
 StratString::LoopTap StratString::pickupTapAt(double position, double halfApertureSamples,
@@ -1598,32 +1589,12 @@ float StratString::nextRough(float last) noexcept
 
 float StratString::readRight(const Plane& plane, const Tap& tap) const noexcept
 {
-    const int index = (write - tap.base) & railMask;
-    if (index >= 3)
-    {
-        const float* r = plane.right.data() + index;
-        return tap.weight[0] * r[0] + tap.weight[1] * r[-1]
-             + tap.weight[2] * r[-2] + tap.weight[3] * r[-3];
-    }
-    return tap.weight[0] * plane.right[static_cast<size_t>(index)]
-         + tap.weight[1] * plane.right[static_cast<size_t>((index - 1) & railMask)]
-         + tap.weight[2] * plane.right[static_cast<size_t>((index - 2) & railMask)]
-         + tap.weight[3] * plane.right[static_cast<size_t>((index - 3) & railMask)];
+    return tap.ReadRight(plane.right, write);
 }
 
 float StratString::readLeft(const Plane& plane, const Tap& tap) const noexcept
 {
-    const int index = (write + leftOffset + tap.base) & railMask;
-    if (index <= railMask - 3)
-    {
-        const float* l = plane.left.data() + index;
-        return tap.weight[0] * l[0] + tap.weight[1] * l[1]
-             + tap.weight[2] * l[2] + tap.weight[3] * l[3];
-    }
-    return tap.weight[0] * plane.left[static_cast<size_t>(index)]
-         + tap.weight[1] * plane.left[static_cast<size_t>((index + 1) & railMask)]
-         + tap.weight[2] * plane.left[static_cast<size_t>((index + 2) & railMask)]
-         + tap.weight[3] * plane.left[static_cast<size_t>((index + 3) & railMask)];
+    return tap.ReadLeft(plane.left, write + leftOffset);
 }
 
 double StratString::neckPhaseDelay(double omega) const noexcept
@@ -1688,67 +1659,8 @@ ELECTRY_FORCE_INLINE void StratString::readPickupPair(const LoopTap& tap, float&
         alongTop = total[1];
         return;
     }
-    // Both polarizations use the same spatial tap and rail cursor. Process both
-    // planes in Float2 so each lane keeps the exact scalar operation order.
-    const int r = (write - tap.base) & railMask;
-    const int l = (write + leftOffset + tap.base) & railMask;
-    const float* const w = tap.weight;
-    const Float2 w0 = Float2::Splat(w[0]);
-    const Float2 w1 = Float2::Splat(w[1]);
-    const Float2 w2 = Float2::Splat(w[2]);
-    const Float2 w3 = Float2::Splat(w[3]);
-    const Float2 w4 = Float2::Splat(w[4]);
-    const Float2 w5 = Float2::Splat(w[5]);
-    const Float2 w6 = Float2::Splat(w[6]);
-    const Float2 w7 = Float2::Splat(w[7]);
-    if (r >= 7 && l <= railMask - 7)
-    {
-        const float* const pr = poles.right.data() + r;
-        const float* const pl = poles.left.data() + l;
-        const float* const tr = top.right.data() + r;
-        const float* const tl = top.left.data() + l;
-        const Float2 rightSum
-            = w0 * Float2::Of(pr[0], tr[0]) + w1 * Float2::Of(pr[-1], tr[-1])
-            + w2 * Float2::Of(pr[-2], tr[-2]) + w3 * Float2::Of(pr[-3], tr[-3])
-            + w4 * Float2::Of(pr[-4], tr[-4]) + w5 * Float2::Of(pr[-5], tr[-5])
-            + w6 * Float2::Of(pr[-6], tr[-6]) + w7 * Float2::Of(pr[-7], tr[-7]);
-        const Float2 leftSum
-            = w0 * Float2::Of(pl[0], tl[0]) + w1 * Float2::Of(pl[1], tl[1])
-            + w2 * Float2::Of(pl[2], tl[2]) + w3 * Float2::Of(pl[3], tl[3])
-            + w4 * Float2::Of(pl[4], tl[4]) + w5 * Float2::Of(pl[5], tl[5])
-            + w6 * Float2::Of(pl[6], tl[6]) + w7 * Float2::Of(pl[7], tl[7]);
-        const Float2 total = rightSum + leftSum;
-        towardPoles = total[0];
-        alongTop = total[1];
-        return;
-    }
-    const size_t r0 = static_cast<size_t>(r), r1 = static_cast<size_t>((r - 1) & railMask),
-                 r2 = static_cast<size_t>((r - 2) & railMask), r3 = static_cast<size_t>((r - 3) & railMask),
-                 r4 = static_cast<size_t>((r - 4) & railMask), r5 = static_cast<size_t>((r - 5) & railMask),
-                 r6 = static_cast<size_t>((r - 6) & railMask), r7 = static_cast<size_t>((r - 7) & railMask);
-    const size_t l0 = static_cast<size_t>(l), l1 = static_cast<size_t>((l + 1) & railMask),
-                 l2 = static_cast<size_t>((l + 2) & railMask), l3 = static_cast<size_t>((l + 3) & railMask),
-                 l4 = static_cast<size_t>((l + 4) & railMask), l5 = static_cast<size_t>((l + 5) & railMask),
-                 l6 = static_cast<size_t>((l + 6) & railMask), l7 = static_cast<size_t>((l + 7) & railMask);
-    const Float2 rightSum
-        = w0 * Float2::Of(poles.right[r0], top.right[r0])
-        + w1 * Float2::Of(poles.right[r1], top.right[r1])
-        + w2 * Float2::Of(poles.right[r2], top.right[r2])
-        + w3 * Float2::Of(poles.right[r3], top.right[r3])
-        + w4 * Float2::Of(poles.right[r4], top.right[r4])
-        + w5 * Float2::Of(poles.right[r5], top.right[r5])
-        + w6 * Float2::Of(poles.right[r6], top.right[r6])
-        + w7 * Float2::Of(poles.right[r7], top.right[r7]);
-    const Float2 leftSum
-        = w0 * Float2::Of(poles.left[l0], top.left[l0])
-        + w1 * Float2::Of(poles.left[l1], top.left[l1])
-        + w2 * Float2::Of(poles.left[l2], top.left[l2])
-        + w3 * Float2::Of(poles.left[l3], top.left[l3])
-        + w4 * Float2::Of(poles.left[l4], top.left[l4])
-        + w5 * Float2::Of(poles.left[l5], top.left[l5])
-        + w6 * Float2::Of(poles.left[l6], top.left[l6])
-        + w7 * Float2::Of(poles.left[l7], top.left[l7]);
-    const Float2 total = rightSum + leftSum;
+    const auto total = tap.ReadPair(write, write + leftOffset,
+                                    poles.right, poles.left, top.right, top.left);
     towardPoles = total[0];
     alongTop = total[1];
 }
@@ -1765,54 +1677,8 @@ __attribute__((always_inline))
 #endif
 inline void StratString::inject(Plane& plane, const Tap& at, float v) noexcept
 {
-    const int r = (write - at.base) & railMask;
-    const int l = (write + leftOffset + at.base) & railMask;
-    if (r >= 3 && l <= railMask - 3)
-    {
-        // The usual case: both spans lie inside their rails, so the masked
-        // indices below are the same four contiguous slots.
-        float* const pr = plane.right.data() + r;
-        float* const pl = plane.left.data() + l;
-        for (int j = 0; j < 4; ++j)
-        {
-            pr[-j] += at.weight[j] * v;
-            pl[j] += at.weight[j] * v;
-        }
-        return;
-    }
-    for (int j = 0; j < 4; ++j)
-    {
-        plane.right[static_cast<size_t>((r - j) & railMask)] += at.weight[j] * v;
-        plane.left[static_cast<size_t>((l + j) & railMask)] += at.weight[j] * v;
-    }
+    at.Inject(plane.right, plane.left, write, write + leftOffset, v);
 }
-
-namespace
-{
-// A contact's span on one plane, the right rail read backwards from its last
-// slot against the left read forwards. Each point stands alone, with no
-// reduction, so the compiler may run them in vector lanes and every float
-// stays bit-identical; the rails are separate arrays, which the restrict
-// parameters tell it.
-void dampSpanPair(float* __restrict polesRight, float* __restrict polesLeft,
-                  float* __restrict topRight, float* __restrict topLeft,
-                  int count, float absorption) noexcept
-{
-    const int last = count - 1;
-    const Float2 absV = Float2::Splat(absorption);
-    for (int i = 0; i < count; ++i)
-    {
-        const int rIdx = last - i;
-        const Float2 r = Float2::Of(polesRight[rIdx], topRight[rIdx]);
-        const Float2 l = Float2::Of(polesLeft[i], topLeft[i]);
-        const Float2 v = absV * (r + l);
-        polesRight[rIdx] -= v[0];
-        topRight[rIdx] -= v[1];
-        polesLeft[i] -= v[0];
-        topLeft[i] -= v[1];
-    }
-}
-} // namespace
 
 // Vary the load of the heel as a picked winding slides under it. Scattering
 // the incident waves this way cannot inject a noise floor into a silent rail.
@@ -1844,62 +1710,19 @@ float StratString::palmLoss(float mean) noexcept
 
 void StratString::damp() noexcept
 {
-    // Both planes at once: they share every index, and their four rails are
-    // separate arrays, so each plane's arithmetic is exactly what it would be
-    // alone, in the same order, damper after damper.
     for (const Damper& d : dampers)
     {
         if (d.absorption == 0.0f)
             continue;
-        if (d.next > 0.0f)
+        if (&d == &dampers[0] && d.next <= 0.0f && palm.remaining > 0)
         {
-            // What the dashpot reads and what it takes, shared alike, so a
-            // mode with its node at the point loses nothing.
-            const size_t r0 = static_cast<size_t>((write - d.position) & railMask);
-            const size_t l0 = static_cast<size_t>((write + leftOffset + d.position) & railMask);
-            const size_t r1 = static_cast<size_t>((write - d.position - 1) & railMask);
-            const size_t l1 = static_cast<size_t>((write + leftOffset + d.position + 1) & railMask);
-            const Float2 nearV = Float2::Splat(1.0f - d.next);
-            const Float2 nextV = Float2::Splat(d.next);
-            const Float2 absV = Float2::Splat(d.absorption);
-            const Float2 r0v = Float2::Of(poles.right[r0], top.right[r0]);
-            const Float2 l0v = Float2::Of(poles.left[l0], top.left[l0]);
-            const Float2 r1v = Float2::Of(poles.right[r1], top.right[r1]);
-            const Float2 l1v = Float2::Of(poles.left[l1], top.left[l1]);
-            const Float2 v = absV * (nearV * (r0v + l0v) + nextV * (r1v + l1v));
-            const Float2 dv0 = nearV * v;
-            const Float2 dv1 = nextV * v;
-            poles.right[r0] -= dv0[0];
-            top.right[r0] -= dv0[1];
-            poles.left[l0] -= dv0[0];
-            top.left[l0] -= dv0[1];
-            poles.right[r1] -= dv1[0];
-            top.right[r1] -= dv1[1];
-            poles.left[l1] -= dv1[0];
-            top.left[l1] -= dv1[1];
-            continue;
+            // Texture modulates only this sample, never the absorption ramp.
+            Damper contact = d;
+            contact.absorption = palmLoss(d.absorption);
+            contact.Scatter(write, write + leftOffset, poles.right, poles.left, top.right, top.left);
         }
-        const float loss = &d == &dampers[0] && palm.remaining > 0
-            ? palmLoss(d.absorption) : d.absorption;
-        const int rStart = (write - d.position) & railMask;
-        const int lStart = (write + leftOffset + d.position) & railMask;
-        if (rStart >= d.count - 1 && lStart + d.count <= railSize)
-        {
-            const int low = rStart - (d.count - 1);
-            dampSpanPair(poles.right.data() + low, poles.left.data() + lStart,
-                         top.right.data() + low, top.left.data() + lStart,
-                         d.count, loss);
-            continue;
-        }
-        for (Plane* plane : {&poles, &top})
-            for (int k = d.position; k < d.position + d.count; ++k)
-            {
-                float& r = plane->right[static_cast<size_t>((write - k) & railMask)];
-                float& l = plane->left[static_cast<size_t>((write + leftOffset + k) & railMask)];
-                const float v = loss * (r + l);
-                r -= v;
-                l -= v;
-            }
+        else
+            d.Scatter(write, write + leftOffset, poles.right, poles.left, top.right, top.left);
     }
 }
 
@@ -2273,14 +2096,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
     }
 
     for (Damper& d : dampers)
-    {
-        if (d.absorptionRamp > 0)
-        {
-            d.absorption += d.absorptionStep;
-            if (--d.absorptionRamp == 0)
-                d.absorption = d.targetAbsorption;
-        }
-    }
+        d.Advance();
     if (dampers[0].absorption != 0.0f || dampers[1].absorption != 0.0f)
     {
         damp();

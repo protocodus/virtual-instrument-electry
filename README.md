@@ -62,6 +62,13 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.10.5 — 2026-12-13 — Lower CPU use
+
+- Pick and damper contacts process four adjacent string samples together.
+  Both planes keep the same pickup aperture and damping response.
+- ProtocodusDSP 0.94.1 reduces work in the tube solver while keeping the
+  same circuit, iteration limits and convergence thresholds.
+
 ### 3.10.4 — 2026-12-13 — Palm pressure at high gain
 
 - The upper 30% of the wheel seats the palm more firmly on the wound strings. The winding slips less against the heel while the pick keeps its edge.

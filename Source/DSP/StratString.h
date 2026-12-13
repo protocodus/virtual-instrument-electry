@@ -4,6 +4,8 @@
 #include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Filters/DelayLine.h"
+#include "ProtocodusDSP/Filters/WaveguideDamper.h"
+#include "ProtocodusDSP/Filters/WaveguideTap.h"
 #include "ProtocodusDSP/Math/Complex.h"
 
 #include <array>
@@ -314,11 +316,7 @@ private:
     // Rail L slot for position s is write + leftOffset + s.
     static constexpr int leftOffset = 8;
 
-    struct Tap
-    {
-        int base = 1;
-        float weight[4] {0.0f, 1.0f, 0.0f, 0.0f};
-    };
+    using Tap = protocodus::dsp::filters::WaveguideTap<4>;
     static Tap tapAt(double position) noexcept;
     // The fret end reads once per round trip, so its interpolator's top-end
     // loss adds to the string's on every trip: seventh order keeps it under
@@ -326,14 +324,12 @@ private:
     // string's own 37).
     protocodus::dsp::filters::Lagrange7TapPair fretTap;
 
-    struct LoopTap
+    struct LoopTap : protocodus::dsp::filters::WaveguideTap<8>
     {
         // When the physical aperture is wider than the eight-sample
         // stencil, keep the three cubic reads at their actual positions.
         bool wide = false;
         Tap center {}, near {}, far {};
-        int base = 3;
-        float weight[8] {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     };
     static LoopTap pickupTapAt(double position, double halfApertureSamples, double maxPosition) noexcept;
 
@@ -480,21 +476,7 @@ private:
     std::array<double, tapCount> tapMetres {};
     std::array<LoopTap, tapCount> taps {};
 
-    struct Damper
-    {
-        double metres = 0.0;
-        double resistance = 0.0;
-        double width = 0.0;
-        int position = 0; // the first sample point it covers
-        int count = 1;
-        float absorption = 0.0f; // live per-sample absorption
-        float targetAbsorption = 0.0f;
-        float absorptionStep = 0.0f;
-        int absorptionRamp = 0;
-        // A point between two samples: its share of the next one, which it
-        // reads and loads with the current one in proportion.
-        float next = 0.0f;
-    };
+    using Damper = protocodus::dsp::filters::WaveguideDamper;
     std::array<Damper, damperCount> dampers {};
 
     // The pick's force as a step the release ramps through, injected at the
