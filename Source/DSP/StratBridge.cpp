@@ -1,16 +1,16 @@
 #include "StratBridge.h"
 #include "DspCompatibility.h"
+#include "ProtocodusDSP/Filters/StringIntonation.h"
 
 namespace electry
 {
 namespace
 {
-constexpr double pi = 3.14159265358979323846;
 constexpr double inch = 0.0254;
 constexpr int count = StratBridge::stringCount;
 
 // Steel's Young's modulus, as for the strings' stiffness.
-constexpr double youngsModulus = 207e9;
+constexpr double youngsModulus = protocodus::dsp::filters::kSteelYoungsModulusPa;
 
 // The steel that carries the tension: the whole plain string, or the core
 // of a wound one. The low E's 0.0185 in core is the one the '62 reference's
@@ -42,15 +42,14 @@ constexpr double plateRear = 0.056;
 
 double StratBridge::axialStiffness(int s) noexcept
 {
-    const double d = loadDiameter[s];
-    return youngsModulus * pi * d * d / 4.0 / runLength(s);
+    return protocodus::dsp::filters::AxialStiffness(loadDiameter[s], runLength(s), youngsModulus);
 }
 
 double StratBridge::restTension(int s) noexcept
 {
     const auto& spec = StratString::construction(s);
-    const double c = 2.0 * StratString::scaleMetres * spec.openHz;
-    return spec.kilogramsPerMetre * c * c;
+    return protocodus::dsp::filters::RestTension(StratString::scaleMetres, spec.openHz,
+                                                 spec.kilogramsPerMetre);
 }
 
 double StratBridge::saddleHeightMetres() noexcept { return saddleHeight; }

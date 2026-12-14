@@ -96,13 +96,7 @@ template <typename T>
 template <typename T>
 [[nodiscard]] constexpr T monotonicLerp(T a, T b, T t) noexcept
 {
-    if ((a <= T(0) && b >= T(0)) || (a >= T(0) && b <= T(0)))
-        return t * b + (T(1) - t) * a;
-    if (t == T(1))
-        return b;
-    const T value = a + t * (b - a);
-    return ((t > T(1)) == (b > a))
-        ? (b < value ? value : b) : (value < b ? value : b);
+    return protocodus::dsp::math::MonotonicLerp(a, b, t);
 }
 
 } // namespace electry

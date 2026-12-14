@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ProtocodusDSP/Circuits/StateSpaceCircuit.h"
+#include "ProtocodusDSP/Circuits/PickupNetwork.h"
 
 #include <array>
 #include <cstddef>
@@ -174,9 +174,7 @@ private:
 
     double sampleRate = 48000.0;
     Controls current;
-    protocodus::dsp::circuits::StateSpaceCircuit<stateCount, inputCount, 1> solver;
-    std::array<double, inputCount> lastInput {};
-    std::array<bool, inputCount> connectedCoil {};
+    protocodus::dsp::circuits::SwitchBusPickupNetwork<inputCount, 2> network;
 };
 
 } // namespace electry

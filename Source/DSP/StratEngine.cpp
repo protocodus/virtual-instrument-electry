@@ -1,6 +1,7 @@
 #include "StratEngine.h"
 
 #include "DspCompatibility.h"
+#include "ProtocodusDSP/Filters/StringIntonation.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
 
@@ -190,6 +191,19 @@ constexpr double actionFromNut17 = 0x1.9ecf0754c6bc3p-2;
 constexpr double actionNutMetres = 0x1.72d69dfd5b5c3p-12;
 constexpr double actionSaddleMetres = 0x1.841bfaf833b36p-9;
 constexpr double actionBaseHypotMetres = 0x1.4ba005b42a9a8p-1;
+constexpr double actionAtFirst = 0.0005;
+constexpr double actionAtSeventeenth = 5.0 / 64.0 * 0.0254;
+constexpr protocodus::dsp::filters::PreparedActionGeometry stratActionGeometry {
+    StratString::scaleMetres,
+    actionAtFirst,
+    actionAtSeventeenth,
+    actionFromNut1,
+    actionFromNut17,
+    actionNutMetres,
+    actionSaddleMetres,
+    actionBaseHypotMetres,
+    (actionAtSeventeenth - actionAtFirst) / (actionFromNut17 - actionFromNut1)
+};
 
 } // namespace
 
@@ -235,26 +249,13 @@ double StratEngine::coilMetres(StratCircuit::Guitar guitar, int coil, int string
 std::pair<double, double> StratEngine::intonation(int stringIndex) noexcept
 {
     constexpr int frets = 21;
-    const double length = StratString::scaleMetres;
-    double n = 0.0, sw = 0.0, sww = 0.0, sy = 0.0, swy = 0.0;
-    for (int fret = 1; fret <= frets; ++fret)
-    {
-        StratBridge alone;
-        alone.setPress(stringIndex, fretPressMetres + actionStretchMetres(fret));
-        const double sharp = math::Sqrt(alone.tensionRatio(stringIndex));
-        // openMetres - setback * w = y puts this fret on its tempered pitch.
-        const double w = math::Pow(2.0, fret / 12.0) / sharp;
-        const double y = length / sharp;
-        n += 1.0;
-        sw += w;
-        sww += w * w;
-        sy += y;
-        swy += w * y;
-    }
-    const double det = n * sww - sw * sw;
-    const double openMetres = (sy * sww - sw * swy) / det;
-    const double setback = (sw * sy - n * swy) / det;
-    return {openMetres, setback};
+    const auto solution = protocodus::dsp::filters::SolveCompensatedIntonation(
+        StratString::scaleMetres, frets, [stringIndex](int fret) noexcept {
+            StratBridge alone;
+            alone.setPress(stringIndex, fretPressMetres + actionStretchMetres(fret));
+            return alone.tensionRatio(stringIndex);
+        });
+    return {solution.openMetres, solution.setbackMetres};
 }
 
 // The player tunes each open string with a tuner at an ordinary stroke and
@@ -274,7 +275,7 @@ void TeleCoils::prepare(double sampleRate) noexcept
 {
     neckGain = math::Pow(10.0, neckDb / 20.0);
     bridgeGain = math::Pow(10.0, bridgeDb / 20.0);
-    coverFilter.SetCutoff(coverHz, sampleRate);
+    coverFilter.Prepare(sampleRate, coverHz);
     reset();
 }
 
@@ -288,7 +289,7 @@ void TeleCoils::process(double& neck, double& bridge) noexcept
     const double input = neckGain * neck;
     // As the circuit flushes its states: a rung-down coil reaches exactly
     // zero, so the circuit after it can rest.
-    neck = coverFilter.Process(input, 1e-30);
+    neck = coverFilter.Process(input);
     const double b = bridge * bridgeGain;
     bridge = math::IsFinite(b) ? b : 0.0;
 }
@@ -473,25 +474,12 @@ const double StratEngine::fretPressMetres = 25.3e-6;
 // the height grows along the string.
 double StratEngine::actionMetres(double fret) noexcept
 {
-    if (fret == 0.0)
-        return actionNutMetres;
-    if (fret >= 1.0e8)
-        return actionSaddleMetres;
-    constexpr double atFirst = 0.0005, atSeventeenth = 5.0 / 64.0 * 0.0254;
-    const double fromNut = StratString::scaleMetres * (1.0 - math::Pow(2.0, -fret / 12.0));
-    return atFirst + (atSeventeenth - atFirst) * (fromNut - actionFromNut1)
-        / (actionFromNut17 - actionFromNut1);
+    return protocodus::dsp::filters::ActionMetres(stratActionGeometry, fret);
 }
 
 double StratEngine::actionStretchMetres(double fret) noexcept
 {
-    if (fret <= 0.0)
-        return 0.0;
-    const double length = StratString::scaleMetres;
-    const double toFret = length * (1.0 - math::Pow(2.0, -fret / 12.0));
-    return math::Hypot(toFret, actionNutMetres)
-        + math::Hypot(length - toFret, actionSaddleMetres)
-        - actionBaseHypotMetres;
+    return protocodus::dsp::filters::ActionStretchMetres(stratActionGeometry, fret);
 }
 
 void StratEngine::setFret(int stringIndex, double fret, bool glide) noexcept

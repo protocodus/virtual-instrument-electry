@@ -1,7 +1,6 @@
 #pragma once
 
-#include "ProtocodusDSP/Filters/Biquad.h"
-#include "ProtocodusDSP/Math/Builtins.h"
+#include "ProtocodusDSP/Modal/FretboardAdmittance.h"
 
 #include <array>
 
@@ -110,11 +109,7 @@ public:
     static constexpr int shapedCount = 3;
     static constexpr int modeCount = shapedCount + 1;
 
-    struct Mode
-    {
-        double hz;
-        double q;
-    };
+    using Mode = protocodus::dsp::modal::NeckResonanceSpec;
     static constexpr std::array<Mode, modeCount> modes {{
         {190.0, 7.0},
         {235.0, 8.7},
@@ -159,25 +154,12 @@ public:
 
     void prepare(double sampleRate) noexcept
     {
-        for (size_t k = 0; k < modeCount; ++k)
-        {
-            // Each mode from the force along its shape to its velocity:
-            // (b, 0, -b) / (1, a1, a2), 1 at its peak.
-            const protocodus::dsp::filters::Biquad resonator
-                = protocodus::dsp::filters::DesignResonator(modes[k].hz, modes[k].q, 1.0, sampleRate);
-            state[k].b = resonator.b0;
-            state[k].a1 = resonator.a1;
-            state[k].a2 = resonator.a2;
-        }
-        reset();
+        admittance.Prepare(sampleRate, modes);
     }
 
     void reset() noexcept
     {
-        for (State& mode : state)
-            mode.velocity1 = mode.velocity2 = mode.force1 = mode.force2 = 0.0;
-        velocities.fill(0.0f);
-        begin();
+        admittance.Reset();
     }
 
     // One sample, in three steps. begin(), then for every string on the wood
@@ -187,90 +169,40 @@ public:
     // sends back that less what arrived.
     void begin() noexcept
     {
-        push.fill(0.0);
-        for (auto& row : load)
-            row.fill(0.0);
+        admittance.BeginContinuous();
     }
 
     void arrive(const Port& at, float impedance, float arriving) noexcept
     {
-        for (size_t k = 0; k < modeCount; ++k)
-        {
-            const double weighted = static_cast<double>(impedance) * at[k];
-            push[k] += 2.0 * weighted * arriving;
-            for (size_t l = k; l < modeCount; ++l)
-                load[k][l] += weighted * at[l];
-        }
+        admittance.Arrive(at, impedance, arriving);
     }
 
     void move() noexcept
     {
-        // A string pushes on its fret with Z (2 y - v) while the fret moves
-        // at v, the sum of the modes' velocities under it; along mode k the
-        // strings together push with push[k] - sum load[k][l] w[l]. Each
-        // mode's direct term makes its velocity answer the push it is part
-        // of, so all of them are solved for at once:
-        // (1 + b load) w = b (push - force[n - 2]) - a1 w[n - 1] - a2 w[n - 2].
-        // The matrix is 1 plus a positive diagonal times a symmetric one
-        // that takes energy, so it is solved in place without pivoting.
-        std::array<std::array<double, modeCount>, modeCount> m;
-        std::array<double, modeCount> w;
-        for (size_t k = 0; k < modeCount; ++k)
-        {
-            const State& mode = state[k];
-            for (size_t l = 0; l < modeCount; ++l)
-                m[k][l] = mode.b * load[k < l ? k : l][k < l ? l : k] + (k == l ? 1.0 : 0.0);
-            w[k] = mode.b * (push[k] - mode.force2) - mode.a1 * mode.velocity1 - mode.a2 * mode.velocity2;
-        }
-        for (size_t k = 0; k < modeCount; ++k)
-        {
-            const double pivot = 1.0 / m[k][k];
-            for (size_t r = k + 1; r < modeCount; ++r)
-            {
-                const double factor = m[r][k] * pivot;
-                for (size_t l = k + 1; l < modeCount; ++l)
-                    m[r][l] -= factor * m[k][l];
-                w[r] -= factor * w[k];
-            }
-        }
-        for (size_t k = modeCount; k-- > 0;)
-        {
-            for (size_t l = k + 1; l < modeCount; ++l)
-                w[k] -= m[k][l] * w[l];
-            w[k] /= m[k][k];
-        }
-        for (size_t k = 0; k < modeCount; ++k)
-        {
-            double force = push[k];
-            for (size_t l = 0; l < modeCount; ++l)
-                force -= load[k < l ? k : l][k < l ? l : k] * w[l];
-            State& mode = state[k];
-            mode.force2 = mode.force1;
-            mode.force1 = force;
-            mode.velocity2 = mode.velocity1;
-            mode.velocity1 = w[k];
-            velocities[k] = static_cast<float>(w[k]);
-        }
+        admittance.MoveContinuous();
     }
 
     float velocityAt(const Port& at) const noexcept
     {
-        float v = 0.0f;
-        for (size_t k = 0; k < modeCount; ++k)
-            v += at[k] * velocities[k];
-        return v;
+        return admittance.VelocityAt(at);
     }
 
     // Each mode's velocity after move(): times shape(), the wood's own at
     // any point.
-    float modeVelocity(int mode) const noexcept { return velocities[static_cast<size_t>(mode)]; }
+    float modeVelocity(int mode) const noexcept
+    {
+        return admittance.ModeVelocity(static_cast<std::size_t>(mode));
+    }
 
     // No fret moves faster than this, m/s.
     float speed() const noexcept
     {
         float sum = 0.0f;
-        for (float v : velocities)
+        for (std::size_t k = 0; k < modeCount; ++k)
+        {
+            const float v = admittance.ModeVelocity(k);
             sum += v < 0.0f ? -v : v;
+        }
         return static_cast<float>(largestShape) * sum;
     }
 
@@ -305,21 +237,7 @@ private:
     // Above every shape under a string: 1.304e-3 (124.5 + 20.5) is 0.19.
     static constexpr double largestShape = 0.2;
 
-    struct State
-    {
-        double b = 0.0;
-        double a1 = 0.0;
-        double a2 = 0.0;
-        double velocity1 = 0.0;
-        double velocity2 = 0.0;
-        double force1 = 0.0;
-        double force2 = 0.0;
-    };
-    std::array<State, modeCount> state {};
-    std::array<float, modeCount> velocities {};
-    std::array<double, modeCount> push {};
-    // The upper triangle of the strings' load on the modes.
-    std::array<std::array<double, modeCount>, modeCount> load {};
+    protocodus::dsp::modal::FretboardAdmittance<modeCount, stringCount> admittance;
 };
 
 } // namespace electry

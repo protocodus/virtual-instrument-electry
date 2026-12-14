@@ -1,7 +1,7 @@
 #pragma once
 
+#include "ProtocodusDSP/Circuits/PickupNetwork.h"
 #include "ProtocodusDSP/Filters/Biquad.h"
-#include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "ProtocodusDSP/Pickups/MagneticPickup.h"
 #include "StratBridge.h"
@@ -55,7 +55,7 @@ public:
 
 private:
     double neckGain = 1.0, bridgeGain = 1.0;
-    protocodus::dsp::filters::OnePoleFoh coverFilter;
+    protocodus::dsp::circuits::CoverEddyFilter coverFilter;
 };
 
 // The guitar from the strings to the jack: six strings on the stabilized
