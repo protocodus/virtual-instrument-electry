@@ -308,7 +308,10 @@ inline void StringMic::reset() noexcept
     {
         line.lastZ.fill(0.0f);
         line.lastY.fill(0.0f);
-        line.previousPoints = line.designedPoints;
+        // A new take must not inherit the previous tuning through the
+        // small-change tolerance in add(). Rebuild on the first input.
+        line.designedPoints = line.previousPoints = 0;
+        line.designedMetres = 0.0;
         line.primed = false;
         line.staging = 0;
     }

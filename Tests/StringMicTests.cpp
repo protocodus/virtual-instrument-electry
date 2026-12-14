@@ -378,6 +378,34 @@ void checkRailReads()
 // Shortening a string on a fixed grid gives exactly the same radiation
 // as leaving the unused part at rest. Include points closer to the mic
 // than the saddle and repeat across an air-ring wrap.
+// Small tuning changes intentionally reuse weights while playing. A reset
+// must make the next take independent of the tuning on the previous take.
+void checkResetGrid()
+{
+    auto fresh = std::make_unique<electry::StringMic>();
+    auto used = std::make_unique<electry::StringMic>();
+    fresh->prepare(48000.0);
+    used->prepare(48000.0);
+    constexpr int length = 192;
+    float z[length] {}, y[length] {};
+    for (int n = 0; n < 128; ++n)
+    {
+        used->add(0, z, y, length, 0.002);
+        used->next();
+    }
+    used->reset();
+    bool same = true;
+    for (int n = 0; n < 512; ++n)
+    {
+        for (int p = 0; p < length; ++p)
+            z[p] = 0.0001f * ((n + p) % 17);
+        fresh->add(0, z, y, length, 0.002001);
+        used->add(0, z, y, length, 0.002001);
+        if (fresh->next() != used->next()) same = false;
+    }
+    check(same, "a reset rebuilds the microphone grid even for a small detune");
+}
+
 void checkShortenedGrid()
 {
     auto full = std::make_unique<electry::StringMic>();
@@ -407,6 +435,7 @@ int main()
 {
     checkRailReads();
     checkShortenedGrid();
+    checkResetGrid();
     checkRetune();
     // The strings' rail spacing at their open pitches: twice the scale a
     // period, over the rate.
