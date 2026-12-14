@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StratBody.h"
+#include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Filters/WaveguideBridge.h"
@@ -32,9 +33,9 @@ namespace electry
 //
 // The string swings in two planes: toward the poles and along the top. Each
 // has its own pair of rails. The pick, the palm and a fret act on both, and
-// their ends differ only by the in-plane speaking length (inPlaneShortening),
-// so each partial is a pair a fraction of a hertz apart that the pickup hears
-// beating (StratEngine reads both). Toward the poles the wood also yields
+// their ends differ by the in-plane speaking length (shorteningMetres).
+// The pickup hears the resulting beats in each pair of partials
+// (StratEngine reads both). Toward the poles the wood also yields
 // under the fret, in the modes of the neck and body, and the strings that
 // share it reach one another through it (StratBody).
 class StratString
@@ -135,6 +136,10 @@ public:
     // (setTuning).
     void press(double depthMetres, double seconds, double landingScale = 1.0) noexcept;
 
+    // A fretboard below the speaking length. One crown stands for the
+    // row beyond the finger. A nonpositive clearance removes the board.
+    void setFretObstacle(double metresFromBridge, double clearanceMetres) noexcept;
+
     // A damper on the string (palm, a touching finger): a point, or a
     // contact spread evenly along a width of string centred there.
     // Resistance in kg/s, in all; 0 lifts it. Optional rampSeconds smooths
@@ -159,7 +164,8 @@ public:
     // leaving the string at the other tilt does (StratPerformer draws it).
     // With a heldShare the push starts from that share of the slip force,
     // taken up so slowly that the string stands at rest under it, as it does
-    // under the whole force without a push.
+    // under the whole force without a push. Pick roll (-1 to 1) changes
+    // the speed of the wound string under a resting palm.
     void pluck(double forceNewtons, double metresFromBridge, double releaseSeconds,
                double strokeMetresPerSecond = 0.0, bool opposedPlanes = false,
                double heldShare = 0.0,
@@ -167,7 +173,7 @@ public:
                double wrapScrapeScale = 1.0,
                double strokeSeed = 0.0,
                double pickTransient = 0.0,
-               double pickJitter = 0.0) noexcept;
+               double pickJitter = 0.0, double pickRoll = 0.0) noexcept;
     // The spring between the hand and the string: fitted with the stroke
     // (StratPerformer's heldShare and pushRatio) to the attacks of two Strats
     // recorded direct. 400 and 1600 N/m leave the neck pickup's first swing
@@ -179,9 +185,8 @@ public:
     // Where a wound string's wraps loss is stated.
     static constexpr double wrapHz = 2800.0;
 
-    // The swing along the top reflects as if the string were this much
-    // shorter than its swing toward the poles (StratString.cpp has the
-    // measurement).
+    // Measured reference shortening in metres for the swing along the
+    // top. The B and high E scale it by their bending length in prepare().
     static const double inPlaneShortening;
     // The share of an open string's loss that goes per second rather than
     // per round trip, wound and plain (StratString.cpp).
@@ -228,10 +233,16 @@ public:
     }
     int velocities(float* towardPoles, float* alongTop, int stride, int maxPoints) const noexcept
     {
+        if (stride <= 0 || maxPoints <= 0 || !towardPoles || !alongTop)
+            return 0;
         const int count = split.Left() / stride + 1;
         const int points = count < maxPoints ? count : maxPoints;
-        // In runs that neither rail index wraps over, so that the loop is
-        // plain strided reads the compiler can unroll and vectorize.
+        // Split at each wrap. A group of four microphone points reads
+        // the two rails in opposite directions, with the same gain
+        // and the same sum per point as the single reads at the ends.
+        using protocodus::dsp::math::Float4;
+        const float gain = arrestGain;
+        const Float4 scale = Float4::Splat(gain);
         int r = (write - 1) & railMask;
         int l = (write - 1 + leftOffset) & railMask;
         for (int i = 0; i < points;)
@@ -243,12 +254,43 @@ public:
             const float* pl = poles.left.data() + l;
             const float* tr = top.right.data() + r;
             const float* tl = top.left.data() + l;
-            for (int j = 0; j < run; ++j)
+            int j = 0;
+            if (stride == 1)
             {
-                towardPoles[i + j] = arrestGain * (pr[-j * stride] + pl[j * stride]);
-                alongTop[i + j] = arrestGain * (tr[-j * stride] + tl[j * stride]);
+                const auto take = [&](const float* right, const float* left) {
+                    const Float4 v = Float4::Load(right - 3);
+                    return scale * (Float4::Of(v[3], v[2], v[1], v[0]) + Float4::Load(left));
+                };
+                for (; j + 4 <= run; j += 4)
+                {
+                    take(pr - j, pl + j).Store(towardPoles + i + j);
+                    take(tr - j, tl + j).Store(alongTop + i + j);
+                }
+            }
+            else if (stride == 2)
+            {
+                const auto take = [&](const float* right, const float* left) {
+                    const Float4 a = Float4::Load(right - 3), b = Float4::Load(right - 7);
+                    const Float4 c = Float4::Load(left), d = Float4::Load(left + 4);
+                    return scale * (Float4::Of(a[3], a[1], b[3], b[1]) + Float4::Of(c[0], c[2], d[0], d[2]));
+                };
+                // The two loads span eight cells to read offsets 0,
+                // 2, 4, 6. Only do this when another point follows,
+                // so even the unused eighth cell precedes the wrap.
+                for (; j + 4 < run; j += 4)
+                {
+                    take(pr - 2 * j, pl + 2 * j).Store(towardPoles + i + j);
+                    take(tr - 2 * j, tl + 2 * j).Store(alongTop + i + j);
+                }
+            }
+            for (; j < run; ++j)
+            {
+                towardPoles[i + j] = gain * (pr[-j * stride] + pl[j * stride]);
+                alongTop[i + j] = gain * (tr[-j * stride] + tl[j * stride]);
             }
             i += run;
+            if (i == points)
+                break; // an arbitrarily large stride can give just one point
             r = (r - run * stride) & railMask;
             l = (l + run * stride) & railMask;
         }
@@ -280,14 +322,20 @@ private:
     static constexpr int leftOffset = 8;
 
     using Tap = protocodus::dsp::filters::WaveguideTap<4>;
-    using LoopTap = protocodus::dsp::filters::WaveguideTap<8>;
-    using Damper = protocodus::dsp::filters::WaveguideDamper;
+    static Tap tapAt(double position) noexcept;
     // The fret end reads once per round trip, so its interpolator's top-end
     // loss adds to the string's on every trip: seventh order keeps it under
     // 4 dB/s on the high E at 8 kHz (third order loses 75, more than the
     // string's own 37).
     protocodus::dsp::filters::Lagrange7TapPair fretTap;
 
+    struct LoopTap : protocodus::dsp::filters::WaveguideTap<8>
+    {
+        // When the physical aperture is wider than the eight-sample
+        // stencil, keep the three cubic reads at their actual positions.
+        bool wide = false;
+        Tap center {}, near {}, far {};
+    };
     static LoopTap pickupTapAt(double position, double halfApertureSamples, double maxPosition) noexcept;
 
     // One plane of the swing: its counter-propagating circular rails.
@@ -304,6 +352,23 @@ private:
     double positionSamples(double metres) const noexcept;
     void clearLeft(int fromPosition, int toPosition) noexcept;
     void clearRight(int fromPosition, int toPosition) noexcept;
+    void readPickupPair(const LoopTap& tap, float& towardPoles, float& alongTop) const noexcept;
+    struct Crown
+    {
+        double metres = 0.0;
+        double clearance = 0.0;
+        double displacement = 0.0;
+        double lineShare = 0.0;
+        double stiffness = 0.0;
+        double a = 0.0, b = 0.0;
+        double dt = 0.0;
+        int position = 0; // zero outside the speaking string
+    };
+    Crown crown {};
+    void meetCrown(float fretMotion) noexcept;
+
+    // Every damper on both planes.
+    void damp() noexcept;
 
     double sampleRate = 48000.0;
     const Construction* spec = nullptr;
@@ -330,7 +395,9 @@ private:
     // a tension of -1 asks for the next one in full.
     double tunedTension = -1.0;
     int tunedLeftLength = -1;
-    // The in-plane loop's shortfall, samples.
+    // The in-plane length difference at the supports, then its
+    // round-trip delay at the current wave speed.
+    double shorteningMetres = 0.0;
     double topShortfall = 0.0;
 
     // Tension modulation, the twang of a hard pluck: the swinging string
@@ -349,6 +416,9 @@ private:
     double designedLossShare = -1.0;
     protocodus::dsp::filters::WaveguideLoss loss {};
     protocodus::dsp::filters::WaveguideFret<dispersionSections, protocodus::dsp::filters::WrapBypass::Hold> fretFilter {};
+    float pickLossGain = 1.0f;
+    double pickLossRemaining = 0.0;
+    int pickLossCountdown = 0;
     // The guitar process() plays on.
     StratBody ownBody;
     StratBody::Port bodyPort {};
@@ -381,6 +451,7 @@ private:
     std::array<double, tapCount> tapMetres {};
     std::array<LoopTap, tapCount> taps {};
 
+    using Damper = protocodus::dsp::filters::WaveguideDamper;
     std::array<Damper, damperCount> dampers {};
 
     // The pick's force as a step the release ramps through, injected at the
@@ -395,6 +466,7 @@ private:
     int releaseLength = 0;
     int releasePosition = 0;
     double releaseRate = 1.0;
+    double releaseLead = 0.0; // fraction of the slip sample already spent releasing
     // While the pick carries the string: its speed, the force the string
     // slips at, the force before the contact, and the release to follow.
     int pickArrestLength = 0;
@@ -413,12 +485,30 @@ private:
     std::uint32_t pickStrokeNoiseState = 0u;
     float pickNoiseBlend = 0.0f;
     float pickHpPole = 0.59f;
-    float pickNoiseGain = 1.0f;
+    std::array<double, 4> pickNoise {};
+    double pickNoiseTick = 0.0;
+    double noiseAtSlip(double ageSamples) noexcept;
+    // The wound string sliding under the heel after the pick lets go.
+    struct PalmContact
+    {
+        protocodus::dsp::filters::Biquad texture {};
+        std::uint32_t seed = 0;
+        float previous = 0.0f, current = 0.0f;
+        float phase = 0.0f, step = 0.0f;
+        float depth = 0.0f;
+        int remaining = 0;
+    } palm;
+    float palmLoss(float mean) noexcept;
     float pickHpX1 = 0.0f;
     float pickHpY1 = 0.0f;
     float pickHpY2 = 0.0f;
     protocodus::dsp::filters::OnePole pickTopCap {};
     double pickTransientDepth = 0.0;
+    // Geometry and band limit of this release, fixed at slip.
+    double edgeGain = 1.0;
+    double clickEnd = 0.5;
+    double clickGain = 1.0;
+    double scrapeCycles = 0.0;
     double pickScrapeJitter = 1.0;
     double pickClickJitter = 1.0;
     void startRelease(double from, double to, double seconds) noexcept;

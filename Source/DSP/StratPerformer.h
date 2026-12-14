@@ -37,6 +37,7 @@ struct StratControls
     // (the jack, or the amp after its cabinet), and its polarity.
     double micLevel = 0.0;
     bool micInvert = false;
+    double micRoom = 0.0, micAmp = 0.0, micCab = 0.0;
 
     bool operator==(const StratControls& o) const noexcept
     {
@@ -47,7 +48,8 @@ struct StratControls
             && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead
             && timingSync == o.timingSync && articulationTiming == o.articulationTiming
             && oversampling == o.oversampling && doubleMode == o.doubleMode
-            && micLevel == o.micLevel && micInvert == o.micInvert;
+            && micLevel == o.micLevel && micInvert == o.micInvert
+            && micRoom == o.micRoom && micAmp == o.micAmp && micCab == o.micCab;
     }
 };
 
@@ -80,13 +82,13 @@ struct StratControls
 // keeps what the keyswitches latched.
 // Channel 1 uses the tremolo arm by default. With fingerBendWheel enabled,
 // positive wheel pulls the most recently struck fretted string by up to a tone
-// and negative wheel still dips the arm. The Telecaster supports negative wheel
-// dive (whammy) while positive wheel pulls the string (or clamps at zero).
+// and negative wheel still dips the arm. With a dive-only T-style bridge,
+// the upper half always pulls the last fretted string.
 // Pitch bend on channels 2 to 16 bends that channel's string at MPE's 48-semitone range. The mod wheel lays
 // the picking hand's palm on the strings across all play modes, from off to
 // a full palm mute at the top; channel pressure adds fretting-hand vibrato;
-// the sustain pedal lets released notes ring. A chord's key let go holds its
-// string through to the next strum, for strumGraceSeconds
+// the sustain pedal lets released notes ring. A held chord's key-up carries its
+// string through to the next strum, for up to strumGraceSeconds
 // (StratPerformer.cpp), as a strumming hand keeps the shape between strokes.
 //
 // Events take effect where they are called: render up to an event's sample,
@@ -142,7 +144,7 @@ public:
     bool plays(int note) const noexcept;
 
     explicit StratPerformer(bool doublePartnerMode = false);
-    void prepare(double sampleRate);
+    void prepare(double sampleRate, StratEngine::TeleBridge bridgeType = StratEngine::TeleBridge::diveOnly);
     void reset() noexcept;
     void setControls(const StratControls& controls) noexcept;
     const StratControls& controls() const noexcept { return current; }
@@ -165,7 +167,12 @@ public:
     void allNotesOff() noexcept;
 
     // Each side: the amp's microphones, or with the amp off the jack on both.
-    void render(float* left, float* right, int samples) noexcept;
+    using Taps = protocodus::dsp::rigs::InstrumentTaps;
+    // Recording feeds are pre-fader volts. The host can compensate the
+    // stages after the tap without changing the main limiter or its gain.
+    void render(float* left, float* right, int samples, Taps taps = {}) noexcept;
+    int limiterDelay() const noexcept { return limiter.DelaySamples(); }
+    int ampDelay() const noexcept { return amp.delaySamples(); }
     // Both sides' mean; with the amp off, the jack.
     void render(float* out, int samples) noexcept;
     // What the output is delayed by: lookahead (when on), string-engine
@@ -201,6 +208,7 @@ private:
         bool keyDown = false;
         bool sustained = false; // key up while the pedal is down
         bool chord = false;     // struck in a stroke across two strings or more
+        std::int64_t keyDownAt = 0; // before the pick travels across the chord
         bool strumHeld = false; // a chord's key up, held for the next strum
         double fret = 0.0;      // where the fretting hand is
         // Where its fingertip lies behind the fret, a share of the way to
@@ -208,6 +216,7 @@ private:
         double place = 1.0 / 3.0;
         bool fretted = false;   // pressed to the fret (not touching)
         bool released = false;  // let go, the finger still on it
+        bool stoppedByDamp = false; // another string cannot lift this contact
         bool handResting = false; // free, under the hand that let a note go
         double bend = 1.0;      // finger bend and vibrato, pitch ratio
         double wheelPull = 0.0, wheelMotion = 0.0; // finger travel in semitones and its smoothed target
@@ -263,7 +272,9 @@ private:
         double touchResistance = 0.0;
         double touchWidth = 0.0;
         bool pinch = false;
+        bool fingerStroke = false; // a keyswitch cannot change a strum already in flight
         int harmonicPartial = 0; // natural harmonic partial (2..6), 0 otherwise
+        double edge = 0.0;       // roll of the pick at the start of this stroke
         double pickOffset = 0.0; // the hand's wander this stroke
         std::int64_t due = 0;    // prepare: when the notes are picked
         double from = 0.0, to = 0.0; // shift: fingertip metres from the bridge
@@ -304,14 +315,15 @@ private:
     };
 
     double velocityForce(int velocity) const noexcept;
-    double releaseSeconds(int stringIndex, double force) const noexcept;
+    double releaseSeconds(int stringIndex, double force, bool fingerStroke) const noexcept;
+    double mutedStroke(double position, double pressure, double amount) noexcept;
     void startStroke() noexcept;
     bool playOnSoundingString(const Pending& p) noexcept;
     // The string of the latest line that reaches p's note, -1 none, and the
     // fret its finger is on or rests at. ringing: only a line the finger has
     // not stopped yet (StringState::stoppedAt).
     int lineFor(const Pending& p, bool ringing, double& fret) const noexcept;
-    bool playHarmonic(const Pending& p, double force) noexcept;
+    bool prepareHarmonic(const Pending& p, double force, Event& e) noexcept;
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
     // style: the articulation the notes are played with.
@@ -361,11 +373,13 @@ private:
     void applyPalm() noexcept;
     void controlUpdate() noexcept;
     // micOut, where given, takes the microphone over the strings, pascals.
-    void renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut = nullptr) noexcept;
+    void renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut,
+                       StratEngine::CoilBuffers coils) noexcept;
     void syncDoublePartnerState() noexcept;
     // Adds each side's microphone to the rig's output by its level: in Double,
     // each guitar's microphone on that guitar's side.
-    void addMic(float* left, float* right, const float* micLeft, const float* micRight, int samples) noexcept;
+    void routeMic(const float* micLeft, const float* micRight, int samples) noexcept;
+    void addMic(float* left, float* right, int samples) noexcept;
 
     bool isDoublePartner = false;
     std::unique_ptr<StratPerformer> doublePartner;
@@ -387,6 +401,15 @@ private:
     int micDelayHead = 0;
     int micTap = 0, micNextTap = 0;
     double micTapMix = 0.0;
+    struct MicBus
+    {
+        std::array<float, 64> amp {}, cab {};
+        std::array<double, 64> direct {};
+        StratAmp::Sends sends() const noexcept { return {amp.data(), cab.data()}; }
+    };
+    MicBus micL, micR;
+    protocodus::dsp::rigs::AmpStage::RoomSend micRoom;
+    double micAmpNow = 0.0, micCabNow = 0.0, micRoomNow = 0.0;
     double micLevelNow = 0.0;
     double micSignNow = 1.0;
     double micStep = 1.0;
@@ -397,7 +420,7 @@ private:
     // The main wheel bends the last struck string rather than moving an arm.
     bool fingerWheel() const noexcept
     {
-        return current.fingerBendWheel || current.circuit.guitar == StratCircuit::Guitar::tele;
+        return current.fingerBendWheel || !guitar->allowsPullUp(current.circuit.guitar);
     }
     double sampleRate = 48000.0;
     double outputGain = 1.0;
@@ -405,6 +428,8 @@ private:
     double outputGainAlpha = 1.0;
     StratAmp amp;
     protocodus::OutputStage<2> limiter;
+    std::array<protocodus::dsp::control::SourceSwitch, 2> takeSwitch;
+    void finishFrame(std::array<float, 2>& frame) noexcept;
     Articulation latched = Articulation::sustain;
     Stroke strokes = Stroke::alternate;
     bool damping = false;
@@ -456,6 +481,9 @@ private:
     protocodus::dsp::math::Random scatter { scatterSeed }; // and its place and push
     protocodus::dsp::math::Random press { pressSeed };     // and the palm's from stroke to stroke
     protocodus::dsp::math::Random fretHand { fretHandSeed }; // and the fretting hand's
+    // Wrist position and roll are shared by all strings in a muted stroke.
+    double heel = 0.0, roll = 0.0;
+    bool lastMutedPick = false;
     double strokePick = 0.0;    // this stroke's pick offset from the control
     bool steadyStroke = true;   // the first stroke after a reset
     std::int64_t lastStroke = -1000000;

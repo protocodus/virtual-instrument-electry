@@ -2,8 +2,11 @@
 
 #include "ProtocodusDSP/Circuits/PickupNetwork.h"
 #include "ProtocodusDSP/Filters/Biquad.h"
+#include "ProtocodusDSP/Filters/OnePole.h"
+#include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "ProtocodusDSP/Pickups/MagneticPickup.h"
+#include "ProtocodusDSP/Rigs/InstrumentTaps.h"
 #include "StratBridge.h"
 #include "StratCircuit.h"
 #include "StratString.h"
@@ -61,8 +64,8 @@ private:
 // The guitar from the strings to the jack: six strings on the stabilized
 // tremolo, the three single coils reading them, and the passive circuit. As a
 // Telecaster (StratCircuit::Guitar) the same strings run over its two coils
-// (TeleCoils) and pitch bend down acts as a whammy dive while positive arm
-// pull-up is clamped to zero. It plays what it is told, string by string; MIDI,
+// (TeleCoils). The T-style bridge can be dive-only or fully floating.
+// It plays what it is told, string by string; MIDI,
 // fingering and articulations belong to the performer. Large (the string rails):
 // construct it on the heap.
 class StratEngine
@@ -75,7 +78,12 @@ public:
     // Coil centre under a string, metres from that string's saddle.
     static double coilMetres(StratCircuit::Guitar guitar, int coil, int stringIndex) noexcept;
 
-    void prepare(double sampleRate) noexcept;
+    enum class TeleBridge { diveOnly, floating };
+    void prepare(double sampleRate, TeleBridge bridgeType = TeleBridge::diveOnly) noexcept;
+    bool allowsPullUp(StratCircuit::Guitar model) const noexcept
+    {
+        return model != StratCircuit::Guitar::tele || teleBridge == TeleBridge::floating;
+    }
     void reset() noexcept;
     void setOversampling(int factor) noexcept;
     int oversamplingFactor() const noexcept { return oversampling; }
@@ -126,7 +134,7 @@ public:
     // stops it, the nut at fret 0, metres.
     double fretMetres(int stringIndex, double fret) const noexcept;
     // The tremolo arm, -1 full dive to +1 full pull-up (StratBridge). A
-    // Telecaster supports negative dive (-1..0) and clamps positive pull-up to 0.
+    // dive-only bridge stops at neutral on the way up.
     void setArm(double position) noexcept;
     // A finger bend to `pitchRatio` over the string's unbent pitch.
     void setBend(int stringIndex, double pitchRatio) noexcept;
@@ -148,7 +156,7 @@ public:
                double wrapScrapeScale = 1.0,
                double strokeSeed = 0.0,
                double pickTransient = 0.0,
-               double pickJitter = 0.0) noexcept;
+               double pickJitter = 0.0, double pickRoll = 0.0) noexcept;
 
     double fundamentalHz(int stringIndex) const noexcept;
     // Moving under a pickup, from its own stroke or another's through the
@@ -166,7 +174,8 @@ public:
     // And, where micPascals is given, of the sound at the microphone over the
     // strings (StringMic), on the jack's latency. The microphone runs only
     // while it is asked for, and starts clean when it is asked again.
-    void process(float* jackVolts, float* micPascals, int samples) noexcept;
+    using CoilBuffers = std::array<float*, coilCount>;
+    void process(float* jackVolts, float* micPascals, int samples, CoilBuffers coils = {}) noexcept;
 
 private:
     struct Pending
@@ -188,8 +197,14 @@ private:
     std::array<StratString, stringCount> strings {};
     double masterTune = 1.0;
     std::array<double, stringCount> stringDetuneRatio {{1.0, 1.0, 1.0, 1.0, 1.0, 1.0}};
+    TeleBridge teleBridge = TeleBridge::diveOnly;
     StratCircuit::Guitar guitar = StratCircuit::Guitar::strat;
     StratBody body;
+    // The straight pickups share their motion across the six strings.
+    // The slanted bridge coil samples the body at each pole.
+    StratBody::Port neckMount {}, middleMount {};
+    std::array<StratBody::Port, stringCount> bridgeMounts {};
+    void placePickups() noexcept;
     std::array<Pending, stringCount> pending {};
     std::array<int, stringCount> quietSamples {};
     std::array<int, stringCount> quietLimit {};
@@ -208,6 +223,8 @@ private:
     bool bridgeMoved = false;
     TeleCoils teleCoils;
     StratCircuit circuit;
+    protocodus::dsp::control::StateCrossfade<StratCircuit> pickupFade;
+    protocodus::dsp::control::SourceSwitch modelFade;
     protocodus::dsp::filters::Biquad bodyWarmth {};
     protocodus::dsp::filters::Biquad topSmooth {};
     double bodyVoicingTrim = 1.0;
@@ -218,6 +235,7 @@ private:
     int oversampling = 1;
     protocodus::dsp::oversampling::KaiserHalfband2xN<16, float, 1> decimator {};
     protocodus::dsp::oversampling::KaiserHalfband2xN<8, float, 1> decimator2 {};
+    protocodus::dsp::rigs::PickupRecorder<coilCount, decltype(decimator), decltype(decimator2)> recorder;
 
     // The microphone over the strings, and its own decimators, made as the
     // jack's so it keeps their latency.

@@ -18,6 +18,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -324,9 +325,87 @@ void checkRetune()
     check(audible, "mic still sounds after a large bend at 384 kHz");
 }
 
+// Read each selected point independently as a two-point grid, which
+// exercises the scalar tail even where the full grid takes four at a time.
+void checkRailReads()
+{
+    auto s = std::make_unique<electry::StratString>();
+    s->prepare(192000.0, 0, 64);
+    s->pluck(0.75, 0.13, 0.0007);
+    std::array<float, 3> poles {}, top {};
+    std::array<float, electry::StringMic::maxPoints> z {}, y {};
+    bool same = true;
+    int checked = 0;
+    for (int n = 0; n < 16640; ++n)
+    {
+        if (n == 7950)
+            s->pluck(-0.4, 0.09, 0.0008);
+        s->process(poles, top);
+        // Include both sides of each 8192-cell rail wrap.
+        if (n % 199 != 0 && (n + 16) % 8192 > 32)
+            continue;
+        for (int stride : {1, 2, 4})
+        {
+            for (int limit : {4, 5, 6, 9, 12, 1151})
+            {
+                z[static_cast<size_t>(limit)] = y[static_cast<size_t>(limit)] = 17.0f;
+                const int points = s->velocities(z.data(), y.data(), stride, limit);
+                same = same && points > 0 && points <= limit
+                    && z[static_cast<size_t>(limit)] == 17.0f && y[static_cast<size_t>(limit)] == 17.0f;
+                for (int k = 0; k < points; ++k)
+                {
+                    float a[2] {}, b[2] {};
+                    const int count = s->velocities(a, b, k > 0 ? k * stride : 1, 2);
+                    const int last = k > 0 ? 1 : 0;
+                    same = same && count > last && z[static_cast<size_t>(k)] == a[last]
+                                && y[static_cast<size_t>(k)] == b[last];
+                    if (a[last] != 0.0f && b[last] != 0.0f)
+                        ++checked;
+                }
+            }
+        }
+    }
+    check(checked > 1000 && same, "all microphone points match both rails through wraps and a new stroke");
+    check(s->velocities(z.data(), y.data(), 0, 12) == 0
+          && s->velocities(z.data(), y.data(), -1, 12) == 0
+          && s->velocities(z.data(), y.data(), 2, -1) == 0
+          && s->velocities(nullptr, y.data(), 1, 8) == 0
+          && s->velocities(z.data(), nullptr, 1, 8) == 0
+          && s->velocities(z.data(), y.data(), std::numeric_limits<int>::max(), 12) == 1,
+          "invalid or empty microphone grids are safe");
+}
+
 // Shortening a string on a fixed grid gives exactly the same radiation
 // as leaving the unused part at rest. Include points closer to the mic
 // than the saddle and repeat across an air-ring wrap.
+// Small tuning changes intentionally reuse weights while playing. A reset
+// must make the next take independent of the tuning on the previous take.
+void checkResetGrid()
+{
+    auto fresh = std::make_unique<electry::StringMic>();
+    auto used = std::make_unique<electry::StringMic>();
+    fresh->prepare(48000.0);
+    used->prepare(48000.0);
+    constexpr int length = 192;
+    float z[length] {}, y[length] {};
+    for (int n = 0; n < 128; ++n)
+    {
+        used->add(0, z, y, length, 0.002);
+        used->next();
+    }
+    used->reset();
+    bool same = true;
+    for (int n = 0; n < 512; ++n)
+    {
+        for (int p = 0; p < length; ++p)
+            z[p] = 0.0001f * ((n + p) % 17);
+        fresh->add(0, z, y, length, 0.002001);
+        used->add(0, z, y, length, 0.002001);
+        if (fresh->next() != used->next()) same = false;
+    }
+    check(same, "a reset rebuilds the microphone grid even for a small detune");
+}
+
 void checkShortenedGrid()
 {
     auto full = std::make_unique<electry::StringMic>();
@@ -354,7 +433,9 @@ void checkShortenedGrid()
 
 int main()
 {
+    checkRailReads();
     checkShortenedGrid();
+    checkResetGrid();
     checkRetune();
     // The strings' rail spacing at their open pitches: twice the scale a
     // period, over the rate.

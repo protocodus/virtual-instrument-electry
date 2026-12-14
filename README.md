@@ -21,36 +21,37 @@ microphones and room.
 
 | # | Preset | Demo | Length | Peak |
 | --- | --- | --- | --- | --- |
-| 1 | Init (S-Style Neck) | [01-init-s-style-neck.wav](Docs/audio/01-init-s-style-neck.wav) | 11.3 s | -10.2 dBFS |
-| 2 | S Clean Studio | [02-s-clean-studio.wav](Docs/audio/02-s-clean-studio.wav) | 10.3 s | -5.8 dBFS |
+| 1 | Init (S-Style Neck) | [01-init-s-style-neck.wav](Docs/audio/01-init-s-style-neck.wav) | 11.3 s | -10.4 dBFS |
+| 2 | S Clean Studio | [02-s-clean-studio.wav](Docs/audio/02-s-clean-studio.wav) | 10.3 s | -6.1 dBFS |
 | 4 | S Glassy Chime | [04-s-glassy-chime.wav](Docs/audio/04-s-glassy-chime.wav) | 11.2 s | -7.0 dBFS |
-| 6 | S Funk Quack | [06-s-funk-quack.wav](Docs/audio/06-s-funk-quack.wav) | 10.4 s | -7.6 dBFS |
-| 8 | S Warm Blues | [08-s-warm-blues.wav](Docs/audio/08-s-warm-blues.wav) | 10.7 s | -14.6 dBFS |
-| 11 | T British Crunch | [11-t-british-crunch.wav](Docs/audio/11-t-british-crunch.wav) | 10.9 s | -12.6 dBFS |
-| 14 | S Hot Rod Lead | [14-s-hot-rod-lead.wav](Docs/audio/14-s-hot-rod-lead.wav) | 9.7 s | -13.3 dBFS |
-| 18 | S Modern Metal | [18-s-modern-metal.wav](Docs/audio/18-s-modern-metal.wav) | 10.5 s | -12.8 dBFS |
+| 6 | S Funk Quack | [06-s-funk-quack.wav](Docs/audio/06-s-funk-quack.wav) | 10.4 s | -7.7 dBFS |
+| 8 | S Warm Blues | [08-s-warm-blues.wav](Docs/audio/08-s-warm-blues.wav) | 10.7 s | -14.9 dBFS |
+| 11 | T British Crunch | [11-t-british-crunch.wav](Docs/audio/11-t-british-crunch.wav) | 10.9 s | -13.0 dBFS |
+| 14 | S Hot Rod Lead | [14-s-hot-rod-lead.wav](Docs/audio/14-s-hot-rod-lead.wav) | 9.7 s | -14.7 dBFS |
+| 18 | S Modern Metal | [18-s-modern-metal.wav](Docs/audio/18-s-modern-metal.wav) | 10.5 s | -12.4 dBFS |
 
 <!-- audio-demos-end -->
 
 ### More demos
 
-Four techniques and contrasts rendered from
-[`Docs/audio/midi/more/`](Docs/audio/midi/more) through the presets named
-beside them:
+These four examples use the [showcase MIDI](Docs/audio/midi/more)
+and the factory presets listed below.
 
-- [Full range](Docs/audio/more/01-full-range.wav) (`Init (Strat Neck)`): open
-  strings E2–E4, a climb to fret 22 on the high E, and vibrato swells.
-- [Strat pickups](Docs/audio/more/02-strat-pickups.wav) (`In Between`): chordal
-  voicings showing neck+middle/bridge-middle comb coloration and strum sweep.
-- [Telecaster twang](Docs/audio/more/03-telecaster-twang.wav) (`Tele Twang`):
-  covered neck and steel-baseplate bridge pickups with bends and damped chucks.
-- [Lead stack](Docs/audio/more/04-lead-stack.wav) (`Lead Stack`): sustained
-  vibrato, bends, hammer-on/pull-off legato and pinches through the OD/Dist
-  4x12 rig.
+- [Full range](Docs/audio/more/01-full-range.wav) uses **Init (S-Style Neck)**.
+  Hear all six open strings, a climb to fret 21 on the high E and a
+  sustained C♯6 with vibrato.
+- [S-Style pickups](Docs/audio/more/02-s-style-pickups.wav) uses **S Glassy Chime**.
+  Listen to the middle and neck pickups together as the player alternates
+  strokes on individual strings between two chords.
+- [T-Style twang](Docs/audio/more/03-t-style-twang.wav) uses **T British Crunch**.
+  A rising riff leads into repeated notes with increasing palm pressure,
+  a bend and an open chord.
+- [Lead stack](Docs/audio/more/04-lead-stack.wav) uses **S Modern Metal**.
+  A low chord dips in pitch and returns. A held high E follows with
+  finger vibrato and a bend.
 
-Start with **Init (Strat Neck)** for a direct guitar jack, or load
-**Clean Combo**, **Crunch Room**, **Lead Stack**, **Metal Stack** or **Tele Clean Combo** for
-the full amplified and mic'd room path.
+Start with **Init (S-Style Neck)** for the direct guitar sound. Try
+**S Clean Studio** or **T Clean Studio** to hear each guitar through a clean amp.
 See [factory presets and quick start](#factory-presets-and-quick-start) for
 playing instructions.
 
@@ -60,6 +61,74 @@ playing instructions.
 No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
+
+### 3.11.0 — 2026-12-13 — Recording outputs
+
+Optional pre-fader DI, amp and stereo cabinet feeds, individual open-circuit
+pickup voltages and the dry string microphone. Disconnected pickups skip
+the extra decimation. Uses ProtocodusDSP 0.95.0.
+
+### 3.10.5 — 2026-12-13 — Lower CPU use
+
+- Pick and damper contacts process four adjacent string samples together.
+  Both planes keep the same pickup aperture and damping response.
+- ProtocodusDSP 0.94.1 reduces work in the tube solver while keeping the
+  same circuit, iteration limits and convergence thresholds.
+
+### 3.10.4 — 2026-12-13 — Palm pressure at high gain
+
+- The upper 30% of the wheel seats the palm more firmly on the wound strings. The winding slips less against the heel while the pick keeps its edge.
+- On Distortion, a falling signal progressively backs off the drive into the tube stages. Each guitar in Double follows its own input. The output and room decay continuously.
+- Tests cover low E decay, repeated distorted E5 chords at three pressures and the speaker response of all three guitar heads at high and maximum gain.
+
+### 3.10.3 — 2026-12-13 — Repeated muted strokes
+
+- On connected palm mutes and dead strokes, the picking wrist carries pressure and pick angle across nearby strokes. Pick position, stiffness, slip time and force move together. Each guitar in Double has its own hand.
+- Each chord shares one gesture. The lead string stays on time and a zero strum stays simultaneous. A half-second break ends the gesture.
+- On wound strings the angle also changes how quickly the string slides under the heel. Player Noise still adds extra variation. The physical movement remains at zero Player Noise.
+
+### 3.10.2 — 2026-12-13 — Muted pick contact
+
+- A braced pick yields against wound strings. Force, speed, pick hardness and heel pressure shape a brief variation in damping as the winding slips under the palm. The moving string supplies the energy. Lifting the palm ends the contact.
+- Double gives the second guitar slightly more tuning spread on the three low strings. Both closed 4×12 models shape the low mids and upper mids ahead of the microphones and room.
+- Regression tests cover touch, palm pressure, release, block size and oversampling.
+
+### 3.10.1 — 2026-12-13 — Damping and drive
+
+Damp lifts for the next stroke without releasing old string motion.
+Chords of 125 ms or less stop at key-up. Longer gates add grace gradually
+up to 120 ms for a connected strum. The sustain pedal still holds notes.
+ProtocodusDSP 0.92.0 spreads Overdrive and Distortion across the Gain
+control and smooths both ends of speaker fades.
+Picked, fretted G, B and high E strings lose a little more energy in
+their first 600 ms. Their later decay and open strings are unchanged.
+
+### 3.9.0 — 2026-12-13 — Parallel outputs
+
+Expose ProtocodusDSP 0.90.0's optional DI, amp and cabinet output levels to the Reason wrapper. Existing clients keep the serial signal path by default.
+
+### 3.8.1 — 2026-12-13 — Oversampling after release
+
+A pending quality change could stall playback when the last note faded, even
+with the amp and cabinet off. The amp now prepares each supported rate when
+the instrument loads. Switching rates clears the old signal and selects
+a prepared circuit. This trades extra memory for shorter audio callbacks.
+
+### 3.8.0 — 2026-12-13 — Pick release, fret contact and pickup motion
+
+A hard stroke can now brush the frets on either guitar. A lighter
+stroke clears them. The pickup follows the body beneath it, and the
+pick releases at the same point in its stroke across sample rates.
+The B and high E shimmer more slowly as they sustain. Oversampling
+keeps the stretch of the low E and A strings' upper partials.
+
+Changing from pick to fingers during a strum leaves the remaining notes
+with the hand that started it. A harmonic follows a playable string
+specified in the tab. Palm mutes reach their intended tuning and clear
+on reset. The optional string microphone reads four points at a time
+where possible, reducing CPU use with the same output.
+
+[Measurements and limitations](Docs/validation/string-contact-2026-12-13.md)
 
 ### 3.7.5 — 2026-12-12 — Upper frets keep more of their overtones
 
@@ -793,7 +862,7 @@ distribution builds arrived during 1.2.0 development.
 ## Downloads
 
 <!-- build-download-begin -->
-**[Download main build 233](https://github.com/protocodus/virtual-instrument-electry/actions/runs/49004279361/artifacts/16633566438)**, built from [`b12c6c5b742b`](https://github.com/protocodus/virtual-instrument-electry/commit/b12c6c5b742b8ce06c8528ff3b53a8e0985fec45). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
+**[Download main build 242](https://github.com/protocodus/virtual-instrument-electry/actions/runs/49291904837/artifacts/16755764011)**, built from [`2bb3334b558a`](https://github.com/protocodus/virtual-instrument-electry/commit/2bb3334b558acf4c9f42955d265bffd5d3de821b). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
 <!-- build-download-end -->
 
 This link downloads the complete binary package set, including the plug-ins and
@@ -825,7 +894,7 @@ are not notarized. Audio Unit is available only on macOS.
 ## How it works
 
 [Build from source](#build) · [Keyswitches and playing controls](#keyswitches-and-playable-range)
-· [34 host parameters](#34-host-parameters) · [Sound architecture](#sound-architecture)
+· [Host parameters](#host-parameters) · [Sound architecture](#sound-architecture)
 · [References and claim boundaries](#references-and-claim-boundaries) · [Known gaps](#known-gaps)
 · [Licensing](#licensing)
 
@@ -844,9 +913,10 @@ and 432 Hz), each with its shape along the frets and its twist across the
 strings, and one broad fitted mode at 130 Hz. A fret that a mode moves at the
 note's pitch is a dead spot: the note's fundamental fades fast while its upper
 partials ring on. A fret near a mode's node is a live one. Strings sharing a
-moving fret ring each other through it. The pickups hear the wood only this
-way, through what it does to the strings; the body's own motion under the
-pickups is left out (Known gaps).
+moving fret ring each other through it. Each pickup also moves with its
+mount. Its signal depends on the string's motion relative to the pole,
+with the saddle as the common reference. The bridge pickup follows the
+body at a different point under each string because it sits at an angle.
 
 A fretting-hand and picking-hand biomechanical solver (`Source/DSP/StratPerformer.*`)
 assigns notes across the six strings (4-fret stretch span, barre continuity,
@@ -860,12 +930,10 @@ and passive cable/amp loading.
 
 After the guitar jack, **Amp** toggles the shared `ProtocodusDSP` tube
 amplifier stage (`Source/DSP/StratAmp.*` wrapping `protocodus::dsp::rigs::AmpStage`):
-Clean, Overdrive and Distortion channels feeding a 1x12 Open Combo, 4x12 Classic
-or 4x12 Modern cabinet, captured by two independently positionable studio
-microphones (`DPA 4006A`, `Schoeps MK4`, `Schoeps MK2S`, `Neumann M150`,
-`Telefunken ELA M 251E`, `Shure SM57`, `Royer R-121`, `Neumann U87 Ai`) and a
-stereo room. With **Amp** off, the plug-in delivers the direct pickup jack
-without amp coloration. **Amp Mix** and **Cab Mix** blend each section with its
+American, British and California models with Clean, Overdrive and Distortion
+channels. **Cabinet** independently enables the 1x12 Open, 4x12 T or 4x12 V
+speaker, two microphones with six choices each, and a stereo room.
+For the direct pickup signal, start with both sections off. **Amp Mix** and **Cab Mix** blend each section with its
 dry signal (the jack past the amp, the cabinet's feed past the cabinet), each
 with a **Ø** switch that inverts that dry signal.
 
@@ -886,17 +954,13 @@ with the amp (in Double, each guitar's on its own side), and **Ø** inverts it.
 
 ### Factory presets and quick start
 
-Fourteen factory presets configure the Stratocaster, Telecaster, and Amp/Cabinet/Mic
-paths:
+The 19 presets include a direct neck sound and nine pairs of amplified
+sounds. **S** selects the Stratocaster and **T** selects the Telecaster.
+Each guitar has Clean Studio, Glassy Chime, Funk Quack, Warm Blues,
+British Crunch, Vintage Drive, Hot Rod Lead, British Rock and Modern Metal.
 
-- Direct DI preset (`Amp` off): **Init (Strat Neck)**
-- Amplified presets (`Amp` and `Cabinet` on): **Bridge Twang**, **Glassy Middle**,
-  **In Between**, **Quack Rhythm**, **Neck Blues**, **Tele Twang**, **Clean Combo**,
-  **Crunch Room**, **Lead Stack**, **Tele Clean Combo**, **Slow Strum**,
-  **Gentle Overdrive**, **Metal Stack**
-
-1. Load **Init (Strat Neck)** for a clean direct Strat neck tone or **Crunch Room**
-   / **Lead Stack** for the amp, cabinet, dual-mic and room rig.
+1. Load **Init (S-Style Neck)** for a direct Strat neck tone, **S Funk Quack**
+   for a two-pickup rhythm sound, or **T British Crunch** for an amplified Tele.
 2. Play **E2–C#6** (MIDI notes 40–85, the 21-fret range shown in white on the
    on-screen keyboard).
 3. Use octave **C1–D2** (notes 24–38) to select articulations and pick strokes,
@@ -963,48 +1027,71 @@ the declared RPN 0 bend range.
   and cable/amp load in a matrix-exponential linear-ramp state-space step
   (`ProtocodusDSP::circuits::StateSpaceCircuit<9, 3, 1>`).
 - **Amp, cabinet, mics and room** use `protocodus::dsp::rigs::AmpStage`
-  from ProtocodusDSP 0.35.2. `StratAmp` selects the rig and oversampling,
+  from ProtocodusDSP 0.89.1. `StratAmp` selects the rig and oversampling,
   with smooth control changes, a bypass fade, two microphone positions
   and stereo room ambience.
 
-### 34 host parameters
+### Host parameters
 
-| # | ID | Name | Range and default |
-| --- | --- | --- | --- |
-| 1 | `guitar` | Guitar | **Strat** / Tele |
-| 2 | `pickupSelector` | Strat pickup | Bridge / Bridge + Mid / Middle / Mid + Neck / **Neck** |
-| 3 | `telePickup` | Tele pickup | **Bridge** / Bridge + Neck / Neck |
-| 4 | `volume` | Volume | 0.0–10.0 (`0.0–1.0`), default **10.0** |
-| 5 | `toneNeck` | Tone neck | 0.0–10.0 (`0.0–1.0`), default **10.0** |
-| 6 | `toneMiddle` | Tone middle | 0.0–10.0 (`0.0–1.0`), default **10.0** |
-| 7 | `pickPosition` | Pick position | 25–250 mm from bridge, default **109 mm** |
-| 8 | `pick` | Pick | 0–100%, default **50%** |
-| 9 | `strum` | Strum | 0.0–40.0 ms (`Block chord` at 0), default **8.0 ms** |
-| 10 | `releaseNoise` | Release noise | 0–100%, default **50%** |
-| 11 | `playerNoise` | Player feel | 0–100%, default **0%** |
-| 12 | `fingerBend` | Finger bend wheel | **Off** / On |
-| 13 | `lookahead` | Lookahead | **Off** / On (50 ms hand lookahead) |
-| 14 | `output` | Output level | -24.0..+12.0 dB, default **0.0 dB** |
-| 15 | `ampEnabled` | Amp enabled | **Off** / On |
-| 16 | `ampChannel` | Amp channel | **Clean** / Overdrive / Distortion |
-| 17 | `ampGain` | Gain | 0.0–10.0, default **5.0** |
-| 18 | `ampBass` | Bass | 0.0–10.0, default **5.0** |
-| 19 | `ampMiddle` | Middle | 0.0–10.0, default **5.0** |
-| 20 | `ampTreble` | Treble | 0.0–10.0, default **5.0** |
-| 21 | `ampPresence` | Presence | 0.0–10.0, default **5.0** |
-| 22 | `ampMaster` | Master | 0.0–10.0, default **5.0** |
-| 23 | `cabinet` | Cabinet | **1x12 Open Combo** / 4x12 Classic / 4x12 Modern |
-| 24 | `micLeftEnabled` | Mic L enabled | Off / **On** |
-| 25 | `micLeftType` | Mic L type | 8 studio mics, default **Shure SM57** |
-| 26 | `micLeftPosition` | Mic L position | 0.0–15.0 cm cone offset, default **0.0 cm** |
-| 27 | `micLeftDistance` | Mic L distance | 1.0–100.0 cm, default **3.0 cm** |
-| 28 | `micLeftAngle` | Mic L angle | 0–90 deg, default **0 deg** |
-| 29 | `micRightEnabled` | Mic R enabled | Off / **On** |
-| 30 | `micRightType` | Mic R type | 8 studio mics, default **Shure SM57** |
-| 31 | `micRightPosition` | Mic R position | 0.0–15.0 cm cone offset, default **0.0 cm** |
-| 32 | `micRightDistance` | Mic R distance | 1.0–100.0 cm, default **3.0 cm** |
-| 33 | `micRightAngle` | Mic R angle | 0–90 deg, default **0 deg** |
-| 34 | `room` | Room | 0–100%, default **100%** |
+The plug-in exposes 52 automatable controls. **Oversampling** is a separate
+non-automatable setting. The table follows the processor's order and shows
+the displayed values before a preset is applied.
+
+| # | ID | Name | Range or choices | Default |
+| --- | --- | --- | --- | --- |
+| 1 | `guitar` | Guitar | S-Style / T-Style | S-Style |
+| 2 | `pickupSelector` | S pickup | Bridge / Bridge + Mid / Middle / Mid + Neck / Neck | Neck |
+| 3 | `telePickup` | T pickup | Bridge / Bridge + Neck / Neck | Bridge |
+| 4 | `volume` | Volume | 0.0 to 10.0 | 10.0 |
+| 5 | `toneNeck` | Tone neck | 0.0 to 10.0 | 10.0 |
+| 6 | `toneMiddle` | Tone middle | 0.0 to 10.0 | 10.0 |
+| 7 | `pickPosition` | Pick position | 25 mm to 250 mm from bridge | 109 mm |
+| 8 | `pick` | Pick | 0% to 100% | 50% |
+| 9 | `strum` | Strum | 0 (block chord) to 40.0 ms | 8.0 ms |
+| 10 | `releaseNoise` | Release noise | 0% to 100% | 50% |
+| 11 | `playerNoise` | Player feel | 0% to 100% | 0% |
+| 12 | `timingSync` | Timing sync | Off / On | Off |
+| 13 | `articulationTiming` | Articulation timing | 0.50x to 2.00x | 1.00x |
+| 14 | `fingerBend` | Finger bend wheel | Off / On | Off |
+| 15 | `lookahead` | Lookahead | Off / On (50 ms) | Off |
+| 16 | `output` | Output level | -24.0 dB to +12.0 dB | +0.0 dB |
+| 17 | `ampEnabled` | Amp enabled | Off / On | Off |
+| 18 | `cabinetEnabled` | Cabinet enabled | Off / On | Off |
+| 19 | `ampModel` | Amp model | American / British / California | American |
+| 20 | `ampChannel` | Amp channel | Clean / Overdrive / Distortion | Clean |
+| 21 | `ampGain` | Gain | 0.0 to 10.0 | 5.0 |
+| 22 | `ampBass` | Bass | 0.0 to 10.0 | 5.0 |
+| 23 | `ampMiddle` | Middle | 0.0 to 10.0 | 5.0 |
+| 24 | `ampTreble` | Treble | 0.0 to 10.0 | 5.0 |
+| 25 | `ampPresence` | Presence | 0.0 to 10.0 | 5.0 |
+| 26 | `ampMaster` | Master | 0.0 to 10.0 | 5.0 |
+| 27 | `cabinet` | Cabinet | 1x12 Open / 4x12 T / 4x12 V | 1x12 Open |
+| 28 | `micLeftEnabled` | Mic L enabled | Off / On | On |
+| 29 | `micLeftType` | Mic L type | Dynamic / Large Dynamic / Ribbon / FET Condenser / Tube Condenser / Omni Condenser | Dynamic |
+| 30 | `micLeftPosition` | Mic L position | 0.0 cm to 15.0 cm from cone centre | 0.0 cm |
+| 31 | `micLeftDistance` | Mic L distance | 1.0 cm to 100.0 cm | 3.0 cm |
+| 32 | `micLeftAngle` | Mic L angle | 0 deg to 90 deg | 0 deg |
+| 33 | `micLeftVolume` | Mic L volume | -24.0 dB to +6.0 dB | +0.0 dB |
+| 34 | `micLeftPan` | Mic L pan | L 100 to R 100 | L 100 |
+| 35 | `micLeftPhase` | Mic L phase | Off / On | Off |
+| 36 | `micRightEnabled` | Mic R enabled | Off / On | On |
+| 37 | `micRightType` | Mic R type | Dynamic / Large Dynamic / Ribbon / FET Condenser / Tube Condenser / Omni Condenser | Dynamic |
+| 38 | `micRightPosition` | Mic R position | 0.0 cm to 15.0 cm from cone centre | 0.0 cm |
+| 39 | `micRightDistance` | Mic R distance | 1.0 cm to 100.0 cm | 3.0 cm |
+| 40 | `micRightAngle` | Mic R angle | 0 deg to 90 deg | 0 deg |
+| 41 | `micRightVolume` | Mic R volume | -24.0 dB to +6.0 dB | +0.0 dB |
+| 42 | `micRightPan` | Mic R pan | L 100 to R 100 | R 100 |
+| 43 | `micRightPhase` | Mic R phase | Off / On | Off |
+| 44 | `room` | Room | 0% to 100% | 100% |
+| 45 | `spring` | Spring Reverb | 0% to 100% | 0% |
+| 46 | `doubleMode` | Double | Off / On | Off |
+| 47 | `oversampling` | Oversampling | 1x / 2x / 4x | 1x |
+| 48 | `ampMix` | Amp mix | 0% to 100% | 100% |
+| 49 | `ampDryPhase` | Amp dry phase | Off / On | Off |
+| 50 | `cabinetMix` | Cabinet mix | 0% to 100% | 100% |
+| 51 | `cabinetDryPhase` | Cabinet dry phase | Off / On | Off |
+| 52 | `stringMicMix` | String mic level | 0% to 100% | 0% |
+| 53 | `stringMicPhase` | String mic phase | Off / On | Off |
 
 ### References and claim boundaries
 
@@ -1013,7 +1100,7 @@ the declared RPN 0 bend range.
 | String core | Karjalainen, Välimäki and Tolonen single-delay-loop waveguides | Six strings (E2–E4), each with two coupled polarisations, third-order Lagrange fractional delays, `B`-derived allpass dispersion and decay-targeted loop loss | Real-time SDL string synthesis calibrated against open and fretted Strat DI measurements; not a finite-element string solver |
 | Floating bridge & dead spots | Fender synchronized tremolo mechanics; Fleischer, *Schwingungen elektrischer Gitarren* (2001, mode shapes and nut conductances of a Stratocaster); Fleischer and Zwicker, *Dead Spots* (1996) | Shared string-tension bridge solve (`StratBridge`); three measured modes of neck and body with their shapes under every fret and string, and one broad fitted mode, solved with the strings each sample (`StratBody`) | One measured guitar's three lowest neck modes read from published plots; not a modal survey of the whole instrument, and other guitars' dead spots sit elsewhere |
 | Pickups & wiring | Zollner (*Physics of the Electric Guitar*) coil bench measurements; Down's/Hawley's Strat & Tele coil geometry | Strat 5-way and Tele 3-way coil inductance/capacitance/loss with continuous matrix-exponential pot/cable integration (`StratCircuit` / `ProtocodusDSP::circuits::StateSpaceCircuit`) | Bench-informed lumped pickup circuit plus nonlinear string flux; not a 3D magnetic finite-element model |
-| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, `0.35.2`) | 3-channel tube amplifier with selectable oversampling, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
+| Tube amp, cabs, mics & room | `ProtocodusDSP` `rigs::AmpStage` (`External/ProtocodusDSP`, `0.89.1`) | 3-channel tube amplifier with selectable oversampling, 3 speaker cabinets, 8 microphone capsules with off-axis/proximity placement and stereo room FDN | Circuit-informed real-time amp and room simulation; not a component-tolerance capture of a specific hardware unit |
 | String mic | A cylinder moving across its axis as a line of dipoles (its potential flow, derived in `StringMic.h`), with the top as a rigid plane | Every waveguide point of both planes, and 81 sections of the neck and body for each measured mode, as a retarded near- and far-field dipole with its image; checked against the exact retarded integral within 0.64 dB up to 5 kHz for the strings and 0.3 dB for the wood (`Electry.StringMic`) | The strings' and the wood's own air, 8 cm over the middle pickup; not a measured guitar's directivity |
 | Output stage | `ProtocodusDSP/Dynamics/OutputStage.h` shared look-ahead limiter | 2 ms look-ahead peak ceiling at `-0.5 dBFS` (`LimiterSettings::ceiling` at 10 V nominal full scale; `0.1x` DAW scaling in the JUCE plug-in) | Clean transient peak protection below full scale without soft-clip saturation |
 
@@ -1021,12 +1108,14 @@ the declared RPN 0 bend range.
 
 - **Telecaster specimen measurements:** The Telecaster shares its string decay
   and neck behavior with the Stratocaster; its bridge coil capacitance/sensitivity
-  and steel bridge-plate eddy losses remain estimates awaiting single-note DI
-  capture of a reference Telecaster.
-- **Two-plane partial beating:** High partials above ~2 kHz on the Strat model
-  beat slightly faster/deeper than recorded Strat direct takes because the
-  in-plane/out-of-plane split currently scales linearly across frequency rather
-  than levelling off at a neck-support resonance.
+  and steel bridge-plate eddy losses remain estimates. The available
+  [neck-pickup notes](Docs/validation/string-contact-2026-12-13.md)
+  cannot establish the bridge response.
+- **Two-plane partial beating.** The plain strings now have different
+  effective lengths for the two planes based on wire stiffness. The
+  fastest beating is closer to the recorded Strat. Its depth and rate
+  still vary by note, especially on the G. The model still predicts
+  a split proportional to frequency for each individual string.
 - **Velocity curve & artifacts:** Pick velocity exponent (`1.275`) is set by ear
   between downstroke and upstroke fitted curves pending multi-layer direct Strat
   captures; behind-nut ring and loose-hardware chatter levels are procedural estimates.
@@ -1035,9 +1124,14 @@ the declared RPN 0 bend range.
   the headstock or above 500 Hz. The broad 130 Hz mode covers the remaining
   mean low-register loss in the bearing model. Some low notes still fade
   faster than the recordings. Individual sympathetic lines and wire losses
-  need a joint fit. The vibrato block's give at the saddles, the neck's 58 Hz
-  mode and the wood's motion under the pickups are left out: by the published
-  figures each is far below the neck's effect at the output.
+  need a joint fit. The vibrato block's give at the saddles and the neck's
+  58 Hz mode are omitted. The pickups follow the three measured shapes.
+  Flex in their mounts is unknown.
+- **Fret contact.** One compliant contact at the last fret represents
+  the row under the speaking string. The gap follows the setup. The
+  stiffness estimate comes from the bass model and scales with the
+  remaining length of fretboard. Individual uneven frets and neck relief
+  are outside this approximation.
 - **Amplifier calibration:** `AmpStage` gain staging rests on nominal single-coil
   jack voltages (`0.248 V/V` scaling from jack to amp input) and matched studio
   microphone radiation rather than a side-by-side re-amp capture of a single physical combo.
@@ -1055,10 +1149,10 @@ the declared RPN 0 bend range.
   gives the microphone about 25 dB less than the same chord in open position,
   where it reads as loud as the jack. The broad 130 Hz mode, which would fill
   this in, has no measured shape and does not radiate.
-- **String mic CPU:** With it on, the engine takes about 14% of one
-  development-machine core at 1x (4% with it off), 41% at 2x and 117% at 4x,
-  above the 10% budget (U12): every point of every string is a source. It is
-  off by default, and costs nothing at Level 0.
+- **String mic CPU** with the Init patch at 48 kHz on an M1 Max averaged
+  9.7% of one core at 1×, 24.3% at 2× and 61.5% at 4×. At 96 kHz and 4×
+  it exceeds one core. Level 0 skips the microphone by default.
+  See [measurements and limitations](Docs/validation/string-contact-2026-12-13.md#string-microphone-cpu).
 - **String mic aliasing and droop:** At 44.1 and 48 kHz every rail sample is a
   point, so the high E's line also carries its 21.4 kHz grating lobe; the
   backward differences and interpolated delays droop 0.64 dB by 5 kHz.
@@ -1068,13 +1162,14 @@ the declared RPN 0 bend range.
 Clone with `--recursive` (or run `git submodule update --init`) so
 `External/ProtocodusDSP` is populated.
 
-JUICE-free C++17 DSP core, standalone unit tests, fuzz replay and tools:
+JUCE-free C++17 DSP core, unit and pick audio tests, fuzz replay and tools
 
 ```bash
 cmake -S . -B build-dsp -DCMAKE_BUILD_TYPE=Release \
   -DELECTRY_BUILD_PLUGIN=OFF -DBUILD_TESTING=ON
 cmake --build build-dsp --parallel
 ctest --test-dir build-dsp --output-on-failure -L unit
+ctest --test-dir build-dsp --output-on-failure -L audio
 ```
 
 Full JUCE plug-in (VST3, Audio Unit on macOS, CLAP, Standalone), processor tests,

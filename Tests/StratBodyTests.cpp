@@ -230,6 +230,58 @@ void testTwoStrings()
     check(worst < 1e-4, "strings sharing the wood move it as the port equations say");
 }
 
+void testPickupMounts()
+{
+    const auto saddle = StratBody::pickupPort(0.0);
+    const auto bridge = StratBody::pickupPort(0.041 / electry::StratString::scaleMetres);
+    const auto neck = StratBody::pickupPort(0.25);
+    check(saddle == StratBody::Port {}, "the pickup cannot hear common motion with the saddle");
+    check(bridge != neck && bridge != saddle && neck != saddle,
+          "neck and bridge pickups ride different parts of the measured body");
+    check(bridge.back() == 0.0f && neck.back() == 0.0f,
+          "the bearing loss has no physical pickup motion");
+
+    // Exercise both a held load and changing frets. A reused body must
+    // give a new body's answers after a reset, a load change or a rate
+    // change, even if the last chord of one run starts the next.
+    StratBody body;
+    for (double rate : {44100.0, 96000.0, 192000.0})
+    {
+        body.prepare(rate);
+        for (double fret : {0.0, 12.0, 12.0, 5.0, 0.0})
+        {
+            body.reset();
+            StratBody fresh;
+            fresh.prepare(rate);
+            const auto fretPort = StratBody::port(2, alongAt(fret));
+            const auto nut = StratBody::port(3, 1.0);
+            bool same = true;
+            double error = 0.0, peak = 0.0;
+            for (int n = 0; n < 128; ++n)
+            {
+                for (auto* wood : {&body, &fresh})
+                {
+                    wood->begin();
+                    wood->arrive(fretPort, 0.43f, n == 0 ? 1.0f : 0.0f);
+                    wood->arrive(nut, 0.29f, n == 20 ? -0.5f : 0.0f);
+                    wood->move();
+                }
+                same = same && body.velocityAt(bridge) == fresh.velocityAt(bridge)
+                    && body.velocityAt(neck) == fresh.velocityAt(neck);
+                double want = 0.0;
+                for (int k = 0; k < StratBody::shapedCount; ++k)
+                    want += (StratBody::shape(k, 0.25, 0.0) - StratBody::shape(k, 0.0, 0.0))
+                        * body.modeVelocity(k);
+                peak = std::fmax(peak, std::abs(want));
+                error = std::fmax(error, std::abs(body.velocityAt(neck) - want));
+            }
+            check(same, "a change of chord or sample rate refreshes the wood's load");
+            check(peak > 0.0 && error < 1e-6 * peak,
+                  "a mounted pickup follows the physical modes relative to the saddle");
+        }
+    }
+}
+
 void testPassive()
 {
     // Six strings throwing noise at it from every fret: what they have
@@ -279,6 +331,7 @@ int main()
     testLowRegisterDecay();
     testFrets();
     testTwoStrings();
+    testPickupMounts();
     testPassive();
     if (failures == 0)
         std::printf("StratBody: all checks passed\n");

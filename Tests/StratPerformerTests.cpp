@@ -390,15 +390,13 @@ void testReleasedChordCancelsLatePick()
         // keep the high E under the hand for its pick at 600 ms.
         check(p->stringNote(5) == (pedal ? 64 : -1), "only the pedal retains the late string");
         render(*p, 0.310);
-        // Briefly laying the palm across the chord can leave a low E
-        // tail. Detect the high string's actual drive independently.
+        // Detect the high string independently of any low E tail.
         const auto first = onsets(*p, static_cast<int>(0.020 * rate));
         check(first[5] == (pedal ? static_cast<int>(0.010 * rate) : -1),
               "only the sustained chord gets a late high E attack at 600 ms");
         const auto tail = render(*p, 0.220);
-        if (stop != Stop::damp)
-            check(pedal ? energy(tail, 0.03, 0.15) > 1.0 : energy(tail, 0.03, 0.15) < 0.01,
-                  "an unplayed string sounds only while the chord still belongs to the hand");
+        check(pedal ? energy(tail, 0.03, 0.15) > 1.0 : energy(tail, 0.03, 0.15) < 0.01,
+              "an unplayed string sounds only while the chord still belongs to the hand");
     }
     auto p = makePerformer();
     electry::StratControls c;
@@ -547,6 +545,90 @@ void testGestureBoundsAtEveryHostRate()
         }
         check(valid, "extreme valid gestures stay finite and inside their host buffers");
     }
+}
+
+// Match the fretted G, B and high E examples from the dry neck comparison.
+// Measure relative to onset so latency and the initial finger landing do
+// not change the windows. The old median was about 5.6 dB.
+void testPlainPickDecay()
+{
+    std::array<double, 4> loss {};
+    const int keys[] {57, 64, 66, 69};
+    const int strings[] {3, 4, 5, 5};
+    for (size_t i = 0; i < loss.size(); ++i)
+    {
+        auto p = makePerformer();
+        electry::StratControls c;
+        c.playerNoise = 0.30;
+        c.lookahead = true;
+        p->setControls(c);
+        p->noteOn(0, 31, 100);
+        render(*p, 0.020);
+        p->noteOff(0, 31);
+        render(*p, 0.030);
+        p->noteOn(0, keys[i], 96, strings[i]);
+        const auto y = render(*p, 1.25);
+        float peak = 0.0f;
+        for (float v : y)
+            peak = std::max(peak, std::abs(v));
+        size_t first = 0;
+        while (first < y.size() && std::abs(y[first]) < 0.08f * peak)
+            ++first;
+        check(peak > 0.001f && first < 0.10 * rate, "the plain string speaks on time");
+        if (first >= 0.10 * rate)
+            return;
+        const double t = first / rate;
+        const double early = energy(y, t + 0.021, 0.050);
+        const double body = energy(y, t + 0.505, 0.100);
+        loss[i] = 10.0 * std::log10(2.0 * early / body);
+        check(energy(y, t + 1.005, 0.100) > 0.05 * body, "the plain string retains its sustain");
+    }
+    std::sort(loss.begin(), loss.end());
+    const double median = 0.5 * (loss[1] + loss[2]);
+    std::printf("upper plain pick decay %.2f dB\n", median);
+    check(median > 7.0 && median < 10.5, "a picked plain string settles after its attack");
+}
+
+void testShortChordRelease()
+{
+    auto p = makePerformer();
+    for (int n : {42, 49, 54})
+        p->noteOn(0, n, 99);
+    const auto chord = render(*p, 0.090);
+    for (int n : {42, 49, 54})
+        p->noteOff(0, n);
+    const auto rest = render(*p, 0.100);
+    const double held = energy(chord, 0.050, 0.035);
+    check(held > 1e-10 && energy(rest, 0.060, 0.035) < 0.05 * held,
+          "a short chord leaves the rest clear before the next sixteenth");
+}
+
+// Key-up ends the mute gesture. It must not uncover the old vibration,
+// even when Damp interrupted a pending strum release.
+void testDampTap()
+{
+    for (int root : {40, 42})
+        for (double tap : {0.020, 0.033, 0.075, 0.125, 0.400})
+        {
+            auto p = makePerformer();
+            for (int n : {root, root + 7, root + 12})
+                p->noteOn(0, n, 99);
+            const auto chord = render(*p, 0.106);
+            const double ringing = energy(chord, 0.056, 0.045);
+            for (int n : {root, root + 7, root + 12})
+                p->noteOff(0, n);
+            render(*p, 0.001);
+            p->noteOn(0, StratPerformer::dampKey, 100);
+            render(*p, tap);
+            p->noteOff(0, StratPerformer::dampKey);
+            const auto tail = render(*p, 0.700 - tap);
+            const double late = energy(tail, 0.550 - tap, 0.100);
+            check(ringing > 1e-10 && late < 1e-4 * ringing,
+                  "a short Damp tap cannot bring back an open or fretted chord");
+            p->noteOn(0, root, 99);
+            check(energy(render(*p, 0.150), 0.050, 0.090) > 0.01 * ringing,
+                  "the string speaks again on the next stroke after Damp");
+        }
 }
 
 // A#1 held lays the fretting hand across the strings: a chord the pedal holds
@@ -1005,6 +1087,74 @@ void testArticulationsTogether()
     }
 }
 
+void testQueuedStrokeHand()
+{
+    // At 40 ms per string the hand is still crossing the chord when
+    // the next style is selected. Only the next stroke may use it.
+    for (bool ahead : {false, true})
+        for (bool plucked : {false, true})
+        {
+            const auto take = [&](bool change) {
+                auto p = makePerformer();
+                auto c = p->controls();
+                c.lookahead = ahead;
+                c.strumSeconds = 0.040;
+                p->setControls(c);
+                const auto latch = [&](int key) {
+                    p->noteOn(0, key, 100);
+                    p->noteOff(0, key);
+                };
+                latch(plucked ? 35 : 31);
+                for (int n : {40, 47, 52, 56, 59, 64})
+                    p->noteOn(0, n, 77);
+                render(*p, 0.020);
+                if (change)
+                    latch(plucked ? 31 : 35);
+                auto chord = render(*p, 0.30);
+                p->noteOn(0, 67, 94);
+                return std::make_pair(chord, render(*p, 0.16));
+            };
+            const auto a = take(false), b = take(true);
+            check(a.first == b.first, "all six strings keep the hand that started the sweep");
+            check(a.second != b.second, "the next stroke takes the new hand");
+        }
+}
+
+void testTabbedOctaveHarmonic()
+{
+    auto p = makePerformer();
+    p->noteOn(0, 28, 90);
+    p->noteOff(0, 28);
+    // An A is also available on the open A string. A tab calls for
+    // stopping the E at fret five and touching its octave instead.
+    p->noteOn(0, 57, 88, 0);
+    render(*p, 0.10);
+    check(p->stringNote(0) == 57 && p->stringFret(0) == 5,
+          "an artificial octave honors a playable tabbed string");
+}
+
+void testHarmonicStrum()
+{
+    const auto take = [](bool chord, double strum) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.strumSeconds = strum;
+        p->setControls(c);
+        p->noteOn(0, StratPerformer::firstArticulationKey + 4, 127);
+        p->noteOn(0, 52, 100);
+        if (chord) p->noteOn(0, 57, 100);
+        return render(*p, 0.080);
+    };
+    const auto lead = take(false, 0.04);
+    const auto spread = take(true, 0.04);
+    const auto together = take(true, 0.0);
+    const auto early = static_cast<size_t>(rate * 0.010);
+    check(std::equal(lead.begin(), lead.begin() + early, spread.begin()),
+          "the first harmonic keeps its onset when strummed");
+    check(!std::equal(lead.begin(), lead.begin() + early, together.begin()) && lead != spread,
+          "Strum spaces harmonic attacks across the strings");
+}
+
 void testHarmonics()
 {
     // Natural harmonics on the low E (12th and 7th fret), the high E (12th)
@@ -1146,6 +1296,7 @@ void testPalm()
     std::printf("palm on the low E's fundamental: %.1f, %.1f, %.1f dB/s at 0, 0.5, 1\n", light,
                 middle, heavy);
     check(light < middle && middle < heavy, "a harder palm damps more");
+    check(heavy > 48.0 && heavy < 85.0, "a fully seated heel shortens the low E without choking it");
     // Its heaviest mutes took the high E's fundamental at fret 5 down at 405
     // and 490 dB/s more than an open-handed note (quantizes to ~623 dB/s at 1x
     // 44.1 kHz and 405..490 dB/s at 2x 88.2 kHz).
@@ -1197,6 +1348,188 @@ void testPalmPickAttack()
         const double upper = 10.0 * std::log10(relativePower);
         std::printf("palm-muted MIDI %d: harmonics 5–12 %.1f dB re fundamental\n", attack.note, upper);
         check(upper < attack.ceilingDb, "the upper harmonics recede in a palm-muted pick attack");
+    }
+}
+
+// Straight sixteenths at 100 BPM with no MIDI or Player Noise variation.
+// A hand carries some motion into the next stroke without looping a bar
+// or turning timbre changes into large jumps in level.
+void testMutedRun()
+{
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.circuit.position = electry::StratCircuit::Position::bridge;
+    c.pickMetres = 0.1015;
+    c.pick = 0.60;
+    c.playerNoise = 0.0;
+    c.lookahead = false;
+    c.strumSeconds = 0.002;
+    p->setControls(c);
+    constexpr int strokes = 64;
+    const auto run = [&](bool chord, bool dead, int block) {
+        p->reset();
+        p->modWheel(dead ? 0.0 : 1.0);
+        p->noteOn(0, 31, 100);
+        p->noteOn(0, dead ? 25 : 24, 100); // reset preserves the selected articulation
+        std::array<double, strokes> colour {}, levels {};
+        std::vector<float> take;
+        for (int i = 0; i < strokes; ++i)
+        {
+            for (int note : {40, 47, 52})
+                if (chord || note == 40)
+                    p->noteOn(0, note, 106);
+            const auto x = render(*p, 0.104, block);
+            for (int note : {40, 47, 52})
+                if (chord || note == 40)
+                    p->noteOff(0, note);
+            const auto tail = render(*p, 0.046, block);
+            take.insert(take.end(), x.begin(), x.end());
+            take.insert(take.end(), tail.begin(), tail.end());
+            // First differences emphasize the edge of the attack.
+            // Normalize by the same 12 ms window to reject simple gain changes.
+            double bite = 0.0;
+            for (size_t j = 1; j < static_cast<size_t>(0.012 * rate); ++j)
+            {
+                const double change = x[j] - x[j - 1];
+                bite += change * change;
+            }
+            const double power = energy(x, 0.0, 0.103);
+            check(power > 1e-8 && std::isfinite(power), "each muted strike sounds");
+            levels[i] = 10.0 * std::log10(power + 1e-20);
+            colour[i] = 10.0 * std::log10((bite + 1e-20) / (energy(x, 0.0, 0.012) + 1e-20));
+        }
+        double mean = 0.0, variance = 0.0, neighbour = 0.0, bar = 0.0;
+        for (double v : colour)
+            mean += v / strokes;
+        for (int i = 0; i < strokes; ++i)
+        {
+            const double v = colour[i] - mean;
+            variance += v * v;
+            if (i > 0)
+                neighbour += v * (colour[i - 1] - mean);
+            if (i >= 16)
+                bar += std::abs(colour[i] - colour[i - 16]);
+        }
+        const auto bounds = std::minmax_element(levels.begin(), levels.end());
+        const double range = *bounds.second - *bounds.first;
+        const double sd = std::sqrt(variance / strokes);
+        const double memory = neighbour / (variance + 1e-20);
+        std::printf("Muted run chord %d dead %d: attack SD %.2f dB, adjacent %.2f, bar %.2f, range %.2f dB\n",
+                    chord, dead, sd, memory, bar / (strokes - 16), range);
+        check(sd > 0.55 && sd < 4.0 && range < 14.0, "muted tone changes with controlled dynamics");
+        check(memory > 0.10 && memory < 0.95, "the next muted stroke carries some of the previous gesture");
+        check(bar / (strokes - 16) > 0.4, "identical MIDI bars do not repeat the same pick pattern");
+        return take;
+    };
+    const auto first = run(true, false, 64);
+    run(false, false, 64);
+    run(true, true, 64);
+    check(first == run(true, false, 317), "a reset reproduces the muted run across block boundaries");
+}
+
+// A picked winding still moves under the heel after the pick lets go.
+// Check the middle of the stroke separately from the edge and the rest.
+// Fast repeated E5s must separate at the speaker, even in Double with
+// the amp nearly dimed. Compare equal-length windows before the next
+// pick, with the same note length and velocity at each pressure.
+void testDistortedPalmMutes()
+{
+    namespace rigs = protocodus::dsp::rigs;
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.circuit.position = electry::StratCircuit::Position::bridge;
+    c.pickMetres = 0.1116;
+    c.pick = 0.49;
+    c.strumSeconds = 0.00184;
+    c.releaseNoise = 0.14;
+    c.articulationTiming = 0.35;
+    c.amp.on = c.amp.cabinetOn = c.doubleMode = true;
+    c.amp.amp = rigs::Amp::CaliforniaLead;
+    c.amp.cabinet = rigs::Cabinet::Modern412;
+    c.amp.controls = {2, 0.904, 0.94, 0.012, 0.545, 0.885, 0.69, 0.5};
+    c.amp.inputEq = {0.325, 0.89};
+    c.amp.cabEq = {0.856, 1.0};
+    c.amp.room = 0.265;
+    p->setControls(c);
+    const auto gap = [&](int wheel) {
+        p->reset();
+        p->modWheel(wheel / 127.0);
+        p->noteOn(0, 31, 108);
+        p->noteOff(0, 31);
+        render(*p, 0.15);
+        std::array<double, 9> drops {};
+        for (auto& drop : drops)
+        {
+            for (int key : {40, 47, 52})
+                p->noteOn(0, key, 106);
+            const auto body = render(*p, 0.104, 64);
+            for (int key : {40, 47, 52})
+                p->noteOff(0, key);
+            const auto rest = render(*p, 0.046, 64);
+            const double attack = energy(body, 0.014, 0.015);
+            const double tail = energy(rest, 0.030, 0.015);
+            check(attack > 1e-5 && std::isfinite(tail), "a distorted mute keeps its attack");
+            drop = 10.0 * std::log10(attack / (tail + 1e-20));
+        }
+        std::sort(drops.begin(), drops.end());
+        return drops[drops.size() / 2];
+    };
+    const double loose = gap(85), firm = gap(115), full = gap(127);
+    std::printf("Distorted E5 decay at CC1 85, 115, 127: %.1f, %.1f, %.1f dB\n", loose, firm, full);
+    check(full > 6.0 && full < 20.0, "a tight chug leaves room for the next pick");
+    check(full > firm + 1.0 && firm > loose + 1.0, "palm pressure controls separation through distortion");
+}
+
+void testPalmContact()
+{
+    const auto stroke = [](int velocity, double pressure, bool fingers, int factor, int block) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.circuit.position = electry::StratCircuit::Position::bridge;
+        c.pickMetres = 0.110;
+        c.pick = 0.58;
+        c.oversampling = factor;
+        p->setControls(c);
+        p->modWheel(pressure);
+        if (fingers)
+            p->noteOn(0, 35, 100);
+        p->noteOn(0, 40, velocity);
+        auto y = render(*p, 0.125, block);
+        p->noteOff(0, 40);
+        const auto rest = render(*p, 0.170, block);
+        y.insert(y.end(), rest.begin(), rest.end());
+        return y;
+    };
+    const auto band = [](const std::vector<float>& y, double t, int low, int high) {
+        double power = 0.0;
+        for (int freq = low; freq <= high; freq += 50)
+            power += std::pow(10.0, level(y, t, 0.030, freq) / 10.0);
+        return 10.0 * std::log10(power + 1e-30);
+    };
+    double baseline = 0.0;
+    for (int factor : {1, 2, 4})
+    {
+        const auto hard = stroke(112, 0.95, false, factor, 64);
+        const auto soft = stroke(60, 0.95, false, factor, 64);
+        const auto finger = stroke(112, 0.95, true, factor, 64);
+        const auto light = stroke(112, 0.35, false, factor, 64);
+        const double rub = band(hard, 0.035, 2400, 5900);
+        const double body = band(hard, 0.035, 50, 500);
+        const double quiet = band(soft, 0.035, 2400, 5900);
+        const double skin = band(finger, 0.035, 2400, 5900);
+        const double tail = band(hard, 0.230, 2400, 5900);
+        const double drop = band(light, 0.090, 50, 500) - band(hard, 0.090, 50, 500);
+        std::printf("Palm %dx body %.1f hard %.1f rel %.1f vs soft %.1f vs finger %.1f tail %.1f drop %.1f\n",
+                    factor, body, rub, rub - body, rub - quiet, rub - skin, tail - rub, drop);
+        check(rub - body > -28.0 && rub - body < -12.0, "an accent has texture below the pitched body");
+        check(rub - quiet > 15.0 && rub - skin > 18.0, "velocity and plectrum control the scrape");
+        check(tail < rub - 50.0, "the rough contact cannot leave a sustained noise floor");
+        check(drop > 3.0, "firm contact shortens the low string more than a light palm");
+        if (factor == 1)
+            baseline = rub - body;
+        else
+            check(std::abs(rub - body - baseline) < 2.0, "palm texture tracks physical time across rail rates");
+        check(hard == stroke(112, 0.95, false, factor, 317), "palm contact is independent of host block boundaries");
     }
 }
 
@@ -2262,6 +2595,56 @@ void testTeleWheel()
           "below centre the Tele's wheel dives the whammy bridge");
 }
 
+// A floating bridge uses the same plate and six independent string
+// tensions on either pickup layout, including across mode and rate changes.
+void testFloatingWheel()
+{
+    auto p = std::make_unique<StratPerformer>();
+    p->prepare(rate, StratEngine::TeleBridge::floating);
+    auto c = p->controls();
+    c.doubleMode = true;
+    p->setControls(c);
+    p->noteOn(0, 60, 90, 2);
+    p->noteOn(0, 67, 90, 4);
+    render(*p, .120);
+    const auto& bridge = p->engine().bridge();
+    p->pitchBend(0, 1.0);
+    render(*p, .180);
+    const double up = bridge.angle();
+    check(up < 0 && bridge.tensionRatio(0) > 1, "Whammy lifts the bridge pitch");
+    c.circuit.guitar = electry::StratCircuit::Guitar::tele;
+    p->setControls(c);
+    render(*p, .120);
+    check(bridge.angle() == up, "changing coils preserves the held arm");
+    for (int os : {1, 2, 4})
+    {
+        c.oversampling = os;
+        p->setControls(c);
+        render(*p, .120);
+        check(bridge.angle() == up, "T-style pull-up survives oversampling changes");
+        c.fingerBendWheel = true;
+        p->setControls(c);
+        render(*p, .220);
+        check(bridge.angle() == 0.0 && bridge.bendRatio(2) == 1.0 &&
+              std::abs(1200.0 * std::log2(bridge.bendRatio(4)) - 200) < .1,
+              "Combined transfers a held pull to the last fretted string");
+        p->pitchBend(0, -.5);
+        render(*p, .200);
+        const double dive = bridge.angle();
+        c.fingerBendWheel = false;
+        p->setControls(c);
+        render(*p, .100);
+        check(dive > 0 && bridge.angle() == dive, "both lower halves make the same dive");
+        p->pitchBend(0, 1.0);
+        render(*p, .180);
+        check(bridge.angle() == up && bridge.bendRatio(4) == 1.0,
+              "Whammy moves the T-style bridge both ways without finger pull");
+    }
+    p->pitchBend(0, 0.0);
+    render(*p, .200);
+    check(bridge.angle() == 0.0, "return to centre restores neutral plate angle");
+}
+
 void testPlayerNoise()
 {
     const auto setup = [](double noise) {
@@ -3236,7 +3619,7 @@ void testPerformerStateFixes()
         p->noteOn(0, 40, 77);
         p->noteOn(0, 47, 77);
         p->noteOn(0, 52, 77);
-        render(*p, 0.1);
+        render(*p, 0.3);
         p->noteOff(0, 40);
         p->noteOff(0, 47);
         p->noteOff(0, 52);
@@ -4119,6 +4502,31 @@ void testDoubleJoinsGesture()
     }
 }
 
+void testDoubleKeyswitchTiming()
+{
+    // Selecting Normal again between notes must not spend a timing draw
+    // or hold either player behind a redundant keyswitch release.
+    for (bool lookahead : {false, true})
+    {
+        const auto take = [lookahead](bool key) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.lookahead = lookahead;
+            c.doubleMode = c.amp.doubleMode = true;
+            p->setControls(c);
+            if (key) p->noteOn(0, StratPerformer::firstArticulationKey, 127);
+            float l[8] {}, r[8] {};
+            p->render(l, r, 8);
+            if (key) p->noteOff(0, StratPerformer::firstArticulationKey);
+            p->noteOn(0, 48, 108);
+            std::vector<float> audio(2 * 6400);
+            p->render(audio.data(), audio.data() + 6400, 6400);
+            return audio;
+        };
+        check(take(true) == take(false), "Double timing depends on played notes, independent of keyswitches");
+    }
+}
+
 void testDoubleMode()
 {
     // Single mode bypassed jack is bit-exact mono.
@@ -4166,6 +4574,55 @@ void testDoubleMode()
 // which keeps its own level (owner, 2026-12-11): the mic and its inverse
 // average back to the rig alone, bit for bit within float rounding. In
 // Double each guitar's microphone sounds on its own side.
+void testStringMicSends()
+{
+    for (bool twin : {false, true})
+    {
+        const auto take = [&](bool amp, bool cab, double toAmp, double toCab, double room) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.doubleMode = twin;
+            c.amp.on = amp;
+            c.amp.cabinetOn = cab;
+            c.amp.mixer = {true, 0.0, 1.0, 1.0, true};
+            c.outputDecibels = -24.0;
+            c.micLevel = 0.0;
+            c.micAmp = toAmp;
+            c.micCab = toCab;
+            c.micRoom = room;
+            p->setControls(c);
+            p->reset();
+            p->noteOn(0, 48, 100);
+            std::vector<float> v(24000);
+            p->render(v.data(), v.data() + 12000, 12000);
+            return v;
+        };
+        const auto silent = take(false, false, 1, 1, 0);
+        const auto room = take(false, false, 0, 0, 1);
+        const auto direct = take(true, false, 0, 0, 0);
+        const auto head = take(true, false, 1, 0, 0);
+        const auto plain = take(true, true, 0, 0, 0);
+        const auto driven = take(true, true, 0, 1, 0);
+        const auto clean = take(false, true, 0, 0, 0);
+        const auto speaker = take(false, true, 0, 1, 0);
+        for (size_t start : {0u, 12000u})
+        {
+            double acoustic = 0.0, ampDiff = 0.0, cabDiff = 0.0, cleanDiff = 0.0;
+            for (size_t i = start; i < start + 12000; ++i)
+            {
+                check(silent[i] == 0.0f, "bypassed mic sends stay silent");
+                acoustic += std::abs(room[i]);
+                ampDiff += std::abs(head[i] - direct[i]);
+                cabDiff += std::abs(driven[i] - plain[i]);
+                cleanDiff += std::abs(speaker[i] - clean[i]);
+            }
+            check(acoustic > 0.01, "mic room works alone");
+            check(ampDiff > 0.01, "mic can drive the amp alone");
+            check(cabDiff > 0.01 && cleanDiff > 0.01, "cabinet send works with and without the amp");
+        }
+    }
+}
+
 void testStringMicAdds()
 {
     for (const bool twin : {false, true})
@@ -4330,6 +4787,7 @@ int main()
 {
     testFingerWheel();
     testTeleWheel();
+    testFloatingWheel();
     testChordShapes();
     testStrums();
     testPickTiming();
@@ -4339,6 +4797,9 @@ int main()
     testFirstUpstrokePickPosition();
     testGestureBoundsAtEveryHostRate();
     testFingerKey();
+    testPlainPickDecay();
+    testShortChordRelease();
+    testDampTap();
     testDampAll();
     testReleaseAndPedal();
     testStrumHoldsTheShape();
@@ -4355,10 +4816,16 @@ int main()
     testPlayableKeys();
     testMasterTune();
     testGestureKeys();
+    testTabbedOctaveHarmonic();
+    testQueuedStrokeHand();
+    testHarmonicStrum();
     testHarmonics();
     testPinch();
     testPalm();
     testPalmPickAttack();
+    testPalmContact();
+    testMutedRun();
+    testDistortedPalmMutes();
     testWheelAndPressure();
     testDeadNotes();
     testArmAndBends();
@@ -4393,8 +4860,10 @@ int main()
     testArticulationTiming();
     testSpringReverbAndSingleMonoMic();
     testDoubleJoinsGesture();
+    testDoubleKeyswitchTiming();
     testDoubleMode();
     testStringMicAdds();
+    testStringMicSends();
     testStringMicFollowsAmpDelay();
     testDoubleLateGuitar();
     if (failures == 0)

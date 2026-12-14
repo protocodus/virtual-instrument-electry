@@ -48,6 +48,9 @@ jobs:
           cmake --build build-dsp --parallel
           ctest --test-dir build-dsp --output-on-failure --no-tests=error -L unit
 
+      - name: Compare bridge attacks at 1x and 4x
+        run: ctest --test-dir build-dsp --output-on-failure --no-tests=error -L audio -R '^Electry\.PickAudio$'
+
       - name: Validate C++17 embedded instrument
         run: |
           cmake -S . -B build-embedded -G Ninja \

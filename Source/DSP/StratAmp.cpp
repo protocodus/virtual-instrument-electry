@@ -33,7 +33,7 @@ bool AmpSettings::operator==(const AmpSettings& o) const noexcept
         && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]) && room == o.room
         && spring == o.spring && oversampling == o.oversampling && doubleMode == o.doubleMode
         && ampBlend == o.ampBlend && cabBlend == o.cabBlend && ampDryInvert == o.ampDryInvert
-        && cabDryInvert == o.cabDryInvert;
+        && cabDryInvert == o.cabDryInvert && mixer == o.mixer && inputEq == o.inputEq && cabEq == o.cabEq;
 }
 
 StratAmp::StratAmp(bool allocateStage)
@@ -81,6 +81,9 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     if (!stage)
         return;
     rigs::AmpStageSettings next;
+    next.mixer = s.mixer;
+    next.inputEq = s.inputEq;
+    next.cabEq = s.cabEq;
     next.on = s.on;
     next.cabinetOn = s.cabinetOn;
     next.amp = (s.amp == rigs::Amp::BritishCrunch || s.amp == rigs::Amp::CaliforniaLead)
@@ -102,6 +105,9 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     next.cabDryInvert = s.cabDryInvert;
     stage->SetSettings(next);
     const rigs::AmpStageSettings& sanitized = stage->Settings();
+    current.mixer = sanitized.mixer;
+    current.inputEq = sanitized.inputEq;
+    current.cabEq = sanitized.cabEq;
     current.on = sanitized.on;
     current.cabinetOn = sanitized.cabinetOn;
     current.amp = sanitized.amp;
@@ -116,16 +122,19 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     current.cabBlend = sanitized.cabBlend;
 }
 
-void StratAmp::process(const float* jack, float* left, float* right, int samples) noexcept
+void StratAmp::process(const float* jack, float* left, float* right, int samples, Sends sends,
+                     protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
     if (stage)
-        stage->Process(jack, left, right, samples);
+        stage->Process(jack, left, right, samples, sends, taps);
 }
 
-void StratAmp::processDual(const float* jackL, const float* jackR, float* left, float* right, int samples) noexcept
+void StratAmp::processDual(const float* jackL, const float* jackR, float* left, float* right, int samples,
+                           Sends sendL, Sends sendR,
+                     protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
     if (stage)
-        stage->ProcessDual(jackL, jackR, left, right, samples);
+        stage->ProcessDual(jackL, jackR, left, right, samples, sendL, sendR, taps);
 }
 
 } // namespace electry

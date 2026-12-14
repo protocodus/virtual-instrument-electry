@@ -20,6 +20,13 @@ constexpr double pi = math::kPi;
 // Young's modulus of the strings' steel.
 constexpr double steelModulus = 207e9;
 
+// Extra contact loss while a fretted plain string settles after a pick. A linear taper of
+// 1.1/s to zero in 600 ms adds about 2.4 dB from 50 to 560 ms. The four
+// upper-string EGFxSet neck examples lost about 3 dB more than our dry
+// notes there. Leave the measured long decay and wound strings alone.
+constexpr double pickLossSeconds = 0.60;
+constexpr double pickLossPerSecond = 1.10;
+
 // Fender's standard 10-46 set (.010 .013 .017 .026w .036w .046w, nickel-
 // plated steel, the gauges of D'Addario EXL110). Masses are D'Addario's
 // published unit weights (PL010 .00002215, PL013 .00003744, PL017 .00006402,
@@ -81,6 +88,9 @@ constexpr StratString::Construction strings[StratString::stringCount] = {
 constexpr double ridgeDepth = 0.014;
 constexpr double ridgeSpeed = 0.1;
 constexpr float roughness = 0.018f;
+constexpr double pickClockRate = 48000.0;
+constexpr double palmTextureRate = 24000.0;
+constexpr double palmContactSeconds = 0.090;
 // A pressing finger meets its fret at this share of the speed a rigid
 // quarter-cosine stroke would: fitted in StratPerformer so the ticks sit at
 // the recordings' level.
@@ -198,6 +208,10 @@ double StratString::lossPhaseDelay(double omega, double s, double c,
     return filters::WaveguideLossDelay(omega, s, c, zero, pole);
 }
 
+StratString::Tap StratString::tapAt(double position) noexcept
+{
+    return Tap::Lagrange3(position);
+}
 StratString::LoopTap StratString::pickupTapAt(double position, double halfApertureSamples,
                                               double maxPosition) noexcept
 {
@@ -214,11 +228,17 @@ StratString::LoopTap StratString::pickupTapAt(double position, double halfApertu
     const double roomLow = pos - 1.0;
     const double roomHigh = maxPosition - pos;
     const double maxDelta = roomLow < roomHigh ? roomLow : roomHigh;
-    double delta = halfApertureSamples < 1.99 ? halfApertureSamples : 1.99;
-    if (delta > maxDelta)
-        delta = maxDelta;
-    if (delta < 0.0)
-        delta = 0.0;
+    const double delta = math::Min(halfApertureSamples, maxDelta);
+    if (delta > 1.99)
+    {
+        // At high string clocks the old two-sample cap narrowed the
+        // field as the rate rose, especially on the wound low E.
+        out.wide = true;
+        out.center = tapAt(pos);
+        out.near = tapAt(pos - delta);
+        out.far = tapAt(pos + delta);
+        return out;
+    }
 
     if (delta < 1.0e-6)
     {
@@ -253,6 +273,16 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     rampSamples = updateSamples < 1 ? 1 : updateSamples;
     stringIdx = stringIndex;
     spec = &construction(stringIndex);
+    // The two directions need not be held equally tightly at the
+    // ends. A plain wire bends into a support over sqrt(EI/T), or
+    // L sqrt(B)/pi. Keep the same fraction of that length as on the
+    // plain G. At nominal tension the B and high E then lose 0.40 and
+    // 0.23 mm. This slows their upper beats without turning down the
+    // sideways swing. A winding contacts the support through its wrap,
+    // so keep the measured common value there. See the 3.8.0 checks.
+    constexpr int plainG = 3;
+    shorteningMetres = inPlaneShortening
+        * (spec->wound ? 1.0 : math::Sqrt(spec->stiffness / strings[plainG].stiffness));
     const double openTension = spec->kilogramsPerMetre * math::Pow(2.0 * scaleMetres * spec->openHz, 2.0);
     stretchStiffness = 2.0 * scaleMetres * math::Sqrt(steelModulus * openTension * spec->stiffness / pi);
 
@@ -268,9 +298,9 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     rubOsc.Prepare(sampleRate);
     rubLp1.Set(2000.0, sampleRate);
     rubLp2.Set(2000.0, sampleRate);
-    pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 3800.0 / sampleRate));
-    pickTopCap.Set(9000.0, sampleRate);
-    pickNoiseGain = static_cast<float>(math::Sqrt(sampleRate / 48000.0));
+    pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 3800.0 / pickClockRate));
+    pickTopCap.Set(9000.0, pickClockRate);
+    palm.texture = filters::Design(filters::Shape::BandPass, 1650.0, 0.88, 0.0, palmTextureRate);
 
     tuned = false;
     openDispersionHz = -1.0;
@@ -282,6 +312,11 @@ void StratString::settle() noexcept
 {
     bridge.Reset();
     fretFilter.Reset();
+    palm.remaining = 0;
+    crown.displacement = 0.0;
+    pickLossRemaining = 0.0;
+    pickLossGain = 1.0f;
+    pickLossCountdown = 0;
     for (Plane* plane : {&poles, &top})
     {
         plane->right.fill(0.0f);
@@ -338,8 +373,9 @@ void StratString::reset() noexcept
     openJoinFadeLength = 0;
     openJoinDrainRemaining = 0;
     openJoinTension = 1.0;
-    for (Damper& d : dampers)
-        d.SetTarget(0.0f, 0);
+    // A mute is a gesture, unlike the held fret and bend. Clear
+    // its geometry too, or the next tap placement restores its load.
+    dampers = {};
     fingerActive = false;
     rubSpeed = rubTarget = rubStep = rubNewtons = 0.0f;
     rubRemaining = 0;
@@ -347,6 +383,8 @@ void StratString::reset() noexcept
     rubLp1.Reset();
     rubLp2.Reset();
     pressPosition = pressLength = 0;
+    if (tuned && damperDelay != 0.0)
+        updateDamperTuning();
 }
 
 void StratString::setFingerEnd(double kilogramsPerSecond) noexcept
@@ -362,6 +400,7 @@ void StratString::setFingerEnd(double kilogramsPerSecond) noexcept
         openJoinFadeRemaining = 0;
         openJoinDrainRemaining = 0;
         lifted = true;
+        crown.displacement = 0.0;
         fingerEnd = static_cast<float>((kilogramsPerSecond - z) / (kilogramsPerSecond + z));
         // Ramp off the rigid fret/neck termination over ~2.5 ms so releasing a
         // fretted note does not inject a 1-sample reflection step click.
@@ -436,7 +475,10 @@ void StratString::designLoss(double share) noexcept
 void StratString::designDispersion(double stiffnessNow, double f0) noexcept
 {
     designedStiffness = stiffnessNow;
-    allpassCoefficient = filters::FitWaveguideDispersion<-950>(
+    // At 384 kHz the low E needs about 90 samples of DC delay in
+    // each section. The old -0.95 bound capped it at 39 and flattened
+    // the upper partials on an oversampled string.
+    allpassCoefficient = filters::FitWaveguideDispersion<-995>(
         sampleRate, f0, stiffnessNow, loss, dispersionSections);
 }
 
@@ -517,7 +559,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     const double waveSpeed = 2.0 * intonedOpen * openNow;
     samplesPerMetre = sampleRate / waveSpeed;
     characteristicImpedance = spec->kilogramsPerMetre * waveSpeed;
-    topShortfall = 2.0 * inPlaneShortening * samplesPerMetre;
+    topShortfall = 2.0 * shorteningMetres * samplesPerMetre;
 
     // A string swinging with energy E is stretched along its speaking length
     // L, on average by E / T of slope squared, so its tension rises by
@@ -673,8 +715,9 @@ void StratString::setTaps(const std::array<double, tapCount>& metresFromBridge) 
         taps[static_cast<size_t>(k)] = pickupTapAt(
             positionSamples(tapMetres[static_cast<size_t>(k)]),
             halfApertureSamples, maxPos);
-    pick = Tap::Lagrange3(clamp(positionSamples(pickMetres), 1.0, maxPos));
-    fingerTap = Tap::Lagrange3(clamp(positionSamples(fingerMetres), 1.0, maxPos));
+    pick = tapAt(clamp(positionSamples(pickMetres), 1.0, maxPos));
+    fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, maxPos));
+    setFretObstacle(crown.metres, crown.clearance);
     updatePickOverlaps();
 }
 
@@ -696,16 +739,91 @@ void StratString::updatePickOverlaps() noexcept
     for (int k = 0; k < tapCount; ++k)
     {
         const LoopTap& tap = taps[static_cast<size_t>(k)];
-        const int offset = tap.base - pick.base;
-        double sum = 0.0;
-        for (int i = 0; i < 8; ++i)
-        {
-            const int j = i + offset;
-            if (j >= 0 && j < 4)
-                sum += static_cast<double>(tap.weight[i]) * pick.weight[j];
-        }
+        const auto overlap = [&](const auto& t) {
+            double sum = 0.0;
+            int j = t.base - pick.base;
+            for (float weight : t.weight)
+            {
+                if (j >= 0 && j < 4)
+                    sum += static_cast<double>(weight) * pick.weight[j];
+                ++j;
+            }
+            return sum;
+        };
+        const double sum = tap.wide
+            ? 0.5 * overlap(tap.center) + 0.25 * (overlap(tap.near) + overlap(tap.far))
+            : overlap(tap);
         coilPickOverlap[static_cast<size_t>(k)] = static_cast<float>(sum);
     }
+}
+
+void StratString::setFretObstacle(double metresFromBridge, double clearanceMetres) noexcept
+{
+    crown.metres = metresFromBridge;
+    crown.clearance = clearanceMetres;
+    const double where = positionSamples(metresFromBridge);
+    const double end = positionSamples(fretMetres(fret));
+    const double last = lastUsablePosition();
+    if (!(clearanceMetres > 0.0 && where >= 1.0 && where < end && last >= 1.0))
+    {
+        crown.position = 0;
+        crown.displacement = 0.0;
+        return;
+    }
+    // The end filters use part of the speaking length. In the last
+    // few frets interpolate between the final readable point and the
+    // stopped end. The same lever on the returning force preserves
+    // work and lets contact vanish continuously at the final fret.
+    const double x = math::Min(where, last);
+    const double lever = where > x ? (end - where) / (end - x) : 1.0;
+    crown.position = math::FloorToInt(x);
+    crown.b = lever * (x - crown.position);
+    crown.a = lever - crown.b;
+    crown.lineShare = lever * x / end;
+    crown.dt = 1.0 / sampleRate;
+    // The row stands for several compliant contacts in
+    // parallel. Its effective stiffness follows the remaining
+    // length of fretboard that can still touch the speaking string.
+    const double board = positionSamples(intonedOpen) - where;
+    const double share = board > 0.0 ? math::Min((end - where) / board, 1.0) : 1.0;
+    crown.stiffness = share / (0.003 * 0.001);
+}
+
+void StratString::meetCrown(float fretMotion) noexcept
+{
+    // Observe the normal velocity between rail points. A pressing
+    // finger moves the string's rest line by x/L of its own motion.
+    const int i = write - crown.position;
+    const int j = write + leftOffset + crown.position;
+    float& r0 = poles.right[static_cast<size_t>(i & railMask)];
+    float& l0 = poles.left[static_cast<size_t>(j & railMask)];
+    float& r1 = poles.right[static_cast<size_t>((i - 1) & railMask)];
+    float& l1 = poles.left[static_cast<size_t>((j + 1) & railMask)];
+    const double a = crown.a, b = crown.b;
+    const double velocity = a * (r0 + l0) + b * (r1 + l1) - crown.lineShare * fretMotion;
+    crown.displacement = blockCoefficient * crown.displacement + crown.dt * velocity;
+    const double free = crown.displacement - crown.clearance;
+    if (free <= 0.0)
+        return;
+
+    // The row meets the string progressively. Use Basstra's estimated
+    // open-string relaxation time of 3 ms at 1 mm. For impedance Z,
+    // F/(2Z) = k p^2 for penetration p. Scattering the force back into
+    // the same two points that observed v gives mobility a^2 + b^2.
+    // Implicit contact solves p + dt (a^2 + b^2) k p^2 = free. The
+    // end-of-step force bounds the change in the convex spring energy,
+    // so the fixed crown cannot supply energy even at a grazing touch.
+    const double k = crown.stiffness;
+    const double g = crown.dt * (a * a + b * b) * k;
+    const double depth = free / (0.5 + math::Sqrt(0.25 + g * free));
+    crown.displacement = crown.clearance + depth;
+    const double dv = -k * depth * depth;
+    const float near = static_cast<float>(a * dv);
+    const float far = static_cast<float>(b * dv);
+    r0 += near;
+    l0 += near;
+    r1 += far;
+    l1 += far;
 }
 
 void StratString::setDamper(int damper, double metresFromBridge, double kilogramsPerSecond,
@@ -731,13 +849,18 @@ void StratString::setDamper(int damper, double metresFromBridge, double kilogram
         placeDampers();
         d.absorption = d.targetAbsorption;
     }
-    if (damper == 0 && tuned)
-        updateDamperTuning();
+    if (damper == 0)
+    {
+        if (d.resistance == 0.0)
+            palm.remaining = 0;
+        if (tuned)
+            updateDamperTuning();
+    }
 }
 
 double StratString::damperPhaseDelay(double omega) const noexcept
 {
-    return dampers[0].PhaseDelay(omega, dampers[0].absorption);
+    return dampers[0].PhaseDelay(omega, dampers[0].targetAbsorption);
 }
 
 void StratString::updateDamperTuning() noexcept
@@ -790,7 +913,7 @@ void StratString::placeDampers(double lastUsable) noexcept
                                      fundamental, sampleRate);
         d.targetAbsorption = target;
         if (d.absorptionRamp == 0)
-            d.absorption = target;
+            d.absorption = d.targetAbsorption;
     }
 }
 
@@ -828,6 +951,7 @@ void StratString::bakePickArrest() noexcept
     }
     fretFilter.Scale(g);
     bridge.ScaleHistory(g);
+    crown.displacement *= g;
     for (float& x : injected)
         x *= g;
     blockedForce *= static_cast<double>(g);
@@ -849,7 +973,7 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
                         bool opposedPlanes, double heldShare,
                         double contactStiffnessNewtonsPerMetre,
                         double wrapScrapeScale, double strokeSeed,
-                        double pickTransient, double pickJitter) noexcept
+                        double pickTransient, double pickJitter, double pickRoll) noexcept
 {
     if (!tuned || spec == nullptr
         || !validStroke(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
@@ -868,6 +992,9 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     pickHpX1 = 0.0f;
     pickHpY1 = 0.0f;
     pickHpY2 = 0.0f;
+    pickTopCap.Reset();
+    pickNoise.fill(0.0);
+    pickNoiseTick = 0.0;
     const auto mixSeed = [](std::uint32_t st) noexcept {
         st ^= st >> 16;
         st *= 0x85EBCA6Bu;
@@ -903,6 +1030,34 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         pickScrapeJitter = 1.0;
         pickClickJitter = 1.0;
     }
+    palm.remaining = 0;
+    if (spec->wound && dampers[0].resistance > 0.0 && dampers[0].width > 0.0
+        && forceNewtons != 0.0 && strokeMetresPerSecond > 0.0
+        && pickTransientDepth > 0.0 && activeWrapScrape > 0.0)
+    {
+        palm.seed = pickStrokeNoiseState != 0u ? pickStrokeNoiseState : pickBaseNoiseState;
+        // With more edge the string slips faster. The surface passes
+        // under the heel sooner and excites a brighter, shorter rub.
+        const double roll = sanitizeClamped(pickRoll, -1.0, 1.0, 0.0);
+        const double speed = 1.0 + 0.32 * roll;
+        palm.step = static_cast<float>(palmTextureRate * speed / sampleRate);
+        if (roll != 0.0 && pickStrokeNoiseState == 0u)
+            palm.seed = mixSeed(palm.seed ^ static_cast<std::uint32_t>((1.0 + roll) * 1.0e8));
+        palm.previous = palm.current = palm.phase = 0.0f;
+        palm.texture.Clear();
+        // The pick gauge and stroke speed control how much the moving
+        // winding disturbs the heel. Pressure already sets the mean load.
+        // Below the slip threshold most of the winding stays seated. The
+        // threshold spans a soft stroke through a firm accent, in newtons.
+        const double load = clamp(math::Abs(forceNewtons) - 1.40, 0.0, 1.0);
+        const double slip = 0.04 + 0.96 * load * load * (3.0 - 2.0 * load);
+        // The winding slips less as the heel bears down. Scale the
+        // contact variation only, leaving the pick edge intact.
+        palm.depth = static_cast<float>(slip * clamp(
+            0.49 * pickTransientDepth + 0.13 * strokeMetresPerSecond, 0.0, 1.0)
+            / (1.0 + 0.105 * dampers[0].resistance));
+        palm.remaining = static_cast<int>(sampleRate * palmContactSeconds / speed);
+    }
     // A release or a contact still running completes first; re-centre the
     // reference on forceEnd so heldShare offsets do not accumulate across
     // strokes while keeping (force - forceHeld) continuous.
@@ -913,11 +1068,19 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     // The stretch is measured on a grid counted from the latest pluck, so a
     // string played again after silence sounds as a new one does.
     bridge.Remeasure();
+    pickLossCountdown = 0;
+    pickLossRemaining = fret > 0.0 && !spec->wound && strokeMetresPerSecond > 0.0
+        && forceNewtons != 0.0 && activeWrapScrape > 0.0 ? pickLossSeconds : 0.0;
     pickArrestLength = pickArrestRemaining = 0;
     arrestGain = 1.0f;
     stickRemaining = 0;
     pickMetres = metresFromBridge;
-    pick = Tap::Lagrange3(clamp(positionSamples(pickMetres), 1.0, lastUsablePosition()));
+    if (crown.position != 0)
+    {
+        const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
+        crown.displacement += restingDeflection(held, crown.metres);
+    }
+    pick = tapAt(clamp(positionSamples(pickMetres), 1.0, lastUsablePosition()));
     updatePickOverlaps();
     if (strokeMetresPerSecond > 0.0 && forceNewtons != 0.0)
     {
@@ -969,8 +1132,54 @@ void StratString::startRelease(double from, double to, double seconds) noexcept
     forceEnd = to;
     const double samples = seconds * sampleRate;
     releaseLength = samples > 1.0 ? static_cast<int>(math::Ceil(samples)) : 1;
-    releaseRate = samples > 1.0 ? 1.0 / samples : 1.0;
+    // A slip part way through a sample can also finish within it.
+    releaseRate = 1.0 / math::Max(samples, 1e-12);
     releasePosition = 0;
+    releaseLead = 0.0;
+    if (stickRelease <= 0.0 || activeWrapScrape <= 0.0)
+        return;
+
+    // The bevel sweeps a little farther under a braced hand. Use the
+    // duration of the stroke, independent of how many samples it spans.
+    const bool wound = spec->wrapMetres > 0.0;
+    const double stretch = wound ? clamp(seconds / pickScrapeRefSeconds, 1.0, 3.5) : 1.0;
+    edgeGain = math::Sqrt(stretch);
+    clickEnd = clamp(0.50 * pickClickJitter / stretch, 0.15, 0.70);
+    clickGain = clamp(0.5 * samples * clickEnd - 0.5, 0.0, 1.0);
+    scrapeCycles = (wound ? pickBevelMetres * stretch / spec->wrapMetres : 3.0) * pickScrapeJitter;
+}
+
+double StratString::noiseAtSlip(double ageSamples) noexcept
+{
+    // One texture per pick stroke, even if the rails run at 2x or
+    // 4x. Window and filter at the calibrated 48 kHz, then read the
+    // four samples around the actual time since the tip slipped.
+    const double tick = ageSamples * (pickClockRate / sampleRate);
+    const double at = math::Floor(tick);
+    while (pickNoiseTick < at + 2.0)
+    {
+        const auto nextWhite = [](std::uint32_t& st) noexcept {
+            st ^= st << 13;
+            st ^= st >> 17;
+            st ^= st << 5;
+            return static_cast<float>(static_cast<std::int32_t>(st))
+                * (1.0f / 2147483648.0f);
+        };
+        float white = nextWhite(pickBaseNoiseState);
+        if (pickNoiseBlend > 0.0f && pickStrokeNoiseState != 0u)
+            white = (1.0f - pickNoiseBlend) * white + pickNoiseBlend * nextWhite(pickStrokeNoiseState);
+        const double u = ++pickNoiseTick / (stickRelease * pickClockRate);
+        const double w = u < 1.0 ? math::Sin(pi * u) : 0.0;
+        const float x = static_cast<float>(w * static_cast<double>(white));
+        const float g = 0.5f * (1.0f + pickHpPole);
+        const float y1 = g * (x - pickHpX1) + pickHpPole * pickHpY1;
+        const float y2 = g * (y1 - pickHpY1) + pickHpPole * pickHpY2;
+        pickHpX1 = x;
+        pickHpY1 = y1;
+        pickHpY2 = y2;
+        pickNoise = {pickNoise[1], pickNoise[2], pickNoise[3], pickTopCap.Low(y2)};
+    }
+    return filters::InterpolateHermite3(pickNoise[0], pickNoise[1], pickNoise[2], pickNoise[3], tick - at);
 }
 
 void StratString::rub(double metresFromBridge, double speed, double newtons) noexcept
@@ -1059,8 +1268,97 @@ double StratString::neckPhaseDelay(double omega) const noexcept
         StratBody::modes.data(), conductances, StratBody::modeCount);
 }
 
+ELECTRY_FORCE_INLINE void StratString::readPickupPair(const LoopTap& tap, float& towardPoles,
+                                                        float& alongTop) const noexcept
+{
+    if (tap.wide)
+    {
+        // Share the indices across the two planes, including when a
+        // four-point stencil straddles the end of the circular buffer.
+        const auto sample = [&](const Tap& t) {
+            const int r = write - t.base;
+            const int l = write + leftOffset + t.base;
+            const auto right = [&](int i) {
+                const size_t j = static_cast<size_t>((r - i) & railMask);
+                return Float2::Of(poles.right[j], top.right[j]);
+            };
+            const auto left = [&](int i) {
+                const size_t j = static_cast<size_t>((l + i) & railMask);
+                return Float2::Of(poles.left[j], top.left[j]);
+            };
+            // Match readRight/readLeft on arm64. Clang contracts the
+            // first product into the rounded second one, then each
+            // successive product into the running sum.
+            const Float2 w0 = Float2::Splat(t.weight[0]);
+            const Float2 w1 = Float2::Splat(t.weight[1]);
+            Float2 y = math::MulAdd(w1 * right(1), w0, right(0));
+            Float2 z = math::MulAdd(w1 * left(1), w0, left(0));
+            for (int i = 2; i < 4; ++i)
+            {
+                const Float2 weight = Float2::Splat(t.weight[i]);
+                y = math::MulAdd(y, weight, right(i));
+                z = math::MulAdd(z, weight, left(i));
+            }
+            return y + z;
+        };
+        const Float2 total = Float2::Splat(0.5f) * sample(tap.center)
+            + Float2::Splat(0.25f) * (sample(tap.near) + sample(tap.far));
+        towardPoles = total[0];
+        alongTop = total[1];
+        return;
+    }
+    const auto total = tap.ReadPair(write, write + leftOffset,
+                                    poles.right, poles.left, top.right, top.left);
+    towardPoles = total[0];
+    alongTop = total[1];
+}
+
+// Vary the load of the heel as a picked winding slides under it. Scattering
+// the incident waves this way cannot inject a noise floor into a silent rail.
+// The texture clock is independent of the oversampling factor.
+float StratString::palmLoss(float mean) noexcept
+{
+    palm.phase += palm.step;
+    while (palm.phase >= 1.0f)
+    {
+        palm.phase -= 1.0f;
+        const float random = math::SignedXorShift32(palm.seed);
+        palm.previous = palm.current;
+        palm.current = static_cast<float>(palm.texture.Process(random));
+    }
+    const float noise = palm.previous + palm.phase * (palm.current - palm.previous);
+    // The string first slides, then settles into the heel. The loss
+    // follows the remaining rail velocity even during this short window.
+    const float remaining = static_cast<float>(--palm.remaining) * palm.step;
+    constexpr float duration = static_cast<float>(palmContactSeconds * palmTextureRate);
+    constexpr float rise = static_cast<float>(0.016 * palmTextureRate);
+    constexpr float fall = static_cast<float>(0.050 * palmTextureRate);
+    const float fade = math::Clamp(math::Min(remaining / fall, (duration - remaining) / rise), 0.0f, 1.0f);
+    // Keep every instantaneous absorption passive, including a partial ramp.
+    return mean + mean * (1.0f - mean) * palm.depth * fade * math::Clamp(noise * 1.6f, -1.0f, 1.0f);
+}
+
+void StratString::damp() noexcept
+{
+    for (const Damper& d : dampers)
+    {
+        if (d.absorption == 0.0f)
+            continue;
+        if (&d == &dampers[0] && d.next <= 0.0f && palm.remaining > 0)
+        {
+            // Texture modulates only this sample, never the absorption ramp.
+            Damper contact = d;
+            contact.absorption = palmLoss(d.absorption);
+            contact.Scatter(write, write + leftOffset, poles.right, poles.left, top.right, top.left);
+        }
+        else
+            d.Scatter(write, write + leftOffset, poles.right, poles.left, top.right, top.left);
+    }
+}
+
 void StratString::finishOpenJoin() noexcept
 {
+    crown.displacement = 0.0;
     openJoinPending = false;
     openJoinWaitRemaining = 0;
     openJoinFadeRemaining = 0;
@@ -1074,6 +1372,9 @@ void StratString::finishOpenJoin() noexcept
     bridge.ClearHistory();
     pickArrestLength = pickArrestRemaining = 0;
     arrestGain = 1.0f;
+    pickLossRemaining = 0.0;
+    pickLossGain = 1.0f;
+    pickLossCountdown = 0;
     setTuning(0.0, openJoinTension, false);
     clearLeft(0, split.Left() + 3);
     clearRight(0, static_cast<int>(split.Total() - split.Left()) + 5);
@@ -1137,6 +1438,20 @@ float StratString::arrive() noexcept
 
     // Fret end.
     split.Advance();
+    if (pickLossCountdown-- == 0)
+    {
+        pickLossCountdown = controlPeriod - 1;
+        // One return per period. Scale the passive loop loss with the
+        // current pitch so a bend and a change of sample rate keep its time.
+        if (pickLossRemaining > 0.0)
+        {
+            const double extraLoss = pickLossPerSecond * pickLossRemaining / pickLossSeconds;
+            pickLossGain = static_cast<float>(1.0 - extraLoss / fundamental);
+            pickLossRemaining -= controlPeriod / sampleRate;
+        }
+        else
+            pickLossGain = 1.0f;
+    }
     const double stretchNow = bridge.AdvanceStretch(
         poles.left, top.left, write + leftOffset,
         railSize - split.Left() - 2 * leftOffset,
@@ -1145,12 +1460,14 @@ float StratString::arrive() noexcept
     const double readAt = split.Total() - stretchNow - split.Left();
     const double topAt = readAt - topShortfall + neckDelay;
     const Float2 atFret = fretTap.Read(poles.right, top.right, write, readAt, topAt);
-    const Float2 y = fretFilter.Process(atFret, loss, allpassCoefficient);
+    auto effectiveLoss = loss;
+    effectiveLoss.gain *= pickLossGain;
+    const Float2 y = fretFilter.Process(atFret, effectiveLoss, allpassCoefficient);
     split.Reflect(top.left, write, activeFretReflect * y[1]);
     // A crown collision depends on local displacement and actual clearance,
     // not a travelling wave's velocity at the termination. In particular
     // there is no following crown above the guitar's last fret. Leave the
-    // bare string symmetric until a positioned, passive contact is supplied.
+    // bare string symmetric. The positioned contact runs in leave().
     arrivingAtNeck = y[0];
     return arrestGain * arrivingAtNeck;
 }
@@ -1180,6 +1497,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
     split.Reflect(poles.left, write,
                   activeNeckCoupling * (scaledNeck + fretMotion) + activeFretReflect * arrivingAtNeck);
 
+    bool sampleRelease = false;
     if (pickArrestRemaining > 0)
     {
         --pickArrestRemaining;
@@ -1207,6 +1525,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         const double twoZ = 2.0 * characteristicImpedance;
         const double heldBack = forceHeld - blockCoefficient * blockedForce - stickBase;
         const double settled = twoZ * (stickSpeed - arriving) + heldBack;
+        const double before = contact;
         contact = settled + (contact - settled) * math::Exp(-g / twoZ);
         const double minContact = -stickBase;
         if ((contact - minContact) * stickLimit < 0.0)
@@ -1218,9 +1537,25 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             stickRemaining = 0;
             force = stickBase + (slips ? stickLimit : contact);
             startRelease(force, stickBase, stickRelease);
+            // The spring reaches the slip force inside this sample.
+            // Invert its exponential trajectory so even this sample
+            // sees the actual age of the release. Otherwise the
+            // grip lasts up to one sample longer at each rate.
+            if (slips && scalarAbs(before) < scalarAbs(stickLimit) && settled != stickLimit)
+            {
+                const double ratio = (before - settled) / (stickLimit - settled);
+                if (ratio > 1.0)
+                    releaseLead = clamp(1.0 - (twoZ / g) * math::Log(ratio), 0.0, 1.0);
+                sampleRelease = releaseLead > 0.0 && stickRelease > 0.0;
+            }
         }
     }
     else if (releasePosition < releaseLength)
+    {
+        ++releasePosition;
+        sampleRelease = true;
+    }
+    if (sampleRelease)
     {
         // The bent tip lets go as a spring does from rest: its force falls
         // as the cosine of a quarter period and reaches nothing at full
@@ -1235,69 +1570,41 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         // hold 16 kHz 63 to 65 dB under their strongest band, this law 64
         // to 65, the raised cosine 79; the '62 reference and a clean
         // electric library hold 71 to 79.
-        ++releasePosition;
-        const double u = clamp(releasePosition * releaseRate, 0.0, 1.0);
-        const bool finished = releasePosition >= releaseLength;
+        const double u = clamp((releasePosition + releaseLead) * releaseRate, 0.0, 1.0);
+        const bool finished = u >= 1.0 || releasePosition >= releaseLength;
+        if (finished)
+            releasePosition = releaseLength;
         constexpr double fleshBlend = 0.34;
         const double quarterCos = 1.0 - protocodus::dsp::math::Cos(0.5 * pi * u);
         const double raisedCos = 0.5 * (1.0 - protocodus::dsp::math::Cos(pi * u));
         double shape = (1.0 - fleshBlend) * quarterCos + fleshBlend * raisedCos;
-        double stretchGain = 1.0;
         if (stickRelease > 0.0 && activeWrapScrape > 0.0)
         {
-            // Keep the plectrum edge snap and wound wrap-ridge scrape in the
-            // physical 2.5–5.5 kHz band with constant transient energy when
-            // palm-bracing stretches a wound-string release past ~0.75 ms,
-            // while staying proportional to u on unmuted and plain-string strokes.
-            const double palmStretch = spec->wrapMetres > 0.0
-                ? clamp((static_cast<double>(releaseLength) / sampleRate) / pickScrapeRefSeconds, 1.0, 3.5)
-                : 1.0;
-            const double clickEnd = clamp((0.50 / palmStretch) * pickClickJitter, 0.15, 0.70);
-            stretchGain = protocodus::dsp::math::Sqrt(palmStretch);
             if (u < clickEnd)
             {
                 const double uc = u / clickEnd;
-                shape += activeWrapScrape * pickEdgeClickDepth * stretchGain
-                    * protocodus::dsp::math::Sin(2.0 * pi * uc) * protocodus::dsp::math::Sin(pi * uc);
+                shape += activeWrapScrape * pickEdgeClickDepth * edgeGain * clickGain
+                    * math::Sin(2.0 * pi * uc) * math::Sin(pi * uc);
             }
-            if (spec->wrapMetres > 0.0)
-            {
-                const double wraps = (pickBevelMetres / spec->wrapMetres) * palmStretch * pickScrapeJitter;
-                shape += activeWrapScrape * pickWrapDepth * stretchGain
-                    * protocodus::dsp::math::Sin(pi * u) * protocodus::dsp::math::Sin(2.0 * pi * wraps * u * u);
-            }
-            else
-            {
-                shape += activeWrapScrape * pickPlainScrapeDepth
-                    * protocodus::dsp::math::Sin(pi * u)
-                    * protocodus::dsp::math::Sin(2.0 * pi * 3.0 * pickScrapeJitter * u);
-            }
+            // The sine envelope spans half a cycle on either side of
+            // the local frequency. Fade the scrape over that interval
+            // as it crosses Nyquist, especially on short, hard strokes.
+            const bool wound = spec->wrapMetres > 0.0;
+            const double phase = scrapeCycles * u * (wound ? u : 1.0);
+            const double turns = scrapeCycles * (wound ? 2.0 * u : 1.0);
+            const double gain = clamp(0.5 * stickRelease * sampleRate - turns + 0.5, 0.0, 1.0);
+            const double depth = wound ? pickWrapDepth : pickPlainScrapeDepth;
+            shape += activeWrapScrape * depth * edgeGain * math::Sin(pi * u)
+                * gain * math::Sin(2.0 * pi * phase);
         }
-        if (stickRelease > 0.0 && activeWrapScrape > 0.0
+        if (!finished && stickRelease > 0.0 && activeWrapScrape > 0.0
             && pickTransientDepth > 0.0 && pickBaseNoiseState != 0u)
         {
-            float white = math::SignedXorShift32(pickBaseNoiseState);
-            if (pickNoiseBlend > 0.0f && pickStrokeNoiseState != 0u)
-                white = (1.0f - pickNoiseBlend) * white
-                    + pickNoiseBlend * math::SignedXorShift32(pickStrokeNoiseState);
-            // Window white noise before the two-stage 7 kHz 1-pole HPF (unity
-            // Nyquist gain) and taper to zero at u == 1 so the combined
-            // release shape stays clamped inside [0, 1.08] and lands cleanly on forceEnd.
-            const double w = (u > 0.0 && u < 1.0) ? protocodus::dsp::math::Sin(pi * u) : 0.0;
-            const float x = static_cast<float>(w * static_cast<double>(white));
-            const float g = 0.5f * (1.0f + pickHpPole);
-            const float y1 = g * (x - pickHpX1) + pickHpPole * pickHpY1;
-            const float y2 = g * (y1 - pickHpY1) + pickHpPole * pickHpY2;
-            pickHpX1 = x;
-            pickHpY1 = y1;
-            pickHpY2 = y2;
-            const double capped = pickTopCap.Low(static_cast<double>(y2));
-            const double endTaper = finished
-                ? 0.0
-                : (u > 0.85 ? protocodus::dsp::math::Cos(0.5 * pi * (u - 0.85) / 0.15) : 1.0);
+            const double capped = noiseAtSlip(releasePosition + releaseLead);
+            const double endTaper = u > 0.85 ? math::Cos(0.5 * pi * (u - 0.85) / 0.15) : 1.0;
             const double clickRipple = clamp(
-                0.28 * activeWrapScrape * pickTransientDepth * stretchGain
-                    * static_cast<double>(pickNoiseGain) * endTaper * capped,
+                0.28 * activeWrapScrape * pickTransientDepth * edgeGain
+                    * endTaper * capped,
                 -0.25, 0.25);
             shape += clickRipple;
         }
@@ -1341,10 +1648,13 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
     }
 
     for (Damper& d : dampers)
-    {
         d.Advance();
-        d.Scatter(write, write + leftOffset, poles.right, poles.left, top.right, top.left);
+    if (dampers[0].absorption != 0.0f || dampers[1].absorption != 0.0f)
+    {
+        damp();
     }
+    if (crown.position != 0 && !lifted && !openJoinPending)
+        meetCrown(fretMotion);
 
     for (int k = 0; k < tapCount; ++k)
     {
@@ -1354,11 +1664,9 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
             alongTop[1] = 0.0f;
             continue;
         }
-        const LoopTap& tap = taps[static_cast<size_t>(k)];
-        const Float2 pair = tap.ReadPair(write, write + leftOffset,
-                                         poles.right, poles.left, top.right, top.left);
-        towardPoles[static_cast<size_t>(k)] = pair[0];
-        alongTop[static_cast<size_t>(k)] = pair[1];
+        readPickupPair(taps[static_cast<size_t>(k)],
+                       towardPoles[static_cast<size_t>(k)],
+                       alongTop[static_cast<size_t>(k)]);
         const float overlap = coilPickOverlap[static_cast<size_t>(k)];
         if (overlap != 0.0f)
         {
