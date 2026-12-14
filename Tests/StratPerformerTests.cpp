@@ -4480,6 +4480,31 @@ void testDoubleJoinsGesture()
     }
 }
 
+void testDoubleKeyswitchTiming()
+{
+    // Selecting Normal again between notes must not spend a timing draw
+    // or hold either player behind a redundant keyswitch release.
+    for (bool lookahead : {false, true})
+    {
+        const auto take = [lookahead](bool key) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.lookahead = lookahead;
+            c.doubleMode = c.amp.doubleMode = true;
+            p->setControls(c);
+            if (key) p->noteOn(0, StratPerformer::firstArticulationKey, 127);
+            float l[8] {}, r[8] {};
+            p->render(l, r, 8);
+            if (key) p->noteOff(0, StratPerformer::firstArticulationKey);
+            p->noteOn(0, 48, 108);
+            std::vector<float> audio(2 * 6400);
+            p->render(audio.data(), audio.data() + 6400, 6400);
+            return audio;
+        };
+        check(take(true) == take(false), "Double timing depends on played notes, independent of keyswitches");
+    }
+}
+
 void testDoubleMode()
 {
     // Single mode bypassed jack is bit-exact mono.
@@ -4812,6 +4837,7 @@ int main()
     testArticulationTiming();
     testSpringReverbAndSingleMonoMic();
     testDoubleJoinsGesture();
+    testDoubleKeyswitchTiming();
     testDoubleMode();
     testStringMicAdds();
     testStringMicSends();

@@ -1076,17 +1076,20 @@ void StratPerformer::noteOn(int channel, int note, int velocity, int stringIndex
     int late = lateSamples;
     if (!isDoublePartner && doublePartner && current.doubleMode)
     {
-        if (now != lateMoment)
+        // Keyswitches are directions for both players. Only a sounding
+        // note draws a new timing offset. Include queued high harmonics.
+        const bool attack = note >= lowestNote && note <= highestHarmonic;
+        if (attack && now != lateMoment)
         {
             lateMoment = now;
             lateIsPartner = uniformDraw(lateHand) < 0.5;
             lateDraw = static_cast<int>(math::Lround(
                 (minLateSeconds + (maxLateSeconds - minLateSeconds) * uniformDraw(lateHand)) * sampleRate));
         }
-        doublePartner->lateSamples = lateIsPartner ? lateDraw : 0;
+        doublePartner->lateSamples = attack && lateIsPartner ? lateDraw : 0;
         doublePartner->noteOn(channel, note, velocity, stringIndex);
         doublePartner->lateSamples = 0;
-        late = lateIsPartner ? 0 : lateDraw;
+        late = attack && !lateIsPartner ? lateDraw : 0;
     }
     noteLate[static_cast<size_t>(note & 127)] = late;
     Midi m;
@@ -1176,6 +1179,11 @@ bool StratPerformer::plays(int note) const noexcept
 
 void StratPerformer::noteOff(int channel, int note) noexcept
 {
+    // A latched selection has no release. Enqueuing a redundant event
+    // can push a following attack back in the ordered lookahead queue.
+    if ((note < lowestNote || note > highestHarmonic) && note != dampKey
+        && !(note >= firstSoloKey && note < soloKeyEnd))
+        return;
     if (!isDoublePartner && doublePartner && current.doubleMode)
         doublePartner->noteOff(channel, note);
     Midi m;
