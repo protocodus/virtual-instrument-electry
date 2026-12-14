@@ -862,7 +862,7 @@ distribution builds arrived during 1.2.0 development.
 ## Downloads
 
 <!-- build-download-begin -->
-**[Download main build 241](https://github.com/protocodus/virtual-instrument-electry/actions/runs/49257772129/artifacts/16739994361)**, built from [`1ac5eae3fc32`](https://github.com/protocodus/virtual-instrument-electry/commit/1ac5eae3fc323afbbd79ea137a537cf6dbd18d56). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
+**[Download main build 242](https://github.com/protocodus/virtual-instrument-electry/actions/runs/49291904837/artifacts/16755764011)**, built from [`2bb3334b558a`](https://github.com/protocodus/virtual-instrument-electry/commit/2bb3334b558acf4c9f42955d265bffd5d3de821b). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
 <!-- build-download-end -->
 
 This link downloads the complete binary package set, including the plug-ins and
