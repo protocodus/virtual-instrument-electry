@@ -1798,7 +1798,7 @@ bool StratPerformer::playOnSoundingString(const Pending& p) noexcept
     return true;
 }
 
-bool StratPerformer::playHarmonic(const Pending& p, double force) noexcept
+bool StratPerformer::prepareHarmonic(const Pending& p, double force, Event& e) noexcept
 {
     // A natural harmonic, the lowest partial that gives the note, else the
     // octave harmonic over a fretted note, touched at half its length.
@@ -1868,8 +1868,6 @@ bool StratPerformer::playHarmonic(const Pending& p, double force) noexcept
     cancelEvents(string, EventKind::leaveString);
     cancelEvents(string, EventKind::shift);
     cancelEvents(string, EventKind::press);
-    Event e;
-    e.time = now;
     e.kind = EventKind::strike;
     e.string = string;
     e.fret = fret;
@@ -1880,12 +1878,6 @@ bool StratPerformer::playHarmonic(const Pending& p, double force) noexcept
     e.touchMetres = guitar->fretMetres(string, fret) * (partial - 1) / partial;
     e.touchResistance = harmonicTouchShare * impedance(string);
     e.pickOffset = strokePick;
-    schedule(e);
-    Event lift;
-    lift.time = now + static_cast<std::int64_t>(harmonicTouchSeconds * sampleRate);
-    lift.kind = EventKind::liftTouch;
-    lift.string = string;
-    schedule(lift);
 
     stopRub(string);
     StringState& st = strings[static_cast<size_t>(string)];
@@ -1893,6 +1885,7 @@ bool StratPerformer::playHarmonic(const Pending& p, double force) noexcept
     st.note = p.note;
     st.channel = p.channel;
     st.keyDown = true;
+    st.keyDownAt = now;
     st.fret = fret;
     st.fretted = fret > 0.0;
     st.order = ++orderCounter;
@@ -2175,6 +2168,11 @@ void StratPerformer::startStroke() noexcept
     // and slides from there (the shift slide): the finger's release took the
     // last note down 26 to 30 dB, and a slide carries only what rings.
     bool picked[6] {};
+    // Reserve the touched strings first, then time the whole stroke
+    // together, including ordinary notes below the harmonic range.
+    Event harmonics[StratEngine::stringCount];
+    int harmonicCount = 0;
+    double velocity = 0.0;
     int count = 0;
     for (int i = 0; i < pendingCount; ++i)
     {
@@ -2182,8 +2180,13 @@ void StratPerformer::startStroke() noexcept
         if ((latched == Articulation::legato || latched == Articulation::slide)
             && playOnSoundingString(p))
             continue;
-        if (latched == Articulation::harmonic && playHarmonic(p, sign * strokeForce(p.velocity)))
+        if (latched == Articulation::harmonic && harmonicCount < StratEngine::stringCount
+            && prepareHarmonic(p, sign * strokeForce(p.velocity), harmonics[harmonicCount]))
+        {
+            velocity += p.velocity;
+            ++harmonicCount;
             continue;
+        }
         if (count < 6)
         {
             wanted[count] = p.note;
@@ -2210,7 +2213,7 @@ void StratPerformer::startStroke() noexcept
         }
     }
     pendingCount = 0;
-    if (count == 0)
+    if (count == 0 && harmonicCount == 0)
     {
         nextStrokeUp = !strokeUp;
         lastStroke = now;
@@ -2224,26 +2227,26 @@ void StratPerformer::startStroke() noexcept
     // where they start, two notes could need one string and one was lost.
     if (count == 1 && !picked[0])
         notes[0].note -= shift[0];
-    double velocity = 0.0;
     for (int i = 0; i < count; ++i)
         velocity += notes[i].velocity;
     // A freer stroke crosses the remaining strings faster. Keep the lead
     // on its MIDI frame and leave a zero strum exactly simultaneous.
-    const double nominalTravel = effectiveStrumSeconds(current.strumSeconds, velocity / count);
+    const double nominalTravel = effectiveStrumSeconds(current.strumSeconds, velocity / (count + harmonicCount));
     const double travel = nominalTravel - edge * math::Min(0.32 * nominalTravel, 0.00065);
 
     std::array<int, 6> stringFor {};
     std::array<bool, 6> held {};
     for (int s = 0; s < StratEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
-    assign(notes, count, held, solo, latched, stringFor);
+    if (count > 0)
+        assign(notes, count, held, solo, latched, stringFor);
     // Single-note alternate picking with biomechanical economy sweep across
     // string crossings: continuing toward a higher string after a downstroke
     // stays on a downstroke, continuing toward a lower string after an upstroke
     // stays on an upstroke, while same-string or opposite crossings strictly
     // alternate. Multi-string chords always strictly alternate.
     bool economySweep = false;
-    if (count == 1 && !fingers && strokes == Stroke::alternate && alternate
+    if (harmonicCount == 0 && count == 1 && !fingers && strokes == Stroke::alternate && alternate
         && lastStrokeCount == 1 && lastStrokeString >= 0 && stringFor[0] >= 0)
     {
         const int nextString = stringFor[0];
@@ -2260,8 +2263,8 @@ void StratPerformer::startStroke() noexcept
     }
     nextStrokeUp = !strokeUp;
     lastStroke = now;
-    lastStrokeString = (count == 1 && stringFor[0] >= 0) ? stringFor[0] : -1;
-    lastStrokeCount = count;
+    lastStrokeString = (harmonicCount == 0 && count == 1 && stringFor[0] >= 0) ? stringFor[0] : -1;
+    lastStrokeCount = count + harmonicCount;
     sign = strokeUp ? -1.0 : 1.0;
     int first = StratEngine::stringCount, last = -1;
     for (int i = 0; i < count; ++i)
@@ -2270,6 +2273,26 @@ void StratPerformer::startStroke() noexcept
             first = stringFor[static_cast<size_t>(i)] < first ? stringFor[static_cast<size_t>(i)] : first;
             last = stringFor[static_cast<size_t>(i)] > last ? stringFor[static_cast<size_t>(i)] : last;
         }
+
+    for (int i = 0; i < harmonicCount; ++i)
+    {
+        first = math::Min(first, harmonics[i].string);
+        last = math::Max(last, harmonics[i].string);
+    }
+    for (int i = 0; i < harmonicCount; ++i)
+    {
+        Event& e = harmonics[i];
+        const int crossed = strokeUp ? last - e.string : e.string - first;
+        e.time = now + math::Lround(crossed * travel * sampleRate);
+        schedule(e);
+        // The finger lifts relative to the actual strike, even on a
+        // wide voicing where the pick takes longer than the touch.
+        Event lift;
+        lift.time = e.time + static_cast<std::int64_t>(harmonicTouchSeconds * sampleRate);
+        lift.kind = EventKind::liftTouch;
+        lift.string = e.string;
+        schedule(lift);
+    }
 
     double lowestFret = frets + 1.0, highestFret = 0.0;
     bool anyOpen = false;
@@ -2373,6 +2396,8 @@ void StratPerformer::startStroke() noexcept
     for (int i = 0; i < count; ++i)
         if (stringFor[static_cast<size_t>(i)] >= 0)
             chordStrings |= static_cast<std::uint8_t>(1u << stringFor[static_cast<size_t>(i)]);
+    for (int i = 0; i < harmonicCount; ++i)
+        chordStrings |= static_cast<std::uint8_t>(1u << harmonics[i].string);
     const bool chord = (chordStrings & (chordStrings - 1)) != 0; // two strings or more
     for (int s = 0; s < StratEngine::stringCount; ++s)
         if ((chordStrings >> s) & 1u)
@@ -2679,7 +2704,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
     }
     st.struckAt = now;
     if (st.channel == 0)
-        lastPickedString = !damping && e.fret > 0.0 && e.touchResistance == 0.0 && !pinched ? s : -1;
+        lastPickedString = st.fretted ? s : -1;
     guitar->setBend(s, st.bend);
     double effectiveForce = e.force;
     if (pinched)

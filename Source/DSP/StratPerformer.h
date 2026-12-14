@@ -323,7 +323,7 @@ private:
     // fret its finger is on or rests at. ringing: only a line the finger has
     // not stopped yet (StringState::stoppedAt).
     int lineFor(const Pending& p, bool ringing, double& fret) const noexcept;
-    bool playHarmonic(const Pending& p, double force) noexcept;
+    bool prepareHarmonic(const Pending& p, double force, Event& e) noexcept;
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
     // style: the articulation the notes are played with.

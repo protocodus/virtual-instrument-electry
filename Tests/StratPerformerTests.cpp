@@ -1133,6 +1133,28 @@ void testTabbedOctaveHarmonic()
           "an artificial octave honors a playable tabbed string");
 }
 
+void testHarmonicStrum()
+{
+    const auto take = [](bool chord, double strum) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.strumSeconds = strum;
+        p->setControls(c);
+        p->noteOn(0, StratPerformer::firstArticulationKey + 4, 127);
+        p->noteOn(0, 52, 100);
+        if (chord) p->noteOn(0, 57, 100);
+        return render(*p, 0.080);
+    };
+    const auto lead = take(false, 0.04);
+    const auto spread = take(true, 0.04);
+    const auto together = take(true, 0.0);
+    const auto early = static_cast<size_t>(rate * 0.010);
+    check(std::equal(lead.begin(), lead.begin() + early, spread.begin()),
+          "the first harmonic keeps its onset when strummed");
+    check(!std::equal(lead.begin(), lead.begin() + early, together.begin()) && lead != spread,
+          "Strum spaces harmonic attacks across the strings");
+}
+
 void testHarmonics()
 {
     // Natural harmonics on the low E (12th and 7th fret), the high E (12th)
@@ -4796,6 +4818,7 @@ int main()
     testGestureKeys();
     testTabbedOctaveHarmonic();
     testQueuedStrokeHand();
+    testHarmonicStrum();
     testHarmonics();
     testPinch();
     testPalm();
