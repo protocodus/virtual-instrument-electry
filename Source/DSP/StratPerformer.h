@@ -82,8 +82,8 @@ struct StratControls
 // keeps what the keyswitches latched.
 // Channel 1 uses the tremolo arm by default. With fingerBendWheel enabled,
 // positive wheel pulls the most recently struck fretted string by up to a tone
-// and negative wheel still dips the arm. The Telecaster supports negative wheel
-// dive (whammy) while positive wheel pulls the string (or clamps at zero).
+// and negative wheel still dips the arm. With a dive-only T-style bridge,
+// the upper half always pulls the last fretted string.
 // Pitch bend on channels 2 to 16 bends that channel's string at MPE's 48-semitone range. The mod wheel lays
 // the picking hand's palm on the strings across all play modes, from off to
 // a full palm mute at the top; channel pressure adds fretting-hand vibrato;
@@ -144,7 +144,7 @@ public:
     bool plays(int note) const noexcept;
 
     explicit StratPerformer(bool doublePartnerMode = false);
-    void prepare(double sampleRate);
+    void prepare(double sampleRate, StratEngine::TeleBridge bridgeType = StratEngine::TeleBridge::diveOnly);
     void reset() noexcept;
     void setControls(const StratControls& controls) noexcept;
     const StratControls& controls() const noexcept { return current; }
@@ -420,7 +420,7 @@ private:
     // The main wheel bends the last struck string rather than moving an arm.
     bool fingerWheel() const noexcept
     {
-        return current.fingerBendWheel || current.circuit.guitar == StratCircuit::Guitar::tele;
+        return current.fingerBendWheel || !guitar->allowsPullUp(current.circuit.guitar);
     }
     double sampleRate = 48000.0;
     double outputGain = 1.0;

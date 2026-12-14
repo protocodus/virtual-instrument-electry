@@ -63,8 +63,8 @@ private:
 // The guitar from the strings to the jack: six strings on the stabilized
 // tremolo, the three single coils reading them, and the passive circuit. As a
 // Telecaster (StratCircuit::Guitar) the same strings run over its two coils
-// (TeleCoils) and pitch bend down acts as a whammy dive while positive arm
-// pull-up is clamped to zero. It plays what it is told, string by string; MIDI,
+// (TeleCoils). The T-style bridge can be dive-only or fully floating.
+// It plays what it is told, string by string; MIDI,
 // fingering and articulations belong to the performer. Large (the string rails):
 // construct it on the heap.
 class StratEngine
@@ -77,7 +77,12 @@ public:
     // Coil centre under a string, metres from that string's saddle.
     static double coilMetres(StratCircuit::Guitar guitar, int coil, int stringIndex) noexcept;
 
-    void prepare(double sampleRate) noexcept;
+    enum class TeleBridge { diveOnly, floating };
+    void prepare(double sampleRate, TeleBridge bridgeType = TeleBridge::diveOnly) noexcept;
+    bool allowsPullUp(StratCircuit::Guitar model) const noexcept
+    {
+        return model != StratCircuit::Guitar::tele || teleBridge == TeleBridge::floating;
+    }
     void reset() noexcept;
     void setOversampling(int factor) noexcept;
     int oversamplingFactor() const noexcept { return oversampling; }
@@ -128,7 +133,7 @@ public:
     // stops it, the nut at fret 0, metres.
     double fretMetres(int stringIndex, double fret) const noexcept;
     // The tremolo arm, -1 full dive to +1 full pull-up (StratBridge). A
-    // Telecaster supports negative dive (-1..0) and clamps positive pull-up to 0.
+    // dive-only bridge stops at neutral on the way up.
     void setArm(double position) noexcept;
     // A finger bend to `pitchRatio` over the string's unbent pitch.
     void setBend(int stringIndex, double pitchRatio) noexcept;
@@ -191,6 +196,7 @@ private:
     std::array<StratString, stringCount> strings {};
     double masterTune = 1.0;
     std::array<double, stringCount> stringDetuneRatio {{1.0, 1.0, 1.0, 1.0, 1.0, 1.0}};
+    TeleBridge teleBridge = TeleBridge::diveOnly;
     StratCircuit::Guitar guitar = StratCircuit::Guitar::strat;
     StratBody body;
     // The straight pickups share their motion across the six strings.

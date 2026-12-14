@@ -339,7 +339,7 @@ void StratEngine::setOversampling(int factor) noexcept
     if (resolveOversampling(clean, hostSampleRate) == oversampling)
         return;
     const StratCircuit::Controls savedControls = circuit.controls();
-    prepare(hostSampleRate);
+    prepare(hostSampleRate, teleBridge);
     setControls(savedControls);
 }
 
@@ -354,8 +354,9 @@ void StratEngine::placePickups() noexcept
         bridgeMounts[static_cast<size_t>(s)] = mount(2, s);
 }
 
-void StratEngine::prepare(double sampleRate) noexcept
+void StratEngine::prepare(double sampleRate, TeleBridge bridgeType) noexcept
 {
+    teleBridge = bridgeType;
     hostSampleRate = sanitizeSampleRate(sampleRate);
     oversampling = resolveOversampling(requestedOversampling, hostSampleRate);
     // The strings, the coils over them and the circuit run at this rate.
@@ -471,7 +472,7 @@ void StratEngine::setControls(const StratCircuit::Controls& controls) noexcept
         updateCoilGeometry(s);
     }
     teleCoils.reset();
-    if (guitar == StratCircuit::Guitar::tele && tremolo.angle() < 0.0)
+    if (!allowsPullUp(guitar) && tremolo.angle() < 0.0)
         setArm(0.0);
 }
 
@@ -636,7 +637,7 @@ void StratEngine::setStringDetuneCents(const std::array<double, stringCount>& ce
 void StratEngine::setArm(double position) noexcept
 {
     position = sanitizeClamped(position, -1.0, 1.0, 0.0);
-    if (guitar == StratCircuit::Guitar::tele && position > 0.0)
+    if (!allowsPullUp(guitar) && position > 0.0)
         position = 0.0;
     tremolo.setArm(position);
     bridgeMoved = true;

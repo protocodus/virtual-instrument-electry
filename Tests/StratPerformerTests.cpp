@@ -2573,6 +2573,56 @@ void testTeleWheel()
           "below centre the Tele's wheel dives the whammy bridge");
 }
 
+// A floating bridge uses the same plate and six independent string
+// tensions on either pickup layout, including across mode and rate changes.
+void testFloatingWheel()
+{
+    auto p = std::make_unique<StratPerformer>();
+    p->prepare(rate, StratEngine::TeleBridge::floating);
+    auto c = p->controls();
+    c.doubleMode = true;
+    p->setControls(c);
+    p->noteOn(0, 60, 90, 2);
+    p->noteOn(0, 67, 90, 4);
+    render(*p, .120);
+    const auto& bridge = p->engine().bridge();
+    p->pitchBend(0, 1.0);
+    render(*p, .180);
+    const double up = bridge.angle();
+    check(up < 0 && bridge.tensionRatio(0) > 1, "Whammy lifts the bridge pitch");
+    c.circuit.guitar = electry::StratCircuit::Guitar::tele;
+    p->setControls(c);
+    render(*p, .120);
+    check(bridge.angle() == up, "changing coils preserves the held arm");
+    for (int os : {1, 2, 4})
+    {
+        c.oversampling = os;
+        p->setControls(c);
+        render(*p, .120);
+        check(bridge.angle() == up, "T-style pull-up survives oversampling changes");
+        c.fingerBendWheel = true;
+        p->setControls(c);
+        render(*p, .220);
+        check(bridge.angle() == 0.0 && bridge.bendRatio(2) == 1.0 &&
+              std::abs(1200.0 * std::log2(bridge.bendRatio(4)) - 200) < .1,
+              "Combined transfers a held pull to the last fretted string");
+        p->pitchBend(0, -.5);
+        render(*p, .200);
+        const double dive = bridge.angle();
+        c.fingerBendWheel = false;
+        p->setControls(c);
+        render(*p, .100);
+        check(dive > 0 && bridge.angle() == dive, "both lower halves make the same dive");
+        p->pitchBend(0, 1.0);
+        render(*p, .180);
+        check(bridge.angle() == up && bridge.bendRatio(4) == 1.0,
+              "Whammy moves the T-style bridge both ways without finger pull");
+    }
+    p->pitchBend(0, 0.0);
+    render(*p, .200);
+    check(bridge.angle() == 0.0, "return to centre restores neutral plate angle");
+}
+
 void testPlayerNoise()
 {
     const auto setup = [](double noise) {
@@ -4690,6 +4740,7 @@ int main()
 {
     testFingerWheel();
     testTeleWheel();
+    testFloatingWheel();
     testChordShapes();
     testStrums();
     testPickTiming();

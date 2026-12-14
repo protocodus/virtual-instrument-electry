@@ -612,7 +612,7 @@ StratPerformer::StratPerformer(bool doublePartnerMode)
 {
 }
 
-void StratPerformer::prepare(double rate)
+void StratPerformer::prepare(double rate, StratEngine::TeleBridge bridgeType)
 {
     rate = sanitizeSampleRate(rate);
     sampleRate = rate;
@@ -623,7 +623,7 @@ void StratPerformer::prepare(double rate)
     pullRelease = -math::Expm1(-controlSeconds / 0.010);
     outputGainAlpha = -math::Expm1(-1.0 / (0.005 * sampleRate));
     micStep = 1.0 / (0.010 * sampleRate);
-    guitar->prepare(rate);
+    guitar->prepare(rate, bridgeType);
     if (isDoublePartner)
     {
         // A second setup, with slightly more spread on the wound pairs.
@@ -639,7 +639,7 @@ void StratPerformer::prepare(double rate)
         limiter.Prepare(rate, {}, limiterSettings);
         if (!doublePartner)
             doublePartner = std::make_unique<StratPerformer>(true);
-        doublePartner->prepare(rate);
+        doublePartner->prepare(rate, bridgeType);
     }
     rigHissRateScale = clamp(math::Sqrt(sampleRate / 48000.0), 0.5, 2.5);
     rigPinkPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * 1000.0 / sampleRate));
