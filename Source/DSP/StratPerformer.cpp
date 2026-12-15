@@ -3,11 +3,13 @@
 #include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
+#include "ProtocodusDSP/Math/RandomBits.h"
 
 namespace electry
 {
 namespace
 {
+namespace control = protocodus::dsp::control;
 namespace math = protocodus::dsp::math;
 constexpr double pi = math::kPi;
 constexpr int openNote[StratEngine::stringCount] = {40, 45, 50, 55, 59, 64};
@@ -729,9 +731,10 @@ void StratPerformer::reset() noexcept
     micRoomNow = current.micRoom;
     micRoom.Reset();
     micSignNow = current.micInvert ? -1.0 : 1.0;
-    for (auto& side : micDelay)
-        side.fill(0.0f);
-    micDelayHead = 0;
+    micDelay.Reset();
+    micTap = 0;
+    micNextTap = 0;
+    micTapMix = 0.0;
     micRan = false;
     applyPalm();
     if (!isDoublePartner && doublePartner)
@@ -3153,11 +3156,7 @@ void StratPerformer::renderRawJack(float* jackOut, int samples, bool includeRigF
                 const double s2 = 2.0 * s * c;
                 const double s3 = s * (3.0 - 4.0 * s * s);
                 const float hum = humScale * static_cast<float>(0.55 * s + 0.30 * s2 + 0.15 * s3);
-                rigNoiseState ^= rigNoiseState << 13;
-                rigNoiseState ^= rigNoiseState >> 17;
-                rigNoiseState ^= rigNoiseState << 5;
-                const float white = static_cast<float>(static_cast<std::int32_t>(rigNoiseState))
-                    * (1.0f / 2147483648.0f);
+                const float white = math::SignedXorShift32(rigNoiseState);
                 rigPinkState += pinkPole * (white - rigPinkState);
                 if (protocodus::dsp::math::Abs(rigPinkState) < 1e-12f)
                     rigPinkState = 0.0f;
@@ -3190,12 +3189,7 @@ void StratPerformer::render(float* left, float* right, int samples, Taps taps) n
     const double targetGain = outputGain;
     const double gainAlpha = outputGainAlpha;
     auto nextGain = [&]() noexcept {
-        if (outputGainCurrent != targetGain)
-        {
-            outputGainCurrent += gainAlpha * (targetGain - outputGainCurrent);
-            if (math::Abs(targetGain - outputGainCurrent) < 1.0e-6)
-                outputGainCurrent = targetGain;
-        }
+        outputGainCurrent = control::SettlingGlide(outputGainCurrent, targetGain, gainAlpha, 1.0e-6);
         return outputGainCurrent;
     };
     // The microphone runs while it is heard or fading out; when it starts
@@ -3205,10 +3199,10 @@ void StratPerformer::render(float* left, float* right, int samples, Taps taps) n
         || current.micRoom > 0.0 || micRoomNow > 0.0 || micRoom.Active();
     if (micOn && !micRan)
     {
-        micTap = math::Min(amp.delaySamples(), micDelaySize - 1);
+        micTap = math::Clamp(amp.delaySamples(), 0, micDelaySize - 1);
+        micNextTap = micTap;
         micTapMix = 0.0;
-        for (auto& side : micDelay)
-            side.fill(0.0f);
+        micDelay.Reset();
     }
     micRan = micOn;
     // Recording the dry mic does not enable its sends or touch the main mix.
@@ -3298,24 +3292,18 @@ void StratPerformer::render(float* left, float* right, int samples, Taps taps) n
 
 void StratPerformer::routeMic(const float* micLeft, const float* micRight, int samples) noexcept
 {
-    const auto smooth = [this](double& value, double target) noexcept {
-        value = value < target ? math::Min(value + micStep, target) : math::Max(value - micStep, target);
-    };
     const double sign = current.micInvert ? -1.0 : 1.0;
-    const int delay = math::Min(amp.delaySamples(), micDelaySize - 1);
+    const int delay = math::Clamp(amp.delaySamples(), 0, micDelaySize - 1);
     for (int i = 0; i < samples; ++i)
     {
-        smooth(micLevelNow, current.micLevel);
-        smooth(micAmpNow, current.micAmp);
-        smooth(micCabNow, current.micCab);
-        smooth(micRoomNow, current.micRoom);
-        if (micSignNow != sign)
-            micSignNow = micSignNow < sign ? math::Min(micSignNow + 2.0 * micStep, sign)
-                                           : math::Max(micSignNow - 2.0 * micStep, sign);
-        micDelay[0][static_cast<size_t>(micDelayHead)] = micLeft[i];
-        micDelay[1][static_cast<size_t>(micDelayHead)] = micRight[i];
-        const size_t heard = static_cast<size_t>((micDelayHead - micTap) & (micDelaySize - 1));
-        double l = micDelay[0][heard], r = micDelay[1][heard];
+        micLevelNow = control::Slew(micLevelNow, current.micLevel, micStep);
+        micAmpNow = control::Slew(micAmpNow, current.micAmp, micStep);
+        micCabNow = control::Slew(micCabNow, current.micCab, micStep);
+        micRoomNow = control::Slew(micRoomNow, current.micRoom, micStep);
+        micSignNow = control::Slew(micSignNow, sign, 2.0 * micStep);
+        micDelay.Write(math::Float2::Of(micLeft[i], micRight[i]));
+        const math::Float2 heard = micDelay.Tap(micTap);
+        double l = heard[0], r = heard[1];
         if (micTap != delay || micTapMix > 0.0)
         {
             // Bypassing the amp or changing model can move its output by
@@ -3325,16 +3313,15 @@ void StratPerformer::routeMic(const float* micLeft, const float* micRight, int s
                 micNextTap = delay;
             micTapMix = micTap == delay ? math::Max(0.0, micTapMix - micStep)
                                         : math::Min(1.0, micTapMix + micStep);
-            const size_t next = static_cast<size_t>((micDelayHead - micNextTap) & (micDelaySize - 1));
-            l += micTapMix * (micDelay[0][next] - l);
-            r += micTapMix * (micDelay[1][next] - r);
+            const math::Float2 next = micDelay.Tap(micNextTap);
+            l += micTapMix * (next[0] - l);
+            r += micTapMix * (next[1] - r);
             if (micTapMix == 1.0)
             {
                 micTap = micNextTap;
                 micTapMix = 0.0;
             }
         }
-        micDelayHead = (micDelayHead + 1) & (micDelaySize - 1);
         // Amp input precedes oversampling. All other destinations follow
         // the amp's group delay, including the independent studio return.
         const double volts = micVoltsPerPascal * micSignNow;

@@ -1158,16 +1158,9 @@ double StratString::noiseAtSlip(double ageSamples) noexcept
     const double at = math::Floor(tick);
     while (pickNoiseTick < at + 2.0)
     {
-        const auto nextWhite = [](std::uint32_t& st) noexcept {
-            st ^= st << 13;
-            st ^= st >> 17;
-            st ^= st << 5;
-            return static_cast<float>(static_cast<std::int32_t>(st))
-                * (1.0f / 2147483648.0f);
-        };
-        float white = nextWhite(pickBaseNoiseState);
+        float white = math::SignedXorShift32(pickBaseNoiseState);
         if (pickNoiseBlend > 0.0f && pickStrokeNoiseState != 0u)
-            white = (1.0f - pickNoiseBlend) * white + pickNoiseBlend * nextWhite(pickStrokeNoiseState);
+            white = (1.0f - pickNoiseBlend) * white + pickNoiseBlend * math::SignedXorShift32(pickStrokeNoiseState);
         const double u = ++pickNoiseTick / (stickRelease * pickClockRate);
         const double w = u < 1.0 ? math::Sin(pi * u) : 0.0;
         const float x = static_cast<float>(w * static_cast<double>(white));

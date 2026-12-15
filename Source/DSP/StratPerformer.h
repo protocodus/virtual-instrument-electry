@@ -1,7 +1,9 @@
 #pragma once
 
 #include "ProtocodusDSP/Dynamics/OutputStage.h"
+#include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Math/Random.h"
+#include "ProtocodusDSP/Math/Simd.h"
 #include "StratAmp.h"
 #include "StratEngine.h"
 
@@ -397,8 +399,7 @@ private:
     static constexpr int micDelaySize = 64;
     std::array<float, 64> micBuf {};
     std::array<float, 64> partnerMicBuf {};
-    std::array<std::array<float, micDelaySize>, 2> micDelay {};
-    int micDelayHead = 0;
+    protocodus::dsp::filters::LazyRing<protocodus::dsp::math::Float2, micDelaySize> micDelay {};
     int micTap = 0, micNextTap = 0;
     double micTapMix = 0.0;
     struct MicBus
