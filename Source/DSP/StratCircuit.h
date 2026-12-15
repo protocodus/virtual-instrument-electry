@@ -101,19 +101,19 @@ public:
     // vintage Stratocaster values; no treble bleed.
     static constexpr double potOhms = 250e3;
     static constexpr double toneFarads = 0.1e-6;
-    // Voiced within the reported range: ~6.5 m of cable at about 100 pF/m (650 pF).
+    // Voiced within the reported range: ~4.7 m of cable at about 100 pF/m (470 pF).
     // Lemme gives 300 to 1000 pF for ordinary guitar cables.
-    static constexpr double cableFarads = 650e-12;
+    static constexpr double cableFarads = 470e-12;
 
-    // The Telecaster's coils: Fender's Pure Vintage '52 Telecaster set
-    // (product listing 0992119000), Alnico 3, enamel wire, flush poles. The
-    // neck: 7.2 kOhm and 2.4 H, under its chrome cover; the bridge: 6.6 kOhm
-    // and 3.8 H, on its copper-plated steel base plate, which the listed
-    // inductance includes.
+    // The Telecaster's coils: neck from Fender's Pure Vintage '52 Telecaster set
+    // (0992119000, Alnico 3, enamel wire, flush poles: 7.2 kOhm and 2.4 H under
+    // its chrome cover); bridge calibrated to Fender's Pure Vintage '64 spec
+    // (6.6 kOhm and 2.68 H on its steel base plate), chosen by ear over the
+    // darker 3.8 H '52 coil against a '58 Telecaster DI reference (2026-12-14).
     static constexpr double teleNeckOhms = 7200.0;
     static constexpr double teleNeckHenries = 2.4;
     static constexpr double teleBridgeOhms = 6600.0;
-    static constexpr double teleBridgeHenries = 3.8;
+    static constexpr double teleBridgeHenries = 2.68;
     // Winding capacitance. The neck's, under its grounded cover: Zollner's
     // Tele-52 neck coil resonates unloaded at 8.3 kHz (5.15), 150 pF with
     // its 2.4 to 2.5 H. The bridge's is an estimate within Lemme's 80 to
@@ -137,10 +137,10 @@ public:
     // gaps).
     static constexpr double teleNeckEddyOhms = 320e3;
     static constexpr double teleBridgeEddyOhms = 340e3;
-    // One master Tone of 250 kOhm, audio taper, with 0.05 uF: the value
-    // reported for Fender's vintage-style Telecasters (estimate; the
-    // 0.047 uF of current production moves its corner 6 %).
-    static constexpr double teleToneFarads = 0.05e-6;
+    // One master Tone of 250 kOhm, audio taper, with 0.022 uF: classic late-'50s/'60s
+    // Telecaster value, matching the measured 50%-rotation rolloff of the '58
+    // Telecaster DI reference and chosen in listening tests (2026-12-14).
+    static constexpr double teleToneFarads = 0.022e-6;
     // The standard guitar-amplifier input.
     static constexpr double ampInputOhms = 1e6;
     // Numerical conventions, not voicing: a closed contact and each end of a

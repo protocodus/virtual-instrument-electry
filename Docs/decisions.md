@@ -4,6 +4,64 @@ Directions chosen by ear, recorded per the A–Z listening-test convention in
 the repository's `CLAUDE.md`. A choice made by ear is recorded as made by ear,
 never written up as though a measurement had settled it.
 
+## 2026-12-14 — Telecaster '64 bridge spec, wound-string wrap loss, crisp pick & 470 pF cable (1: C, 2: B, 3: B, 5: E, 6: A)
+
+Decided: calibrating Electry's T-style and S-style DI models against the owner's
+licensed Kontakt DI captures (*Session Guitarist – Electric Vintage* '58
+Telecaster, *Session Guitarist – Electric Mint* '60 Stratocaster, and *Shreddage
+3.5 Stratus FREE* Stratocaster, rendered dry at 48 kHz; no commercial sample
+data or library state is committed).
+
+**Pass 1 (Sets 1–4, 48 kHz 24-bit mono PCM WAVs, non-blind):**
+
+- **Set 1 — Telecaster bridge pickup & tone circuit** (`phrase-tele`, bridge,
+  whole-file RMS matched to `-20.00 dBFS`, both Tone 100% and Tone 50%):
+  - `A`: shipping 3.11.0 (`'52` 3.80 H, 120 pF, `0.05 µF` tone cap, `bridgeDb = +2.2 dB`).
+  - `B`: Pure Vintage `'58` spec (`6.72 kΩ, 3.17 H, 124 pF, 0.022 µF`, `bridgeDb = +1.4 dB`).
+  - `C`: Pure Vintage `'64` spec (`6.60 kΩ, 2.68 H, 120 pF, 0.022 µF`, `bridgeDb = +0.7 dB`).
+  - **The owner chose `C`** (`Bridge − Neck` 4–7 kHz error moved from `-6.86` to
+    `-0.82 dB` combined with Set 2/3, and Tone 50% RMSE vs Electric Vintage
+    improved from `1.56` to `0.96 dB`).
+- **Set 2 — Wound-string high-frequency `wrapLoss`** (`phrase-wound`, whole-file
+  RMS matched to `-23.01 dBFS` Strat / `-22.28 dBFS` Tele):
+  - `A`: shipping `wrapLoss = {71.0, 88.0, 50.0}` dB/s at 2.8 kHz.
+  - `B`: `{45.0, 58.0, 30.0}` dB/s at 2.8 kHz, re-pinned to the three DI guitars'
+    `2.8–4.2 kHz` decay rates (`4.2 kHz` E2/A2/D3 median moved from `162.1` to
+    `115.2 dB/s`; Strat Bridge 4–7 kHz gap vs Mint moved from `-6.53` to `-0.26 dB`).
+  - **The owner chose `B`.**
+- **Set 3 — Low-register `130 Hz` provisional broad mode** (`phrase-low-sustain`,
+  G2/A2/C3/D3/F3 held 2.1 s, neck pickup, matched on first 250 ms post-onset to
+  `-18.00 dBFS` so sustain differences remain audible):
+  - `A`: shipping `broadRoot = 0.0387298` (`1.50e-3 s/kg`) beside Fleischer's
+    three measured modes.
+  - `B`: Fleischer's three measured modes only (`broadRoot = 0.0`), restoring
+    natural G2/A2/C3/D3 fundamental decay (`4.1/5.0/7.8/4.7` → `3.0/3.7/5.8/3.3 dB/s`
+    vs EV `2.9/3.3/4.3/2.9` and Mint `2.9/4.0/4.4/3.2 dB/s`).
+  - **The owner chose `B`.**
+
+**Pass 2 (Sets 5–6, `phrase-tele`, 48 kHz 24-bit mono PCM WAVs, whole-file RMS matched to `-20.00 dBFS` Tele / `-20.32..-20.38 dBFS` Strat, non-blind):**
+
+- **Set 5 — Fundamental tone, cable/EQ & pick physics:**
+  - `A`: shipping 3.11.0; `B`: Pass 1 winners (`1:C, 2:B, 3:B`).
+  - `C`: `B` with `300 pF` studio cable, post-circuit `bodyWarmth`/`topSmooth`
+    removed, crisp pick slip (`fleshBlend = 0.16`, `40 mg` tip, `5 kHz` HP,
+    `12.5 kHz` cap, `0.22/0.15/0.20` scrape/click).
+  - `D`: `C` + `pickMetres = 130 mm`, `pickLine = {-12,-9,2,5,7,7} mm`,
+    `heldShare = 0.72`, `pushRatio = 1.35` (strengthens `<250 Hz` fundamental
+    body without boosting `0.5–2 kHz`).
+  - `E`: `D` with standard `470 pF` cable, `9.5 kHz` pick cap, and `0.19/0.13/0.17`
+    scrape/click depths.
+  - **The owner chose `E`** (every band from 60 Hz to 10 kHz within `-2.00` to
+    `+2.92 dB` of Electric Vintage).
+- **Set 6 — Natural imperfections, fret landings & finger noise:**
+  - `A`: Set 5 `E` (`playerNoise = 0`, `lookahead = off`, shipping lift/crown settings).
+  - `B`: `A` + zero-hum `playerNoise = 0.45`, `lookahead = on`, gentler releases.
+  - `C`: `B` + boosted `shiftNewtons`/`slideNewtons`/`releaseBrushNewtons`/`landingShare`
+    and `0.85x` fret-crown clearance.
+  - **The owner chose `A`** ("set 6 - B and C sound like wah wah, i do not like
+    them, stay with A"), rejecting Set 6 B and C and leaving `playerNoise`,
+    `lookahead`, release damping, and fret-crown clearance untouched.
+
 ## 2026-12-10 — the strings feel the whole measured neck and body (B)
 
 Decided: how much of the guitar's wood the strings should feel at the frets,

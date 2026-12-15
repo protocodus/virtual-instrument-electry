@@ -90,7 +90,7 @@ constexpr int ordinaryVelocity = 77;
 // 2.7 and 6.5 dB over, every string's whole 260 ms within -2.1 to 2.8.
 constexpr double gripDepth = 0.0003;
 constexpr double mediumStiffness = 6000.0;
-constexpr double mediumTipKilograms = 80e-6;
+constexpr double mediumTipKilograms = 40e-6;
 constexpr double mediumThickness = 0.73e-3;
 constexpr double thinThickness = 0.46e-3;
 constexpr double heavyThickness = 1.0e-3;
@@ -112,8 +112,8 @@ constexpr double heavyThickness = 1.0e-3;
 // +0.9 dB with pushes of 0.54 and 0.38; 1.5 and 2.5 times the speed give
 // first swings of 0.63 and 0.75, and the attack's third octaves (above)
 // 0.2 to 0.3 dB further off.
-constexpr double heldShare = 0.50;
-constexpr double pushRatio = 1.75;
+constexpr double heldShare = 0.72;
+constexpr double pushRatio = 1.35;
 
 // No two strokes are alike: the hand lands a little nearer the bridge or
 // further from it, and pushes a little harder or softer. On the Strat
@@ -139,7 +139,7 @@ constexpr double pickScatterMetres = 0.006;
 // mean of 109 mm (StratControls::pickMetres). At one place for every
 // string, 130 mm, the partials stood 6.6 dB from the recording's (mean
 // absolute, all 78 notes); at these, 4.5.
-constexpr double pickLine[6] = {-0.020, -0.016, 0.003, 0.007, 0.012, 0.012};
+constexpr double pickLine[6] = {-0.012, -0.009, 0.002, 0.005, 0.007, 0.007};
 constexpr double forceScatter = 0.10;
 
 // The palm, fitted to the palm mutes of IDMT-SMT-Guitar's Stratocaster
@@ -2744,9 +2744,9 @@ void StratPerformer::runEvent(const Event& e) noexcept
     }
     // Near the bridge saddle the string's transverse boundary stiffness is
     // higher so the pick slips off more crisply; over the neck it yields longer.
-    const double refPick = 0.109 + pickLine[s];
+    const double refPick = 0.130 + pickLine[s];
     const double boundaryYield = pinched
-        ? math::Pow(clamp(current.pickMetres / 0.109, 0.35, 2.2), 0.22)
+        ? math::Pow(clamp(current.pickMetres / 0.130, 0.35, 2.2), 0.22)
         : math::Pow(clamp(pickAt / refPick, 0.35, 2.2), 0.22);
     double relSeconds
         = boundaryYield * (upstroke && !e.fingerStroke ? 0.92 : 1.0) * releaseSeconds(s, force, e.fingerStroke);

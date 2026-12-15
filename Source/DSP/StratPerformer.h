@@ -16,7 +16,7 @@ namespace electry
 struct StratControls
 {
     StratCircuit::Controls circuit {};
-    double pickMetres = 0.109;    // pick position from the bridge, mean over the strings, 0.025 to 0.250
+    double pickMetres = 0.130;    // pick position from the bridge, mean over the strings, 0.025 to 0.250
     double pick = 0.5;            // plectrum, 0 thin to 1 heavy
     double strumSeconds = 0.008;  // pick travel from one string to the next at an ordinary stroke, 0 to 0.040
     double releaseNoise = 0.5;    // finger-lift release noise, 0 silent to 1 full

@@ -387,11 +387,6 @@ void StratEngine::prepare(double sampleRate, TeleBridge bridgeType) noexcept
     pickupFade.Prepare(stringRate, 0.004);
     body.prepare(stringRate);
     placePickups();
-    bodyWarmth = protocodus::dsp::filters::Design(
-        protocodus::dsp::filters::Shape::LowShelf, 320.0, 0.65, 2.0, stringRate);
-    topSmooth = protocodus::dsp::filters::Design(
-        protocodus::dsp::filters::Shape::HighShelf, 3000.0, 0.65, -2.5, stringRate);
-    bodyVoicingTrim = 0.92;
     designKaiserDecimator<16>(decimator, halfbandBeta);
     designKaiserDecimator<8>(decimator2, halfbandBeta);
     recorder.Prepare(decimator, decimator2);
@@ -419,8 +414,6 @@ void StratEngine::reset() noexcept
     circuit.reset();
     pickupFade.Reset();
     modelFade.Reset();
-    bodyWarmth.Clear();
-    topSmooth.Clear();
     decimator.Reset();
     decimator2.Reset();
     recorder.Reset();
@@ -908,10 +901,9 @@ double StratEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
     double neckVolts = emf[0], bridgeVolts = emf[2];
     if (guitar == StratCircuit::Guitar::tele)
         teleCoils.process(neckVolts, bridgeVolts);
-    const double raw = modelFade.Process(pickupFade.Process(circuit, [&](StratCircuit& path) noexcept {
+    return modelFade.Process(pickupFade.Process(circuit, [&](StratCircuit& path) noexcept {
         return path.process(neckVolts, emf[1], bridgeVolts);
     }));
-    return bodyVoicingTrim * topSmooth.Process(bodyWarmth.Process(raw));
 }
 
 void StratEngine::process(float* jackVolts, float* micPascals, int samples, CoilBuffers coils) noexcept

@@ -62,6 +62,14 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.0 — 2026-12-14 — Telecaster '64 bridge, wound-string HF & fundamental voicing
+
+Calibrated against licensed dry DI captures (*Session Guitarist – Electric Vintage* '58 Telecaster, *Electric Mint* '60 Stratocaster, and *Shreddage 3.5 Stratus FREE*) and chosen via A–Z listening tests (`Docs/decisions.md`):
+
+- Telecaster bridge coil updated to Pure Vintage `'64` inductance (`2.68 H`), `+0.7 dB` sensitivity, and `0.022 µF` master tone capacitor (`StratCircuit.h`, `StratEngine.h`).
+- Removed the post-circuit `bodyWarmth`/`topSmooth` EQ shelves, returned `cableFarads` to `470 pF`, and calibrated crisp celluloid pick slip (`40 mg` tip, `fleshBlend = 0.16`, `5 kHz` / `9.5 kHz` shaping) with `130 mm` default pick position (`heldShare = 0.72`, `pushRatio = 1.35`) for fuller `<250 Hz` fundamental weight and clear `3.5–10 kHz` attack.
+- Re-pinned wound-string `wrapLoss` (`45 / 58 / 30 dB/s` at `2.8 kHz`) and retired the provisional `130 Hz` broad body mode (`StratBody::broadRoot = 0.0`), leaving Fleischer's three measured neck/body modes alone.
+
 ### 3.11.0 — 2026-12-13 — Recording outputs
 
 Optional pre-fader DI, amp and stereo cabinet feeds, individual open-circuit
@@ -1107,10 +1115,10 @@ the displayed values before a preset is applied.
 ## Known gaps
 
 - **Telecaster specimen measurements:** The Telecaster shares its string decay
-  and neck behavior with the Stratocaster; its bridge coil capacitance/sensitivity
-  and steel bridge-plate eddy losses remain estimates. The available
-  [neck-pickup notes](Docs/validation/string-contact-2026-12-13.md)
-  cannot establish the bridge response.
+  and neck behavior with the Stratocaster; its bridge inductance (`2.68 H`),
+  bridge sensitivity (`+0.7 dB`), and `0.022 µF` tone capacitor were chosen by
+  measurement and listening against a '58 Telecaster DI library, while bridge
+  winding capacitance and steel bridge-plate eddy losses remain estimates.
 - **Two-plane partial beating.** The plain strings now have different
   effective lengths for the two planes based on wire stiffness. The
   fastest beating is closer to the recorded Strat. Its depth and rate
@@ -1121,9 +1129,9 @@ the displayed values before a preset is applied.
   captures; behind-nut ring and loose-hardware chatter levels are procedural estimates.
 - **Neck and body:** The three measured modes are one Stratocaster's, read
   from Fleischer's published plots; nothing is measured behind the bridge, on
-  the headstock or above 500 Hz. The broad 130 Hz mode covers the remaining
-  mean low-register loss in the bearing model. Some low notes still fade
-  faster than the recordings. Individual sympathetic lines and wire losses
+  the headstock or above 500 Hz. The earlier provisional `130 Hz` broad mode
+  has been retired after three DI libraries confirmed faster-than-real `C3`/`D3`/`G2`
+  decay with it active. Individual sympathetic lines and wire losses
   need a joint fit. The vibrato block's give at the saddles and the neck's
   58 Hz mode are omitted. The pickups follow the three measured shapes.
   Flex in their mounts is unknown.

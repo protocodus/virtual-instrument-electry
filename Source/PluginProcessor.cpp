@@ -1740,7 +1740,7 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.circuit.toneNeck = valueOf (parameterPointers.toneNeck, 0.0f, 1.0f, 1.0f);
     next.circuit.toneMiddle = valueOf (parameterPointers.toneMiddle, 0.0f, 1.0f, 1.0f);
 
-    next.pickMetres = 0.001 * valueOf (parameterPointers.pickPosition, 25.0f, 250.0f, 109.0f);
+    next.pickMetres = 0.001 * valueOf (parameterPointers.pickPosition, 25.0f, 250.0f, 130.0f);
     next.pick = valueOf (parameterPointers.pick, 0.0f, 1.0f, 0.5f);
     next.strumSeconds = 0.001 * valueOf (parameterPointers.strum, 0.0f, 40.0f, 8.0f);
     next.releaseNoise = valueOf (parameterPointers.releaseNoise, 0.0f, 1.0f, 0.5f);

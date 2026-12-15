@@ -68,9 +68,9 @@ constexpr double pickLossPerSecond = 1.10;
 // only the partials it could follow for 1.5 s had read the wound strings'
 // top at 10 to 40 dB/s: the fast ones were gone before it began.)
 constexpr StratString::Construction strings[StratString::stringCount] = {
-    {82.4068892, 6.82460e-3, 1.50e-4, 25.0, 11.5, 4000.0, 4.0, 71.0, true, 0.35e-3},  // E2 .046w
-    {110.000000, 4.27948e-3, 7.1e-5, 24.5, 10.0, 4000.0, 3.0, 88.0, true, 0.23e-3},   // A2 .036w
-    {146.832384, 2.26278e-3, 6.2e-5, 24.0, 8.5, 4000.0, 2.14, 50.0, true, 0.15e-3},   // D3 .026w
+    {82.4068892, 6.82460e-3, 1.50e-4, 25.0, 11.5, 4000.0, 4.0, 45.0, true, 0.35e-3},  // E2 .046w
+    {110.000000, 4.27948e-3, 7.1e-5, 24.5, 10.0, 4000.0, 3.0, 58.0, true, 0.23e-3},   // A2 .036w
+    {146.832384, 2.26278e-3, 6.2e-5, 24.0, 8.5, 4000.0, 2.14, 30.0, true, 0.15e-3},   // D3 .026w
     {195.997718, 1.14327e-3, 1.128e-4, 23.4, 7.0, 8000.0, 1.00, 0.0, false, 0.0},     // G3 .017
     {246.941651, 6.68602e-4, 4.15e-5, 18.5, 5.5, 8000.0, 1.38, 0.0, false, 0.0},      // B3 .013
     {329.627557, 3.95554e-4, 1.38e-5, 14.2, 4.0, 8000.0, 1.55, 0.0, false, 0.0},      // E4 .010
@@ -103,9 +103,9 @@ constexpr double landingShare = 0.55;
 // slip window so single-coil strumming, dead notes and palm-muted attacks keep
 // crisp celluloid attack bite without altering DC or fundamental energy.
 constexpr double pickBevelMetres = 0.00055;
-constexpr double pickWrapDepth = 0.16;
-constexpr double pickPlainScrapeDepth = 0.11;
-constexpr double pickEdgeClickDepth = 0.14;
+constexpr double pickWrapDepth = 0.19;
+constexpr double pickPlainScrapeDepth = 0.13;
+constexpr double pickEdgeClickDepth = 0.17;
 constexpr double pickScrapeRefSeconds = 0.00075;
 
 double clamp(double value, double low, double high) noexcept
@@ -298,8 +298,8 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     rubOsc.Prepare(sampleRate);
     rubLp1.Set(2000.0, sampleRate);
     rubLp2.Set(2000.0, sampleRate);
-    pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 3800.0 / pickClockRate));
-    pickTopCap.Set(9000.0, pickClockRate);
+    pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 5000.0 / pickClockRate));
+    pickTopCap.Set(9500.0, pickClockRate);
     palm.texture = filters::Design(filters::Shape::BandPass, 1650.0, 0.88, 0.0, palmTextureRate);
 
     tuned = false;
@@ -1574,7 +1574,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         const bool finished = u >= 1.0 || releasePosition >= releaseLength;
         if (finished)
             releasePosition = releaseLength;
-        constexpr double fleshBlend = 0.34;
+        constexpr double fleshBlend = 0.16;
         const double quarterCos = 1.0 - protocodus::dsp::math::Cos(0.5 * pi * u);
         const double raisedCos = 0.5 * (1.0 - protocodus::dsp::math::Cos(pi * u));
         double shape = (1.0 - fleshBlend) * quarterCos + fleshBlend * raisedCos;

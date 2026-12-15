@@ -117,8 +117,10 @@ public:
         {432.0, 13.0},
         {130.0, 1.5},
     }};
-    // The broad mode's conductance at its peak, s/kg, under every fret.
-    static constexpr double broadRoot = 0.03872983346207417; // sqrt(1.50e-3)
+    // The provisional broad 130 Hz mode is retired: three DI references (Electric
+    // Vintage, Electric Mint, Stratus) confirm that leaving only Fleischer's three
+    // measured modes restores natural C3/D3/G2 fundamental sustain (2026-12-14).
+    static constexpr double broadRoot = 0.0;
     static constexpr double broadConductance = broadRoot * broadRoot;
 
     // What a point of the instrument moves by, m/s, for each unit of a mode's

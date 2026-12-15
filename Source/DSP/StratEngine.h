@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ProtocodusDSP/Circuits/PickupNetwork.h"
-#include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/OnePole.h"
 #include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
@@ -29,14 +28,12 @@ public:
     // Zollner marks each pickup's low-frequency sensitivity on its data sheet
     // against a Stratocaster pickup's ("Physics of the Electric Guitar", 5.15),
     // and his Tele-52 neck stands 1.8 dB under his Strat-72, the pair the
-    // circuit's losses come from. The bridge's is an estimate. Its turns over
-    // the Strat coil's, by the two sets' listed inductances with the 6 % the
-    // base plate adds taken off, sqrt(3.58 H / 2.47 H), give 1.6 dB, and the
-    // plate itself gives 0.6 dB (5.1, Fig. 5.1.4). His table of 40 pickups
-    // (5.4.5; its values are withheld) ranks the Tele-52 bridge over every
-    // Fender Strat coil in it and the Tele-52 neck under them all.
+    // circuit's losses come from. Bridge sensitivity follows the same turns +
+    // base-plate estimate for the 2.68 H Pure Vintage '64 bridge coil:
+    // sqrt((2.68 / 1.06) / 2.47) gives +0.10 dB, and the steel base plate
+    // itself gives +0.6 dB (5.1, Fig. 5.1.4): +0.7 dB total.
     static constexpr double neckDb = -1.8;
-    static constexpr double bridgeDb = 2.2;
+    static constexpr double bridgeDb = 0.7;
     // The neck coil's cover, 0.5 mm of nickel silver, is thin against its skin
     // depth (2.7 mm at 10 kHz), so the eddy currents the strings' field
     // drives in it oppose that field as a first-order lag, which the coil's
@@ -225,9 +222,6 @@ private:
     StratCircuit circuit;
     protocodus::dsp::control::StateCrossfade<StratCircuit> pickupFade;
     protocodus::dsp::control::SourceSwitch modelFade;
-    protocodus::dsp::filters::Biquad bodyWarmth {};
-    protocodus::dsp::filters::Biquad topSmooth {};
-    double bodyVoicingTrim = 1.0;
     int phase = 0;
 
     // Requested oversampling factor (1, 2, or 4), clamped so internal stringRate <= 384 kHz.
