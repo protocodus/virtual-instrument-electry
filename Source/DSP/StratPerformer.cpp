@@ -665,11 +665,14 @@ void StratPerformer::reset() noexcept
     {
         guitar->setBend(s, 1.0);
         guitar->setFret(s, 0.0);
-        guitar->setDamper(s, 0, 0.0, 0.0);
-        guitar->setDamper(s, 1, 0.0, 0.0);
         strings[static_cast<size_t>(s)] = StringState {};
     }
     guitar->reset();
+    for (int s = 0; s < StratEngine::stringCount; ++s)
+    {
+        guitar->setDamper(s, 0, 0.0, 0.0);
+        guitar->setDamper(s, 1, 0.0, 0.0);
+    }
     if (!isDoublePartner)
     {
         amp.reset();

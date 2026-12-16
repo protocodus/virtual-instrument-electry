@@ -4777,6 +4777,24 @@ void testVibratoResetDoubleToggleAndSilenceReentry()
         p->render(l.data(), r.data(), 4800);
         check(l == r, "disabled doubleMode renders identical L/R mono jack output");
     }
+
+    // 3. Single reset() during active palm-muted ring is bit-exact against a fresh instance.
+    {
+        auto dirty = makePerformer();
+        dirty->noteOn(0, 57, 100);
+        dirty->modWheel(0.7);
+        std::vector<float> tmp(12000);
+        dirty->render(tmp.data(), 12000);
+        dirty->reset();
+        dirty->noteOn(0, 45, 100);
+        std::vector<float> yDirty(12000), yFresh(12000);
+        dirty->render(yDirty.data(), 12000);
+
+        auto fresh = makePerformer();
+        fresh->noteOn(0, 45, 100);
+        fresh->render(yFresh.data(), 12000);
+        check(yDirty == yFresh, "single reset after active palm mute is bit-exact with fresh instance");
+    }
 }
 
 void testDoubleLateGuitar()

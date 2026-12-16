@@ -383,8 +383,17 @@ void StratString::reset() noexcept
     rubLp1.Reset();
     rubLp2.Reset();
     pressPosition = pressLength = 0;
-    if (tuned && damperDelay != 0.0)
-        updateDamperTuning();
+    if (tuned)
+    {
+        // Always cancel any pending split glide left by an active palm mute
+        // or damper transition before reset() clears motion.
+        damperDelay = 0.0;
+        const double total = split.Bound(baseLoopDelay);
+        split.Snap(total);
+        updateMicSpacing(fretMetres(fret));
+        setTaps(tapMetres);
+        tunedLeftLength = split.Left();
+    }
 }
 
 void StratString::setFingerEnd(double kilogramsPerSecond) noexcept
@@ -838,20 +847,30 @@ void StratString::meetCrown(float fretMotion) noexcept
             slope = (k / 3.0) * pOld * pOld * pOld / u;
         }
     }
+    else if (pOld == 0.0)
+    {
+        // Static contact right at clearance: closed-form quadratic (ratio == 1).
+        pNew = free / (0.5 + math::Sqrt(0.25 + aq * free));
+        slope = k * pNew * pNew;
+    }
     else
     {
-        // pOld <= 0.0 and free > 0.0: entry step, solve p + aq * p^3 / (p - pOld) = free
+        // pOld < 0.0 and free > 0.0: entry step, solve p + aq * p^3 / (p - pOld) = free
         double p = free / (0.5 + math::Sqrt(0.25 + aq * free));
         for (int iter = 0; iter < 4; ++iter)
         {
             const double denom = p - pOld;
+            if (!(denom > 0.0))
+                break;
             const double ratio = p / denom;
             const double f = p + aq * p * p * ratio - free;
             const double df = 1.0 + aq * p * ratio * (3.0 - ratio);
             p = clamp(p - f / df, 0.0, free);
         }
         pNew = p;
-        slope = pNew > 0.0 ? (k / 3.0) * pNew * pNew * (pNew / (pNew - pOld)) : 0.0;
+        slope = (pNew > 0.0 && (pNew - pOld) > 0.0)
+            ? (k / 3.0) * pNew * pNew * (pNew / (pNew - pOld))
+            : 0.0;
     }
     crown.displacement = crown.clearance + pNew;
     const double dv = -slope;
