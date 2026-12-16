@@ -90,6 +90,9 @@ constexpr int ordinaryVelocity = 77;
 // is flat over 80 to 120 mg and 0.2 to 0.3 mm: 80 mg (181 us) and 0.3 mm,
 // its middle, read 3.48 and 3.37 dB, and the plain strings' first 50 ms 1.9,
 // 2.7 and 6.5 dB over, every string's whole 260 ms within -2.1 to 2.8.
+// 3.12.0 lightens the tip to 40 mg (128 us), outside that fit's flat 80 to
+// 120 mg, chosen by ear for a crisper slip against DI captures
+// (Docs/decisions.md, 2026-12-14, Set 5 C).
 constexpr double gripDepth = 0.0003;
 constexpr double mediumStiffness = 6000.0;
 constexpr double mediumTipKilograms = 40e-6;
@@ -113,7 +116,10 @@ constexpr double heavyThickness = 1.0e-3;
 // and +0.6 against 0.84, 0.30 and +0.6. Holding 0.4 and 0.6 gives +1.5 and
 // +0.9 dB with pushes of 0.54 and 0.38; 1.5 and 2.5 times the speed give
 // first swings of 0.63 and 0.75, and the attack's third octaves (above)
-// 0.2 to 0.3 dB further off.
+// 0.2 to 0.3 dB further off. 3.12.0 holds 0.72 and pushes at 1.35 times
+// the release speed, chosen by ear for a fuller fundamental below 250 Hz
+// without more at 0.5 to 2 kHz (Docs/decisions.md, 2026-12-14, Set 5 D):
+// not the readings above.
 constexpr double heldShare = 0.72;
 constexpr double pushRatio = 1.35;
 
@@ -140,7 +146,10 @@ constexpr double pickScatterMetres = 0.006;
 // nearest the recording's: 89, 93, 112, 116, 121 and 121 mm, about their
 // mean of 109 mm (StratControls::pickMetres). At one place for every
 // string, 130 mm, the partials stood 6.6 dB from the recording's (mean
-// absolute, all 78 notes); at these, 4.5.
+// absolute, all 78 notes); at these, 4.5. 3.12.0 places them at 118, 121,
+// 132, 135, 137 and 137 mm, about a mean of 130, chosen by ear for more
+// fundamental below 250 Hz against DI captures (Docs/decisions.md,
+// 2026-12-14, Set 5 D): not the fit above.
 constexpr double pickLine[6] = {-0.012, -0.009, 0.002, 0.005, 0.007, 0.007};
 constexpr double forceScatter = 0.10;
 
@@ -2102,6 +2111,11 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
 double StratPerformer::strumTravelSeconds(double strumSeconds, double velocity) noexcept
 {
     return strumSeconds * ordinaryVelocity / math::Max(velocity, 0.5 * ordinaryVelocity);
+}
+
+double StratPerformer::pickLineMetres(int stringIndex) noexcept
+{
+    return pickLine[stringIndex < 0 ? 0 : stringIndex % StratEngine::stringCount];
 }
 
 // During a run the heel rocks on the bridge over several notes. The pick

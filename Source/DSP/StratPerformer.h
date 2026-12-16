@@ -107,6 +107,9 @@ public:
     // The pick's travel from one string to the next on a stroke of this
     // velocity (the stroke's mean), for a Strum setting: StratPerformer.cpp.
     static double strumTravelSeconds(double strumSeconds, double velocity) noexcept;
+    // Where the pick strikes each string, metres nearer the neck than the
+    // Pick Position control (the hand's slant across the strings).
+    static double pickLineMetres(int stringIndex) noexcept;
 
     enum class Articulation : std::uint8_t
     {

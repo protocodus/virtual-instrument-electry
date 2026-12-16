@@ -470,9 +470,9 @@ void testFirstUpstrokePickPosition()
             auto p = makePerformer();
             electry::StratControls controls;
             controls.circuit.position = electry::StratCircuit::Position::bridge;
-            // 3.12.0 crisp pick release (`fleshBlend = 0.16`) shifts the effective
-            // acoustic pluck centroid ~5 mm nearer the bridge from -0.012 m.
-            controls.pickMetres = p->engine().fretMetres(5, fret) / 3.0 - 0.007;
+            // The pick lands at L/3 on the high E: the control less that
+            // string's place on the hand's slant.
+            controls.pickMetres = p->engine().fretMetres(5, fret) / 3.0 - StratPerformer::pickLineMetres(5);
             p->setControls(controls);
             p->noteOn(0, StratPerformer::firstStrokeKey + up, 1);
             p->noteOn(0, 64 + fret, 1, 5);
@@ -837,6 +837,10 @@ void testRestingHand()
         const auto z = render(*q, 1.0);
         return level(z, 0.5, 0.4, 110.0);
     };
+    // The open A's own level, not its level over the B-flat's: the second
+    // B-flat is the hand's next stroke, not a copy of the first, and from
+    // 3.12.0's pick place on it sustains 3.9 dB under the fresh one (1.9
+    // before) while the open A rings the same, 0.1 dB apart (0.1 before).
     const double fresh = sympathy(false), after = sympathy(true);
     std::printf("open A under a B-flat: fresh %.1f dB, after a release %.1f dB\n", fresh, after);
     check(std::abs(after - fresh) < 1.0, "the free strings ring again from the next stroke");
