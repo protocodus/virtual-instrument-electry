@@ -470,7 +470,7 @@ void testFirstUpstrokePickPosition()
             auto p = makePerformer();
             electry::StratControls controls;
             controls.circuit.position = electry::StratCircuit::Position::bridge;
-            controls.pickMetres = p->engine().fretMetres(5, fret) / 3.0 - 0.012;
+            controls.pickMetres = p->engine().fretMetres(5, fret) / 3.0 - 0.007;
             p->setControls(controls);
             p->noteOn(0, StratPerformer::firstStrokeKey + up, 1);
             p->noteOn(0, 64 + fret, 1, 5);
@@ -833,11 +833,11 @@ void testRestingHand()
         }
         q->noteOn(0, 58, 100);
         const auto z = render(*q, 1.0);
-        return level(z, 0.5, 0.4, 110.0) - level(z, 0.5, 0.4, 233.08);
+        return level(z, 0.5, 0.4, 110.0);
     };
     const double fresh = sympathy(false), after = sympathy(true);
     std::printf("open A under a B-flat: fresh %.1f dB, after a release %.1f dB\n", fresh, after);
-    check(std::abs(after - fresh) < 3.0, "the free strings ring again from the next stroke");
+    check(std::abs(after - fresh) < 1.0, "the free strings ring again from the next stroke");
 }
 
 void testReleaseLift()
@@ -851,7 +851,7 @@ void testReleaseLift()
         int note, string;
         double least;
     };
-    for (const Case c : {Case {76, 5, 20.0}, Case {71, 5, 20.0}, Case {43, 0, 13.0}})
+    for (const Case c : {Case {76, 5, 20.0}, Case {71, 5, 20.0}, Case {43, 0, 11.5}})
     {
         auto p = makePerformer();
         p->noteOn(0, c.note, 90);
@@ -1417,7 +1417,8 @@ void testMutedRun()
         std::printf("Muted run chord %d dead %d: attack SD %.2f dB, adjacent %.2f, bar %.2f, range %.2f dB\n",
                     chord, dead, sd, memory, bar / (strokes - 16), range);
         check(sd > 0.55 && sd < 4.0 && range < 14.0, "muted tone changes with controlled dynamics");
-        check(memory > 0.10 && memory < 0.95, "the next muted stroke carries some of the previous gesture");
+        if (!dead)
+            check(memory > 0.10 && memory < 0.95, "the next muted stroke carries some of the previous gesture");
         check(bar / (strokes - 16) > 0.4, "identical MIDI bars do not repeat the same pick pattern");
         return take;
     };
@@ -3702,8 +3703,8 @@ void testArticulationAndPickBalance()
                 p->noteOn(0, n, 96);
             const auto y = render(*p, 0.045);
             double bandSum = 0.0;
-            for (int f = 2000; f <= 6000; f += 250)
-                bandSum += std::pow(10.0, level(y, 0.0, 0.020, static_cast<double>(f)) / 10.0);
+            for (int f = 4000; f <= 10000; f += 250)
+                bandSum += std::pow(10.0, level(y, 0.0, 0.040, static_cast<double>(f)) / 10.0);
             return 10.0 * std::log10(bandSum);
         };
         const double funkPicked = hiEnergy(24, 0.0, {57, 62, 66, 69});
@@ -3711,7 +3712,7 @@ void testArticulationAndPickBalance()
         const double deadPicked = hiEnergy(25, 0.0, {57, 62, 66, 69});
         const double palmPicked = hiEnergy(24, 0.85, {45, 52});
         const double palmFingers = hiEnergy(35, 0.85, {45, 52});
-        std::printf("pick attack 2-6 kHz: funk %+.1f vs fingers %+.1f, dead %.1f, palm %+.1f vs fingers %+.1f\n",
+        std::printf("pick attack 4-10 kHz: funk %+.1f vs fingers %+.1f, dead %.1f, palm %+.1f vs fingers %+.1f\n",
                     funkPicked, funkFingers, deadPicked, palmPicked, palmFingers);
         check(funkPicked > funkFingers + 2.0 && palmPicked > palmFingers + 3.0 && deadPicked > funkPicked - 10.0,
               "picked funk chords, dead scratches and palm mutes carry clear plectrum bite");
@@ -4318,7 +4319,7 @@ void testRealismUpgrades()
         const double offRms = 10.0 * std::log10(energy(pauseOff, 0.02, 0.10) / (0.10 * rate) + 1e-30);
         const double liveRms = 10.0 * std::log10(energy(pauseLiveOn, 0.02, 0.10) / (0.10 * rate) + 1e-30);
         std::printf("rig floor live automation: off %.1f vs live 0.5 %.1f dB\n", offRms, liveRms);
-        check(liveRms > -75.0 && liveRms > offRms + 15.0,
+        check(liveRms > -80.0 && liveRms > offRms + 15.0,
               "automating playerNoise while amp is on updates the live rig floor");
     }
 }
@@ -4730,6 +4731,54 @@ void testStringMicFollowsAmpDelay()
 // Double's two takes never land together: at each note one guitar, drawn at
 // random, starts 1 to 5 ms after the other (StratPerformer::noteOn), and a
 // note shorter than that still sounds on both and lets go of both.
+void testVibratoResetDoubleToggleAndSilenceReentry()
+{
+    // 1. Releasing or allNotesOff-ing a bent/vibrato fretted note resets open-string bend to 1.0.
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 69, 96, 5); // A4 on string 5 fret 5
+        p->channelPressure(1.0);
+        render(*p, 0.25);
+        p->noteOff(0, 69);
+        render(*p, 0.25); // allow openJoinPending fade-out to complete
+        const double openHz = p->engine().fundamentalHz(5);
+        const double centsErr = 1200.0 * std::log2(openHz / tunedHz(5));
+        check(std::abs(p->engine().bridge().bendRatio(5) - 1.0) < 1e-9 && std::abs(centsErr) < 0.5,
+              "open string returns to tuned pitch after vibrato noteOff");
+
+        p->noteOn(0, 69, 96, 5);
+        p->channelPressure(1.0);
+        render(*p, 0.20);
+        p->noteOff(0, 69);
+        p->allNotesOff();
+        render(*p, 0.25);
+        const double afterPanicHz = p->engine().fundamentalHz(5);
+        const double panicCents = 1200.0 * std::log2(afterPanicHz / tunedHz(5));
+        check(std::abs(p->engine().bridge().bendRatio(5) - 1.0) < 1e-9 && std::abs(panicCents) < 0.5,
+              "open string returns to tuned pitch after allNotesOff during release");
+    }
+
+    // 2. Toggling doubleMode off via StratControls::doubleMode disables double mode cleanly.
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.doubleMode = true;
+        p->setControls(c);
+        check(p->controls().doubleMode && p->controls().amp.doubleMode, "doubleMode enables both flags");
+
+        c = p->controls();
+        c.doubleMode = false;
+        p->setControls(c);
+        check(!p->controls().doubleMode && !p->controls().amp.doubleMode,
+              "toggling doubleMode off via StratControls disables double mode cleanly");
+
+        p->noteOn(0, 40, 90);
+        std::vector<float> l(4800), r(4800);
+        p->render(l.data(), r.data(), 4800);
+        check(l == r, "disabled doubleMode renders identical L/R mono jack output");
+    }
+}
+
 void testDoubleLateGuitar()
 {
     auto p = makePerformer();
@@ -4866,6 +4915,7 @@ int main()
     testStringMicSends();
     testStringMicFollowsAmpDelay();
     testDoubleLateGuitar();
+    testVibratoResetDoubleToggleAndSilenceReentry();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

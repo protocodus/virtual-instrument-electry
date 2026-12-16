@@ -51,7 +51,15 @@ template <typename T>
 [[nodiscard]] ELECTRY_FORCE_INLINE T scalarAbs(T value) noexcept
 {
     if constexpr (std::is_integral<T>::value)
-        return value < 0 ? -value : value;
+    {
+        if constexpr (std::is_signed<T>::value)
+        {
+            using Unsigned = typename std::make_unsigned<T>::type;
+            return value < 0 ? static_cast<T>(Unsigned(0) - static_cast<Unsigned>(value)) : value;
+        }
+        else
+            return value;
+    }
     else
         return protocodus::dsp::math::Abs(value);
 }

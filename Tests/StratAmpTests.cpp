@@ -521,6 +521,39 @@ void AmpModelsMicsAndDelaySamples()
         }
     }
 }
+void DcOffsetAndHeadroomCheck()
+{
+    StratControls c = withAmp();
+    c.oversampling = 2;
+    auto p = makePerformer(c);
+    render(*p, 0.25);
+    strum(*p);
+    const Stereo s = render(*p, 1.0);
+    check(finite(s), "amp + cab 2x renders finite output");
+    double meanL = 0.0, meanR = 0.0;
+    for (size_t i = s.left.size() / 2; i < s.left.size(); ++i)
+    {
+        meanL += s.left[i];
+        meanR += s.right[i];
+    }
+    const double n = static_cast<double>(s.left.size() - s.left.size() / 2);
+    check(std::abs(meanL / n) < 5e-3 && std::abs(meanR / n) < 5e-3,
+          "amp + cab output settles with negligible DC offset");
+
+    // Pre-prepare setSettings + process/processDual stays safe and passes finite input cleanly.
+    electry::StratAmp coldAmp;
+    electry::AmpSettings coldCfg;
+    coldCfg.on = true;
+    coldCfg.cabinetOn = true;
+    coldAmp.setSettings(coldCfg);
+    std::array<float, 16> coldIn {0.25f, -0.25f};
+    std::array<float, 16> coldL {}, coldR {};
+    coldAmp.process(coldIn.data(), coldL.data(), coldR.data(), 16);
+    coldAmp.processDual(coldIn.data(), coldIn.data(), coldL.data(), coldR.data(), 16);
+    check(!coldAmp.engaged() && coldL[0] == 0.25f && coldR[1] == -0.25f,
+          "StratAmp handles setSettings/process/processDual before prepare safely");
+}
+
 } // namespace
 
 int main()
@@ -536,6 +569,7 @@ int main()
     MicVolumePanAndPhase();
     IndependentAmpAndCabinet();
     AmpModelsMicsAndDelaySamples();
+    DcOffsetAndHeadroomCheck();
     if (failures > 0)
     {
         std::printf("Electry.StratAmp: %d check(s) failed\n", failures);

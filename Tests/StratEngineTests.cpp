@@ -1303,6 +1303,46 @@ void testOversamplingModes()
     }
 }
 
+void testGuitarSwitchContinuityAndNaNGuards()
+{
+    // 1. Guitar switch on held note 40 stays C^1-continuous (second difference < 0.01f at 2x).
+    {
+        auto engine = makeEngine(Position::bridge);
+        engine->setOversampling(2);
+        engine->setFret(0, 0.0);
+        engine->pluck(0, 2.5, 0.13, 0.0005);
+        render(*engine, 0.18);
+        const int delay = engine->delaySamples();
+        float worst = 0.0f;
+        StratCircuit::Controls c = engine->controls();
+        for (int i = 0; i < 4; ++i)
+        {
+            c.guitar = (i % 2) ? StratCircuit::Guitar::strat : StratCircuit::Guitar::tele;
+            engine->setControls(c);
+            const auto seg = render(*engine, 0.08);
+            for (int n = std::max(1, delay - 4); n <= delay + 5 && n + 1 < static_cast<int>(seg.size()); ++n)
+                worst = std::max(worst, std::abs(seg[static_cast<size_t>(n + 1)]
+                                                 - 2.0f * seg[static_cast<size_t>(n)]
+                                                 + seg[static_cast<size_t>(n - 1)]));
+        }
+        check(worst < 0.01f, "live guitar switch keeps second difference below 0.01f");
+    }
+
+    // 2. Non-finite or negative setExtraFretPress does not corrupt bridge tension or pitch.
+    {
+        auto engine = makeEngine(Position::neck);
+        engine->setFret(0, 5.0);
+        const double baseHz = engine->fundamentalHz(0);
+        engine->setExtraFretPress(0, std::numeric_limits<double>::quiet_NaN());
+        engine->setExtraFretPress(0, -std::numeric_limits<double>::infinity());
+        engine->setExtraFretPress(0, -0.01);
+        render(*engine, 0.02);
+        check(std::isfinite(engine->fundamentalHz(0))
+                  && std::abs(engine->fundamentalHz(0) - baseHz) < 1e-6,
+              "setExtraFretPress ignores NaN/Inf and clamps negative press");
+    }
+}
+
 } // namespace
 
 int main()
@@ -1336,6 +1376,7 @@ int main()
     testInvalidStrokePreservesMotion();
     testStickSlipRoughnessClockAndLossPassivity();
     testOversamplingModes();
+    testGuitarSwitchContinuityAndNaNGuards();
     if (failures == 0)
         std::printf("StratEngine: all checks passed\n");
     return failures == 0 ? 0 : 1;

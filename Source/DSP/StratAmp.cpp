@@ -65,6 +65,7 @@ void StratAmp::prepare(double hostRate, bool lowCpuMode)
         false
     };
     stage->Prepare(hostRate, config);
+    prepared = true;
     setSettings(current);
     reset();
 }
@@ -125,16 +126,42 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
 void StratAmp::process(const float* jack, float* left, float* right, int samples, Sends sends,
                      protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
-    if (stage)
-        stage->Process(jack, left, right, samples, sends, taps);
+    if (!prepared || !stage)
+    {
+        if (samples > 0 && left && right)
+        {
+            for (int i = 0; i < samples; ++i)
+            {
+                const float raw = jack ? jack[i] : 0.0f;
+                const float x = protocodus::dsp::math::IsFinite(raw) ? raw : 0.0f;
+                left[i] = x;
+                right[i] = x;
+            }
+        }
+        return;
+    }
+    stage->Process(jack, left, right, samples, sends, taps);
 }
 
 void StratAmp::processDual(const float* jackL, const float* jackR, float* left, float* right, int samples,
                            Sends sendL, Sends sendR,
                      protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
-    if (stage)
-        stage->ProcessDual(jackL, jackR, left, right, samples, sendL, sendR, taps);
+    if (!prepared || !stage)
+    {
+        if (samples > 0 && left && right)
+        {
+            for (int i = 0; i < samples; ++i)
+            {
+                const float rawL = jackL ? jackL[i] : 0.0f;
+                const float rawR = jackR ? jackR[i] : 0.0f;
+                left[i] = protocodus::dsp::math::IsFinite(rawL) ? rawL : 0.0f;
+                right[i] = protocodus::dsp::math::IsFinite(rawR) ? rawR : 0.0f;
+            }
+        }
+        return;
+    }
+    stage->ProcessDual(jackL, jackR, left, right, samples, sendL, sendR, taps);
 }
 
 } // namespace electry

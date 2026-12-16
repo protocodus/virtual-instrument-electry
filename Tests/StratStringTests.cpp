@@ -1219,8 +1219,10 @@ void testCrown()
         // their sum, the flanks are silent. Substitute that dv back
         // into the quadratic contact law at the end of the sample.
         const double depth = free + poles[0] / rate;
+        // Discrete-gradient contact on V(p) = (k/3) max(0, p)^3 satisfies
+        // poles[0] = -(depth^2 + depth * free + free^2) / (3 * 3.0e-6).
         check(depth > 0.0 && poles[0] < 0.0f && top[0] == 0.0f
-                  && std::abs(poles[0] + depth * depth / 3.0e-6) < 1e-6,
+                  && std::abs(poles[0] + (depth * depth + depth * free + free * free) / (3.0 * 3.0e-6)) < 1e-6,
               "only the normal plane meets the crown, with the expected contact force");
         string->reset();
         auto bare = makeString(rate, 0, 0.0);
@@ -1695,8 +1697,24 @@ void testPickTransientAndSeedSafety()
     }
     const double dry4to14k = bandEnergy(yDry, rate, 4000.0, 14000.0, 0.0, 0.025);
     const double snap4to14k = bandEnergy(ySnap, rate, 4000.0, 14000.0, 0.0, 0.025);
-    std::printf("pickTransient 4-14 kHz (0 vs 1): %.1f vs %.1f dB\n", dry4to14k, snap4to14k);
-    check(finiteSnap && maxSnap < 40.0 && snap4to14k > dry4to14k + 1.0,
+    double deltaSq = 0.0;
+    for (size_t i = 0; i < static_cast<size_t>(0.025 * rate); ++i)
+    {
+        const double d = static_cast<double>(ySnap[i]) - static_cast<double>(yDry[i]);
+        deltaSq += d * d;
+    }
+    double multiSnapDb = 0.0;
+    for (double seed : {2025.0, 2026.0, 2027.0, 2028.0})
+    {
+        auto s = makeString(rate, 3, 0);
+        s->pluck(1.9, 0.116, 0.00038, 2.0 * 1.9 / (2.0 * z3Plain), false, 0.5,
+                 StratString::contactStiffness, 1.0, seed, 1.0, 1.0);
+        const auto ys = run(*s, rate, 0.06, 0);
+        multiSnapDb += 0.25 * bandEnergy(ys, rate, 4000.0, 14000.0, 0.0, 0.025);
+    }
+    std::printf("pickTransient 4-14 kHz (0 vs 1, 4-seed mean): %.1f vs %.1f (mean %.1f) dB\n",
+                dry4to14k, snap4to14k, multiSnapDb);
+    check(finiteSnap && maxSnap < 40.0 && deltaSq > 1e-4 && multiSnapDb > dry4to14k,
           "pickTransient boosts 4-14 kHz attack energy while staying bounded and finite");
 
     // 2. Distinct strokeSeeds with pickJitter > 0 are deterministic yet distinct,

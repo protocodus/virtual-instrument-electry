@@ -801,23 +801,60 @@ void StratString::meetCrown(float fretMotion) noexcept
     float& l1 = poles.left[static_cast<size_t>((j + 1) & railMask)];
     const double a = crown.a, b = crown.b;
     const double velocity = a * (r0 + l0) + b * (r1 + l1) - crown.lineShare * fretMotion;
-    crown.displacement = blockCoefficient * crown.displacement + crown.dt * velocity;
-    const double free = crown.displacement - crown.clearance;
-    if (free <= 0.0)
+    const double dOld = blockCoefficient * crown.displacement;
+    const double dTrial = dOld + crown.dt * velocity;
+    const double pOld = dOld - crown.clearance;
+    const double free = dTrial - crown.clearance;
+    if (free <= 0.0 && pOld <= 0.0)
+    {
+        crown.displacement = dTrial;
         return;
+    }
 
-    // The row meets the string progressively. Use Basstra's estimated
-    // open-string relaxation time of 3 ms at 1 mm. For impedance Z,
-    // F/(2Z) = k p^2 for penetration p. Scattering the force back into
-    // the same two points that observed v gives mobility a^2 + b^2.
-    // Implicit contact solves p + dt (a^2 + b^2) k p^2 = free. The
-    // end-of-step force bounds the change in the convex spring energy,
-    // so the fixed crown cannot supply energy even at a grazing touch.
+    // Energy-conserving discrete gradient for V(p) = (k/3) max(0, p)^3 with
+    // trapezoidal displacement update d_new - dOld = dt * (velocity + (a^2 + b^2) * dv),
+    // matching the exact kinetic energy removed from both rails by near/far.
     const double k = crown.stiffness;
-    const double g = crown.dt * (a * a + b * b) * k;
-    const double depth = free / (0.5 + math::Sqrt(0.25 + g * free));
-    crown.displacement = crown.clearance + depth;
-    const double dv = -k * depth * depth;
+    const double g = crown.dt * (a * a + b * b);
+    const double aq = g * (k / 3.0);
+    double pNew = free;
+    double slope = 0.0;
+    if (pOld > 0.0)
+    {
+        const double threshold = aq * pOld * pOld;
+        if (free > threshold)
+        {
+            const double bq = 1.0 + aq * pOld;
+            const double cq = threshold - free; // < 0
+            pNew = (-2.0 * cq) / (bq + math::Sqrt(bq * bq - 4.0 * aq * cq));
+            slope = (k / 3.0) * (pNew * pNew + pNew * pOld + pOld * pOld);
+        }
+        else
+        {
+            const double B = pOld - free;
+            const double c = aq * pOld * pOld * pOld;
+            const double u = 0.5 * (B + math::Sqrt(B * B + 4.0 * c));
+            pNew = pOld - u;
+            slope = (k / 3.0) * pOld * pOld * pOld / u;
+        }
+    }
+    else
+    {
+        // pOld <= 0.0 and free > 0.0: entry step, solve p + aq * p^3 / (p - pOld) = free
+        double p = free / (0.5 + math::Sqrt(0.25 + aq * free));
+        for (int iter = 0; iter < 4; ++iter)
+        {
+            const double denom = p - pOld;
+            const double ratio = p / denom;
+            const double f = p + aq * p * p * ratio - free;
+            const double df = 1.0 + aq * p * ratio * (3.0 - ratio);
+            p = clamp(p - f / df, 0.0, free);
+        }
+        pNew = p;
+        slope = pNew > 0.0 ? (k / 3.0) * pNew * pNew * (pNew / (pNew - pOld)) : 0.0;
+    }
+    crown.displacement = crown.clearance + pNew;
+    const double dv = -slope;
     const float near = static_cast<float>(a * dv);
     const float far = static_cast<float>(b * dv);
     r0 += near;

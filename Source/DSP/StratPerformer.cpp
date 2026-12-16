@@ -487,9 +487,7 @@ double clamp(double value, double low, double high) noexcept
 // playerHand stream).
 double uniformDraw(std::uint32_t& state) noexcept
 {
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
+    state = protocodus::dsp::math::XorShift32(state);
     return (static_cast<double>(state) + 0.5) / 4294967296.0;
 }
 
@@ -662,6 +660,15 @@ void StratPerformer::prepare(double rate, StratEngine::TeleBridge bridgeType)
 
 void StratPerformer::reset() noexcept
 {
+    guitar->setArm(0.0);
+    for (int s = 0; s < StratEngine::stringCount; ++s)
+    {
+        guitar->setBend(s, 1.0);
+        guitar->setFret(s, 0.0);
+        guitar->setDamper(s, 0, 0.0, 0.0);
+        guitar->setDamper(s, 1, 0.0, 0.0);
+        strings[static_cast<size_t>(s)] = StringState {};
+    }
     guitar->reset();
     if (!isDoublePartner)
     {
@@ -670,17 +677,9 @@ void StratPerformer::reset() noexcept
         for (auto& side : takeSwitch)
             side.Reset();
     }
-    guitar->setArm(0.0);
     armFrom = armTo = armNow = 0.0;
     armStart = armLength = 0;
     lastArmMessage = -1;
-    for (int s = 0; s < StratEngine::stringCount; ++s)
-    {
-        guitar->setBend(s, 1.0);
-        guitar->setFret(s, 0.0);
-        guitar->setDamper(s, 1, 0.0, 0.0);
-        strings[static_cast<size_t>(s)] = StringState {};
-    }
     channelBend.fill(0.0);
     lastPickedString = -1;
     mainWheelPosition = 0.0;
@@ -818,7 +817,22 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
     current.micCab = sanitizeClamped(controls.micCab, 0.0, 1.0, 0.0);
     current.micRoom = sanitizeClamped(controls.micRoom, 0.0, 1.0, 0.0);
     current.oversampling = controls.oversampling >= 4 ? 4 : (controls.oversampling == 2 ? 2 : 1);
-    current.doubleMode = isDoublePartner ? false : (controls.doubleMode || controls.amp.doubleMode);
+    bool nextDouble = prevDouble;
+    if (!isDoublePartner)
+    {
+        if (!controls.doubleMode && !controls.amp.doubleMode)
+            nextDouble = false;
+        else if (controls.doubleMode != reqDoubleMode)
+            nextDouble = controls.doubleMode;
+        else if (controls.amp.doubleMode != reqAmpDoubleMode)
+            nextDouble = controls.amp.doubleMode;
+        else if (controls.doubleMode != controls.amp.doubleMode && prevDouble
+                 && controls.doubleMode != prevDouble)
+            nextDouble = controls.doubleMode;
+        reqDoubleMode = controls.doubleMode;
+        reqAmpDoubleMode = controls.amp.doubleMode;
+    }
+    current.doubleMode = nextDouble;
     current.amp.oversampling = current.oversampling;
     current.amp.doubleMode = current.doubleMode;
     const int prevEngineOs = guitar->oversamplingFactor();
@@ -1432,9 +1446,7 @@ bool StratPerformer::nextTiltOpposed() noexcept
 {
     // xorshift32; its top bit is even enough from stroke to stroke, and from
     // this seed the first stroke after a reset sets the planes off together.
-    tilt ^= tilt << 13;
-    tilt ^= tilt >> 17;
-    tilt ^= tilt << 5;
+    tilt = protocodus::dsp::math::XorShift32(tilt);
     return (tilt >> 31) != 0;
 }
 
@@ -1590,6 +1602,12 @@ void StratPerformer::allNotesOff() noexcept
         else
         {
             stopRub(s);
+            if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
+            {
+                st.bend = 1.0;
+                st.wheelPull = st.wheelMotion = 0.0;
+                guitar->setBend(s, 1.0);
+            }
             guitar->setFret(s, 0.0); // a lift under way, its end dropped above
         }
     }
@@ -2613,7 +2631,15 @@ void StratPerformer::runEvent(const Event& e) noexcept
     {
         // Unless the hand has fretted or struck it since.
         if (!st.fretted && st.struckAt < 0)
+        {
+            if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
+            {
+                st.bend = 1.0;
+                st.wheelPull = st.wheelMotion = 0.0;
+                guitar->setBend(s, 1.0);
+            }
             guitar->setFret(s, 0.0);
+        }
         return;
     }
     if (e.kind == EventKind::liftTouch)

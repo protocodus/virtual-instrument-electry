@@ -59,7 +59,7 @@ public:
     void processDual(const float* jackL, const float* jackR, float* left, float* right, int samples,
                      Sends sendL = {}, Sends sendR = {},
                      protocodus::dsp::rigs::AmpTaps taps = {}) noexcept;
-    bool engaged() const noexcept { return stage && stage->Engaged(); }
+    bool engaged() const noexcept { return prepared && stage && stage->Engaged(); }
     int delaySamples() const noexcept { return stage ? stage->DelaySamples() : 0; }
     bool lowCpuAmpMode() const noexcept { return useLowCpuMode; }
 
@@ -74,9 +74,9 @@ public:
     // channels (the cabinet then reads -1.2 to +0.6 dB from it), and the
     // cabinet alone reads as the jack alone does (-15.5 VU).
     static constexpr double kJackVoltsPerPascal = 0.0252;
-    static constexpr double kAmpVoltsPerJackVolt = 0.248;
-    static constexpr double kDirectOutPerSpeakerVolt = 0.0293;
-    static constexpr double kDirectCabinetVoltsPerInput = 44.6;
+    static constexpr double kAmpVoltsPerJackVolt = 0.213;
+    static constexpr double kDirectOutPerSpeakerVolt = 0.0235;
+    static constexpr double kDirectCabinetVoltsPerInput = 46.4;
     static constexpr double kWarmSeconds = 0.08;
     static constexpr double kFadeSeconds = 0.01;
     static constexpr double kControlSmoothSeconds = 0.010;
@@ -85,6 +85,7 @@ private:
     std::unique_ptr<protocodus::dsp::rigs::AmpStage> stage;
     AmpSettings current {};
     bool useLowCpuMode = kLowCpuAmpMode;
+    bool prepared = false;
 };
 
 } // namespace electry

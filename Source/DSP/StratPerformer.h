@@ -417,6 +417,8 @@ private:
     bool micRan = false;
     std::unique_ptr<StratEngine> guitar;
     StratControls current;
+    bool reqDoubleMode = false;
+    bool reqAmpDoubleMode = false;
     double tempoBpm = 120.0;
     // The main wheel bends the last struck string rather than moving an arm.
     bool fingerWheel() const noexcept

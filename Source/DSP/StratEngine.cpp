@@ -267,7 +267,7 @@ std::pair<double, double> StratEngine::intonation(int stringIndex) noexcept
 // (StratPerformerTests' testTunedAtTheOrdinaryStroke, which measured these).
 double StratEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {1.64, 0.96, 1.14, 2.36, 1.56, 0.76};
+    constexpr double flatCents[stringCount] = {2.8522, 1.5772, 1.7775, 2.6431, 1.9995, 1.0103};
     return math::Pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
@@ -405,15 +405,20 @@ void StratEngine::reset() noexcept
         resting[static_cast<size_t>(s)] = true;
         swing[static_cast<size_t>(s)] = {};
         swingTop[static_cast<size_t>(s)] = {};
+        pending[static_cast<size_t>(s)].changed = false;
+        pending[static_cast<size_t>(s)].glide = false;
         // reset clears motion, not the held fret and bend. Keep the pickup
         // geometry consistent with the bridge's retained tension.
         updateCoilGeometry(s);
     }
+    bridgeMoved = false;
     body.reset();
     teleCoils.reset();
     circuit.reset();
     pickupFade.Reset();
-    modelFade.Reset();
+    modelFade.Snap(1.0);
+    switchPrev = switchLast = switchHold = switchSlope = 0.0;
+    switchActive = false;
     decimator.Reset();
     decimator2.Reset();
     recorder.Reset();
@@ -442,9 +447,16 @@ void StratEngine::setControls(const StratCircuit::Controls& controls) noexcept
     if (controls.guitar != circuit.controls().guitar)
     {
         // Moving the taps changes the input itself. The former network
-        // cannot be driven from these coils, so bridge at the jack.
+        // cannot be driven from these coils, so bridge at the jack with a
+        // short decaying tangent continuation to avoid slope corners.
         pickupFade.Reset();
-        modelFade.Start(static_cast<int>(0.004 * stringRate));
+        if (switchActive)
+        {
+            switchHold = switchLast;
+            switchSlope = switchLast - switchPrev;
+            modelFade.Snap(0.0);
+            modelFade.Retarget(1.0, static_cast<int>(0.004 * stringRate));
+        }
     }
     else
         pickupFade.BeforeChange(circuit);
@@ -539,12 +551,13 @@ void StratEngine::setFret(int stringIndex, double fret, bool glide) noexcept
 
 void StratEngine::setExtraFretPress(int stringIndex, double metres) noexcept
 {
-    if (stringIndex < 0 || stringIndex >= stringCount)
+    if (stringIndex < 0 || stringIndex >= stringCount || !math::IsFinite(metres))
         return;
     Pending& p = pending[static_cast<size_t>(stringIndex)];
     if (p.fret <= 0.0)
         return;
-    const double stretch = fretPressMetres + actionStretchMetres(p.fret) + metres;
+    const double extra = metres > 0.0 ? metres : 0.0;
+    const double stretch = fretPressMetres + actionStretchMetres(p.fret) + extra;
     if (stretch != tremolo.pressMetres(stringIndex))
     {
         tremolo.setPress(stringIndex, stretch);
@@ -884,10 +897,13 @@ void StratEngine::stepStrings(float (&emf)[coilCount]) noexcept
                 continue;
             const float v = taps[static_cast<size_t>(c)];
             const float u = alongTop[static_cast<size_t>(c)];
-            quiet = quiet && scalarAbs(v) < quietVelocity && scalarAbs(u) < quietVelocity;
+            quiet = quiet && math::IsFinite(v) && math::IsFinite(u)
+                && scalarAbs(v) < quietVelocity && scalarAbs(u) < quietVelocity;
             const auto coil = static_cast<size_t>(c);
             emf[c] = pickupField.Process(v - mount[c], u, gapSteps[k][coil], bendOffset[k][coil],
                                          steel[k], swing[k][coil], swingTop[k][coil], emf[c]);
+            if (!math::IsFinite(emf[c]))
+                emf[c] = 0.0f;
         }
         // Asked last: a sounding string is rarely quiet at every coil, and
         // isDriven reads several of the string's fields.
@@ -901,9 +917,23 @@ double StratEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
     double neckVolts = emf[0], bridgeVolts = emf[2];
     if (guitar == StratCircuit::Guitar::tele)
         teleCoils.process(neckVolts, bridgeVolts);
-    return modelFade.Process(pickupFade.Process(circuit, [&](StratCircuit& path) noexcept {
+    double sample = pickupFade.Process(circuit, [&](StratCircuit& path) noexcept {
         return path.process(neckVolts, emf[1], bridgeVolts);
-    }));
+    });
+    switchActive = switchActive || sample != 0.0;
+    if (!modelFade.Settled())
+    {
+        const double w = modelFade.Next();
+        if (!modelFade.Settled())
+        {
+            switchHold += switchSlope;
+            switchSlope *= 0.92;
+            sample = switchHold + (sample - switchHold) * w;
+        }
+    }
+    switchPrev = switchLast;
+    switchLast = sample;
+    return sample;
 }
 
 void StratEngine::process(float* jackVolts, float* micPascals, int samples, CoilBuffers coils) noexcept

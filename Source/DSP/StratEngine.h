@@ -221,7 +221,9 @@ private:
     TeleCoils teleCoils;
     StratCircuit circuit;
     protocodus::dsp::control::StateCrossfade<StratCircuit> pickupFade;
-    protocodus::dsp::control::SourceSwitch modelFade;
+    protocodus::dsp::control::QuinticGlide modelFade;
+    double switchPrev = 0.0, switchLast = 0.0, switchHold = 0.0, switchSlope = 0.0;
+    bool switchActive = false;
     int phase = 0;
 
     // Requested oversampling factor (1, 2, or 4), clamped so internal stringRate <= 384 kHz.
