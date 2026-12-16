@@ -1188,7 +1188,7 @@ the displayed values before a preset is applied.
 Clone with `--recursive` (or run `git submodule update --init`) so
 `External/ProtocodusDSP` is populated.
 
-JUCE-free C++17 DSP core, unit and pick audio tests, fuzz replay and tools
+JUCE-free C++17 DSP core, unit, pick audio and jack level tests, fuzz replay and tools
 
 ```bash
 cmake -S . -B build-dsp -DCMAKE_BUILD_TYPE=Release \

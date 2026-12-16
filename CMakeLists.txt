@@ -165,6 +165,14 @@ if(BUILD_TESTING)
     add_test(NAME Electry.PickAudio COMMAND ElectryPickAudioTests)
     set_tests_properties(Electry.PickAudio PROPERTIES LABELS audio)
 
+    if(ELECTRY_BUILD_TOOLS)
+        # The jack alone at the defaults reads -15.5 VU on Reason's meter, the
+        # level the string mic and the cabinet alone are pinned to, with the
+        # loudest chords out of the red and the limiter.
+        add_test(NAME Electry.JackLevel COMMAND ElectryStratLevels --typical -15.5)
+        set_tests_properties(Electry.JackLevel PROPERTIES LABELS audio)
+    endif()
+
     add_executable(ElectryStratPerformerTests Tests/StratPerformerTests.cpp)
     target_link_libraries(ElectryStratPerformerTests PRIVATE ElectryDSP)
     add_test(NAME Electry.StratPerformer COMMAND ElectryStratPerformerTests)
