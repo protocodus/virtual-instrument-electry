@@ -876,8 +876,15 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
         const double circuitVol = sanitizeClamped(current.circuit.volume, 0.0, 1.0, 1.0);
         const double f = current.playerNoise;
         const double fCurve = 0.4 * f + 0.6 * f * f;
-        rigHumScale = static_cast<float>(5.5e-4 * fCurve * circuitVol * (humCanceled ? 0.08 : 1.0));
-        rigHissScale = static_cast<float>(2.2e-4 * fCurve * rigHissRateScale);
+        // The floor plays only with the amp on, so its hum and hiss are set in
+        // the volts the amp hears: what 3df6205's Feel recalibration gave them
+        // at an input of 0.248 V/V. Re-pinning that input to the jack's level
+        // (StratAmp::kAmpVoltsPerJackVolt) then leaves the floor where it was.
+        constexpr double humAmpVolts = 5.5e-4 * 0.248;
+        constexpr double hissAmpVolts = 2.2e-4 * 0.248;
+        const double toJack = 1.0 / StratAmp::kAmpVoltsPerJackVolt;
+        rigHumScale = static_cast<float>(humAmpVolts * toJack * fCurve * circuitVol * (humCanceled ? 0.08 : 1.0));
+        rigHissScale = static_cast<float>(hissAmpVolts * toJack * fCurve * rigHissRateScale);
         rigEmitFloor = f > 0.0;
     }
     applyPalm();

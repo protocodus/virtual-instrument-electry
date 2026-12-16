@@ -62,6 +62,11 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.1 — 2026-12-16 — Player Feel's floor at the amp
+
+- Player Feel's hum and hiss keep the level they had at the amp before
+  3.12.0 re-measured the amp's input: they had fallen 1.3 dB with it.
+
 ### 3.12.0 — 2026-12-14 — Telecaster '64 bridge, wound-string HF & fundamental voicing
 
 Calibrated against licensed dry DI captures (*Session Guitarist – Electric Vintage* '58 Telecaster, *Electric Mint* '60 Stratocaster, and *Shreddage 3.5 Stratus FREE*) and chosen via A–Z listening tests (`Docs/decisions.md`):

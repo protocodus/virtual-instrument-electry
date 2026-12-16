@@ -70,6 +70,10 @@ public:
     // reads -10.9 VU (loudest chord -1.4 VU), amp direct out reads -11.2 VU,
     // and cabinet alone reads -13.7 VU.
     static constexpr double kJackVoltsPerPascal = 0.0252;
+    // The amp hears a Strat's own volts: an open E chord at the ordinary
+    // stroke from the neck and the middle coils reads the geometric mean of
+    // Elliott's 76 and 72 mV RMS (StratAmpTests' AmpHearsAStrat measures it).
+    // Measured again for every change to the jack's level.
     static constexpr double kAmpVoltsPerJackVolt = 0.213;
     static constexpr double kDirectOutPerSpeakerVolt = 0.0235;
     static constexpr double kDirectCabinetVoltsPerInput = 46.4;

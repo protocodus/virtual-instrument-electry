@@ -4330,9 +4330,7 @@ void testRealismUpgrades()
         const double offRms = 10.0 * std::log10(energy(pauseOff, 0.02, 0.10) / (0.10 * rate) + 1e-30);
         const double liveRms = 10.0 * std::log10(energy(pauseLiveOn, 0.02, 0.10) / (0.10 * rate) + 1e-30);
         std::printf("rig floor live automation: off %.1f vs live 0.5 %.1f dB\n", offRms, liveRms);
-        // 3.12.0 `StratAmp` calibration (`kAmpVoltsPerJackVolt` 0.248->0.213, -1.3 dB)
-        // and removed `bodyWarmth` shelf sit the live rig floor near -78.1 dB.
-        check(liveRms > -79.0 && liveRms > offRms + 15.0,
+        check(liveRms > -75.0 && liveRms > offRms + 15.0,
               "automating playerNoise while amp is on updates the live rig floor");
     }
 }
