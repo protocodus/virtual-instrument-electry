@@ -1131,7 +1131,10 @@ void testFractionalSlip()
         const double rate = width * speed / 0.0022;
         const double x = 60.0 * width * speed / rate;
         const double seconds = 4.0 / rate, u = 0.75 / 4.0;
-        const double fraction = 0.66 * std::cos(0.5 * pi * u) + 0.17 * (1.0 + std::cos(pi * u));
+        // Release shape: (1 - fleshBlend) quarter-cosine + fleshBlend raised
+        // cosine, fleshBlend = 0.16 since 3.12.0 (crisp celluloid pick,
+        // Docs/decisions.md 2026-12-14; was 0.34).
+        const double fraction = 0.84 * std::cos(0.5 * pi * u) + 0.08 * (1.0 + std::cos(pi * u));
         for (double force : {-lightNewtons, lightNewtons})
         {
             auto string = makeString(rate, 0, 0.0);

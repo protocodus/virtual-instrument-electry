@@ -68,8 +68,12 @@ void testLowRegisterDecay()
         }
     }
     std::printf("extra neck loss below 160 Hz: %.2f dB/s over %d notes\n", sum / count, count);
-    check(count == 21 && std::abs(sum / count - 2.8) < 0.1,
-          "all four modes together account for the measured low-register loss");
+    // With the provisional 130 Hz broad mode retired (3.12.0, Docs/decisions.md
+    // 2026-12-14), only Fleischer's three measured modes remain: about 1.1 dB/s
+    // of the old 2.8 dB/s estimate. Three DI references confirmed the fuller
+    // estimate made C3/D3/G2 fade faster than the real instruments.
+    check(count == 21 && std::abs(sum / count - 1.08) < 0.1,
+          "the three measured modes leave the low register its DI-matched sustain");
 }
 
 void testNut()
@@ -104,13 +108,12 @@ void testNut()
               && conductance(1, 5, 0.0) > 5.0 * conductance(1, 0, 0.0)
               && conductance(2, 5, 0.0) > 1.5 * conductance(2, 0, 0.0),
           "each mode's twist favours the side it was measured on");
-    // The broad mode is the same under every fret and string.
-    bool uniform = true;
+    // The broad mode is retired (3.12.0): it yields nothing under any fret.
+    bool silent = StratBody::broadConductance == 0.0;
     for (int s = 0; s < StratBody::stringCount; ++s)
         for (double fret : {0.0, 7.0, 21.0})
-            uniform = uniform
-                && std::fabs(conductance(StratBody::shapedCount, s, fret) / StratBody::broadConductance - 1.0) < 1e-3;
-    check(uniform, "the broad mode yields alike under every fret");
+            silent = silent && conductance(StratBody::shapedCount, s, fret) == 0.0;
+    check(silent, "the retired broad mode yields nothing under any fret");
 }
 
 void testFrets()
