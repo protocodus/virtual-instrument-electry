@@ -9,7 +9,11 @@
 #include "DSP/StratCircuit.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <ctime>
 #include <iterator>
 #include <complex>
 #include <cstdio>
@@ -501,9 +505,77 @@ void testTeleVoicing()
     }
 }
 
+// Independent power-iteration spectral-norm verifier (non-circular against
+// ProtocodusDSP's ContractiveBalance Jacobi implementation).
+double powerSpectralNorm(const double* mat, std::size_t n)
+{
+    double bestNorm = 0.0;
+    std::uint64_t seed = 0x517cc1b727220a95ULL ^ static_cast<std::uint64_t>(n);
+    auto nextUnit = [&]() {
+        seed ^= seed >> 12;
+        seed ^= seed << 25;
+        seed ^= seed >> 27;
+        return static_cast<double>((seed * 0x2545F4914F6CDD1DULL) >> 11)
+            * (1.0 / 9007199254740992.0) * 2.0 - 1.0;
+    };
+    for (int trial = 0; trial < 4; ++trial)
+    {
+        std::array<double, 16> v {}, y {}, z {};
+        double nrm = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            v[i] = nextUnit();
+            nrm += v[i] * v[i];
+        }
+        nrm = std::sqrt(nrm);
+        if (nrm == 0.0)
+            continue;
+        for (std::size_t i = 0; i < n; ++i)
+            v[i] /= nrm;
+
+        double sigma = 0.0;
+        double prevSigma = -1.0;
+        for (int iter = 0; iter < 4000; ++iter)
+        {
+            double ySq = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                double sum = 0.0;
+                for (std::size_t j = 0; j < n; ++j)
+                    sum += mat[i * n + j] * v[j];
+                y[i] = sum;
+                ySq += sum * sum;
+            }
+            sigma = std::sqrt(ySq);
+            if (iter > 10 && std::abs(sigma - prevSigma) <= 1.0e-15 * std::max(1.0, sigma))
+                break;
+            prevSigma = sigma;
+            double zSq = 0.0;
+            for (std::size_t j = 0; j < n; ++j)
+            {
+                double sum = 0.0;
+                for (std::size_t i = 0; i < n; ++i)
+                    sum += mat[i * n + j] * y[i];
+                z[j] = sum;
+                zSq += sum * sum;
+            }
+            const double zNorm = std::sqrt(zSq);
+            if (zNorm == 0.0)
+            {
+                sigma = 0.0;
+                break;
+            }
+            for (std::size_t j = 0; j < n; ++j)
+                v[j] = z[j] / zNorm;
+        }
+        if (sigma > bestNorm)
+            bestNorm = sigma;
+    }
+    return bestNorm;
+}
+
 void testContractiveBalanceAndLiveSweeps()
 {
-    namespace math = protocodus::dsp::math;
     namespace circuits = protocodus::dsp::circuits;
 
     const auto activePhiNorm = [](const auto& solver) {
@@ -515,7 +587,7 @@ void testContractiveBalanceAndLiveSweeps()
             for (std::size_t c = 0; c < n; ++c)
                 phi[r * n + c] = solver.Phi(rr, solver.ActiveRow(c));
         }
-        return math::detail::SpectralNorm2<16>(phi.data(), n);
+        return powerSpectralNorm(phi.data(), n);
     };
 
     // 1. Verify ||Phi_tilde||_2 < 1 across Strat & Tele, all switch positions,
@@ -553,8 +625,8 @@ void testContractiveBalanceAndLiveSweeps()
                         const double actNorm = activePhiNorm(solver);
                         check(actNorm < 1.0 && circuit.contractiveReport().balancedSpectralNorm < 1.0,
                               "StratCircuit active ||Phi_tilde||_2 < 1");
-                        check(std::abs(actNorm - circuit.contractiveReport().balancedSpectralNorm) < 1.0e-12,
-                              "StratCircuit measured ||Phi_tilde||_2 matches report");
+                        check(actNorm <= circuit.contractiveReport().balancedSpectralNorm + 1.0e-6,
+                              "StratCircuit independent ||Phi_tilde||_2 respects contractive report bound");
                         worstBalancedNorm = std::max(worstBalancedNorm, actNorm);
 
                         const Selection sel = selectionFor(ctrl);
@@ -566,7 +638,7 @@ void testContractiveBalanceAndLiveSweeps()
                                 solver.Phi(k, k), solver.Phi(k, 3 + k),
                                 solver.Phi(3 + k, k), solver.Phi(3 + k, 3 + k)
                             };
-                            const double coilNorm = math::detail::SpectralNorm2<2>(block, 2);
+                            const double coilNorm = powerSpectralNorm(block, 2);
                             check(coilNorm < 1.0, "disconnected coil 2x2 ||Phi_tilde||_2 < 1");
                             worstBalancedNorm = std::max(worstBalancedNorm, coilNorm);
                         }
@@ -661,6 +733,136 @@ void testContractiveBalanceAndLiveSweeps()
                     guitar == StratCircuit::Guitar::tele ? "Tele" : "Strat", maxDiff, maxSmoothStep);
         check(maxDiff < 1.0e-10, "StratCircuit live pot+switch sweep matches unbalanced physical reference");
         check(maxSmoothStep < 0.15, "StratCircuit live pot sweep is click-free");
+    }
+
+    // 3. Benchmark live pot-move setControls() / Configure() latency across 1-coil, 2-coil, and 3-coil setups.
+    {
+        constexpr int kSteps = 200;
+        constexpr int kTrials = 5;
+
+        const auto threadCpuUs = []() noexcept {
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+            timespec ts {};
+            if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
+                return 1.0e6 * static_cast<double>(ts.tv_sec) + 1.0e-3 * static_cast<double>(ts.tv_nsec);
+#endif
+            return std::chrono::duration<double, std::micro>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        };
+
+        const auto medianOf = [](auto&& fn) {
+            std::array<double, kTrials> samples {};
+            for (int tr = 0; tr < kTrials; ++tr)
+                samples[static_cast<std::size_t>(tr)] = fn();
+            std::sort(samples.begin(), samples.end());
+            return samples[kTrials / 2];
+        };
+
+        const auto benchmarkStratPosition = [&](Position pos, const char* label) {
+            StratCircuit bal;
+            StratCircuit::Controls ctrl;
+            ctrl.guitar = StratCircuit::Guitar::strat;
+            ctrl.position = pos;
+            bal.setControls(ctrl);
+            bal.prepare(fs);
+
+            circuits::SwitchBusPickupNetwork<3, 2> ref;
+            ref.SetContractiveBalanced(false);
+            auto refCfg = buildRefConfig(ctrl);
+            ref.Prepare(fs, refCfg);
+
+            const double unbalUs = medianOf([&]() {
+                const double t0 = threadCpuUs();
+                for (int i = 0; i < kSteps; ++i)
+                {
+                    const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+                    ctrl.volume = 1.0 - t;
+                    ctrl.toneNeck = t;
+                    ctrl.toneMiddle = 1.0 - 0.5 * t;
+                    ref.Configure(buildRefConfig(ctrl));
+                }
+                return (threadCpuUs() - t0) / kSteps;
+            });
+
+            const double balUs = medianOf([&]() {
+                const double t0 = threadCpuUs();
+                for (int i = 0; i < kSteps; ++i)
+                {
+                    const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+                    ctrl.volume = 1.0 - t;
+                    ctrl.toneNeck = t;
+                    ctrl.toneMiddle = 1.0 - 0.5 * t;
+                    bal.setControls(ctrl);
+                }
+                return (threadCpuUs() - t0) / kSteps;
+            });
+            const double overheadUs = balUs - unbalUs;
+            std::printf("StratCircuit %s setControls() pot-move median: %.2f us "
+                        "(unbal=%.2f us, overhead=%.2f us)\n",
+                        label, balUs, unbalUs, overheadUs);
+            return overheadUs;
+        };
+
+        const double overhead1 = benchmarkStratPosition(Position::neck, "1-coil(neck)");
+        const double overhead2 = benchmarkStratPosition(Position::middleNeck, "2-coil(middle+neck)");
+
+        // 3-coil + 2-tone SwitchBusPickupNetwork<3, 2> setup
+        StratCircuit::Controls threeCtrl;
+        threeCtrl.guitar = StratCircuit::Guitar::strat;
+        threeCtrl.position = Position::middleNeck;
+        auto threeCfg = buildRefConfig(threeCtrl);
+        threeCfg.coilConnected = {true, true, true};
+        threeCfg.toneConnected = {true, true};
+
+        circuits::SwitchBusPickupNetwork<3, 2> ref3;
+        ref3.SetContractiveBalanced(false);
+        ref3.Prepare(fs, threeCfg);
+
+        circuits::SwitchBusPickupNetwork<3, 2> bal3;
+        bal3.SetContractiveBalanced(true);
+        bal3.Prepare(fs, threeCfg);
+
+        const double unbal3Us = medianOf([&]() {
+            const double t0 = threadCpuUs();
+            for (int i = 0; i < kSteps; ++i)
+            {
+                const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+                threeCfg.volumeRotation = 1.0 - t;
+                threeCfg.toneRotation = {t, 1.0 - 0.5 * t};
+                ref3.Configure(threeCfg);
+            }
+            return (threadCpuUs() - t0) / kSteps;
+        });
+
+        const double bal3Us = medianOf([&]() {
+            const double t0 = threadCpuUs();
+            for (int i = 0; i < kSteps; ++i)
+            {
+                const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+                threeCfg.volumeRotation = 1.0 - t;
+                threeCfg.toneRotation = {t, 1.0 - 0.5 * t};
+                bal3.Configure(threeCfg);
+            }
+            return (threadCpuUs() - t0) / kSteps;
+        });
+        const double overhead3 = bal3Us - unbal3Us;
+        std::printf("SwitchBusPickupNetwork<3,2> 3-coil Configure() pot-move median: %.2f us "
+                    "(unbal=%.2f us, overhead=%.2f us)\n",
+                    bal3Us, unbal3Us, overhead3);
+
+#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_UNDEFINED__)
+        bool isSanitized = false;
+#if defined(__has_feature)
+        if (__has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer))
+            isSanitized = true;
+#endif
+        if (!isSanitized)
+        {
+            check(overhead1 < 25.0, "StratCircuit 1-coil setControls() balancing overhead < 25 us");
+            check(overhead2 < 25.0, "StratCircuit 2-coil setControls() balancing overhead < 25 us");
+            check(overhead3 < 25.0, "3-coil Configure() balancing overhead < 25 us");
+        }
+#endif
     }
 }
 
