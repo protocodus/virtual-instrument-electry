@@ -117,12 +117,11 @@ constexpr double heavyThickness = 1.0e-3;
 // and +0.6 against 0.84, 0.30 and +0.6. Holding 0.4 and 0.6 gives +1.5 and
 // +0.9 dB with pushes of 0.54 and 0.38; 1.5 and 2.5 times the speed give
 // first swings of 0.63 and 0.75, and the attack's third octaves (above)
-// 0.2 to 0.3 dB further off. 3.12.0 holds 0.72 and pushes at 1.35 times
-// the release speed, chosen by ear for a fuller fundamental below 250 Hz
-// without more at 0.5 to 2 kHz (Docs/decisions.md, 2026-12-14, Set 5 D):
-// not the readings above.
-constexpr double heldShare = 0.72;
-constexpr double pushRatio = 1.35;
+// 0.2 to 0.3 dB further off. 3.12.0 held 0.72 and pushed at 1.35 times;
+// a muted run's strokes then stopped carrying anything of the one before,
+// and 3.12.1 returns to these by ear (Docs/decisions.md, 2026-12-16).
+constexpr double heldShare = 0.50;
+constexpr double pushRatio = 1.75;
 
 // No two strokes are alike: the hand lands a little nearer the bridge or
 // further from it, and pushes a little harder or softer. On the Strat
@@ -147,11 +146,10 @@ constexpr double pickScatterMetres = 0.006;
 // nearest the recording's: 89, 93, 112, 116, 121 and 121 mm, about their
 // mean of 109 mm (StratControls::pickMetres). At one place for every
 // string, 130 mm, the partials stood 6.6 dB from the recording's (mean
-// absolute, all 78 notes); at these, 4.5. 3.12.0 places them at 118, 121,
-// 132, 135, 137 and 137 mm, about a mean of 130, chosen by ear for more
-// fundamental below 250 Hz against DI captures (Docs/decisions.md,
-// 2026-12-14, Set 5 D): not the fit above.
-constexpr double pickLine[6] = {-0.012, -0.009, 0.002, 0.005, 0.007, 0.007};
+// absolute, all 78 notes); at these, 4.5. 3.12.0 moved them to a mean of
+// 130 mm; a released low E note then stopped too slowly, and 3.12.1 returns
+// to the fit by ear (Docs/decisions.md, 2026-12-16).
+constexpr double pickLine[6] = {-0.020, -0.016, 0.003, 0.007, 0.012, 0.012};
 constexpr double forceScatter = 0.10;
 
 // The palm, fitted to the palm mutes of IDMT-SMT-Guitar's Stratocaster
@@ -2800,9 +2798,9 @@ void StratPerformer::runEvent(const Event& e) noexcept
     }
     // Near the bridge saddle the string's transverse boundary stiffness is
     // higher so the pick slips off more crisply; over the neck it yields longer.
-    const double refPick = 0.130 + pickLine[s];
+    const double refPick = 0.109 + pickLine[s];
     const double boundaryYield = pinched
-        ? math::Pow(clamp(current.pickMetres / 0.130, 0.35, 2.2), 0.22)
+        ? math::Pow(clamp(current.pickMetres / 0.109, 0.35, 2.2), 0.22)
         : math::Pow(clamp(pickAt / refPick, 0.35, 2.2), 0.22);
     double relSeconds
         = boundaryYield * (upstroke && !e.fingerStroke ? 0.92 : 1.0) * releaseSeconds(s, force, e.fingerStroke);

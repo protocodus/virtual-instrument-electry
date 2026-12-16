@@ -62,11 +62,19 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
-### 3.12.1 — 2026-12-16 — Finger attack and Player Feel's floor after 3.12.0
+### 3.12.1 — 2026-12-16 — 3.11.0's pick stroke, finger attack and Player Feel's floor
 
+- The pick strikes where it did in 3.11.0, a mean of 109 mm from the bridge
+  (89 to 121 mm across the strings), and holds and pushes the string as it
+  did: chosen by ear over 3.12.0's stroke, under which a released low E note
+  stopped too slowly and muted strokes no longer carried anything from one to
+  the next ([decisions](Docs/decisions.md)). 3.12.0's lighter tip stays, and
+  Pick Position's default is 109 mm again.
+- The open strings are tuned again for that stroke (within 0.12 cents at the
+  ordinary stroke), and the amp's input is measured again (0.266 V/V): an
+  open E chord reaches the amp at 74 mV, as a Strat's does.
 - Plucking with the fingers keeps the release it had before 3.12.0: the
-  pick's lighter tip no longer shortens it, so a finger-plucked chord's 2–6 kHz
-  attack stands 3.6 dB under the picked one's again (0.5 dB in 3.12.0).
+  pick's lighter tip no longer shortens it.
 - Player Feel's hum and hiss keep the level they had at the amp before
   3.12.0 re-measured the amp's input: they had fallen 1.3 dB with it.
 
