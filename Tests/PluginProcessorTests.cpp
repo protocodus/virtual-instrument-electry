@@ -41,7 +41,7 @@ constexpr std::array<ParameterExpectation, 53> expectedParameters {{
     { electry::parameters::volume,           1.0f,   1.0e-5f },
     { electry::parameters::toneNeck,         1.0f,   1.0e-5f },
     { electry::parameters::toneMiddle,       1.0f,   1.0e-5f },
-    { electry::parameters::pickPosition,     109.0f, 1.0e-4f },
+    { electry::parameters::pickPosition,     130.0f, 1.0e-4f },
     { electry::parameters::pick,             0.5f,   1.0e-5f },
     { electry::parameters::strum,            8.0f,   1.0e-4f },
     { electry::parameters::releaseNoise,     0.5f,   1.0e-5f },
@@ -478,7 +478,7 @@ void testDecodePitchBendAndMpe()
 void testEditorRenderingAndSnapshot()
 {
     auto p = std::make_unique<ElectryAudioProcessor>();
-    p->setCurrentProgram (8); // Crunch Room so knobs showcase active Amp + Cab state
+    p->setCurrentProgram (8); // T Warm Blues so knobs showcase active Amp + Cab state
     p->prepareToPlay (sampleRate, blockSize);
     std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
     expect (editor != nullptr, "processor did not create editor");
@@ -542,11 +542,21 @@ void testEditorRenderingAndSnapshot()
             else if (btn->getComponentID() == "ampTab") ampTab = btn;
         }
     expect (playTab != nullptr && ampTab != nullptr, "missing PLAY / AMP & MICS tab buttons");
+    expect (playTab != nullptr && playTab->getToggleState() && ampTab != nullptr && ! ampTab->getToggleState(),
+            "PLAY tab button should be toggled on initially");
+    ElectryKnob* toneNeck = nullptr;
+    for (auto* k : knobs)
+        if (k->getComponentID() == electry::parameters::toneNeck)
+            toneNeck = k;
+    expect (toneNeck != nullptr && toneNeck->getLabelText() == "TONE",
+            "T-Style preset should label neck tone knob as TONE");
     if (ampTab != nullptr)
     {
         // triggerClick() only posts the click, which this loop-less test never
         // delivers; onClick switches the tab now.
         ampTab->onClick();
+        expect (ampTab->getToggleState() && ! playTab->getToggleState(),
+                "AMP & MICS tab button should be toggled on after switch");
         checkTabKnobs ("AMP & MICS");
         const auto ampSnap = renderEditorSnapshot (*editor);
         int ampLit = 0;
@@ -555,6 +565,18 @@ void testEditorRenderingAndSnapshot()
                 if (ampSnap.getPixelAt (x, y).getPerceivedBrightness() > 0.05f)
                     ++ampLit;
         expect (ampLit > 100, "AMP & MICS editor snapshot appears blank");
+        const auto ampPath = juce::SystemStats::getEnvironmentVariable ("ELECTRY_AMP_SNAPSHOT", {});
+        if (ampPath.isNotEmpty())
+        {
+            const juce::File file { ampPath };
+            file.getParentDirectory().createDirectory();
+            juce::FileOutputStream out { file };
+            juce::PNGImageFormat png;
+            expect (out.openedOk() && out.setPosition (0) && out.truncate()
+                        && png.writeImageToStream (ampSnap, out),
+                    "failed writing AMP & MICS editor PNG snapshot");
+            out.flush();
+        }
         if (playTab != nullptr)
             playTab->onClick();
     }
@@ -602,6 +624,6 @@ int main()
         std::cerr << failureCount << " Electry processor contract test(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "All Electry 3.5.0 processor contract tests passed\n";
+    std::cout << "All Electry 3.12.0 processor contract tests passed\n";
     return EXIT_SUCCESS;
 }

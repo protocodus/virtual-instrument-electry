@@ -175,7 +175,7 @@ int articulationMidiNoteForIndex (int index) noexcept
 
 juce::String midiNoteName (int midiNote)
 {
-    return juce::MidiMessage::getMidiNoteName (midiNote, true, true, 3);
+    return juce::MidiMessage::getMidiNoteName (midiNote, true, true, 4);
 }
 } // namespace
 
@@ -589,6 +589,12 @@ ElectryKnob::ElectryKnob (juce::String name)
     addAndMakeVisible (label);
 }
 
+void ElectryKnob::setLabelText (const juce::String& text)
+{
+    if (label.getText() != text)
+        label.setText (text, juce::dontSendNotification);
+}
+
 void ElectryKnob::parentHierarchyChanged()
 {
     slider.sendLookAndFeelChange();
@@ -679,17 +685,18 @@ void ElectryStatusDisplay::paint (juce::Graphics& graphics)
                              juce::Justification::centred, 1, 0.8f);
 }
 
-void ElectryMicView::updateState (int cabIndex, bool cabEnabled,
+void ElectryMicView::updateState (int cabIndex, bool cabEnabled, bool doubleEnabled,
                                   const std::array<bool, 2>& micOn,
                                   const std::array<float, 2>& posCm,
                                   const std::array<float, 2>& distCm,
                                   const std::array<float, 2>& angleDeg)
 {
-    if (cabinetIndex == cabIndex && cabOn == cabEnabled && enabled == micOn
-        && positionCm == posCm && distanceCm == distCm && angleDegrees == angleDeg)
+    if (cabinetIndex == cabIndex && cabOn == cabEnabled && doubleMode == doubleEnabled
+        && enabled == micOn && positionCm == posCm && distanceCm == distCm && angleDegrees == angleDeg)
         return;
     cabinetIndex = cabIndex;
     cabOn = cabEnabled;
+    doubleMode = doubleEnabled;
     enabled = micOn;
     positionCm = posCm;
     distanceCm = distCm;
@@ -708,10 +715,140 @@ void ElectryMicView::paint (juce::Graphics& g)
     g.setColour (colours::panelOutline.withAlpha (0.8f));
     g.drawRoundedRectangle (bounds, 5.0f, 1.0f);
 
-    const float baffleX = bounds.getX() + 108.0f;
-    const float roomRight = bounds.getRight() - 28.0f;
     const float axisY = bounds.getCentreY();
     const float maxPosHalfPx = juce::jmin (48.0f, bounds.getHeight() * 0.34f);
+    const auto speakerCol = cabOn ? colours::nickel : colours::dimText.withAlpha (0.35f);
+    static constexpr std::array<const char*, 3> cabTitle { "1x12 OPEN", "4x12 T", "4x12 V" };
+
+    const auto drawSpeakerCab = [&] (juce::Rectangle<float> cabRect, bool facingRight, bool showTitle)
+    {
+        g.setColour (cabOn ? colours::panelTop : colours::panel);
+        g.fillRoundedRectangle (cabRect, 4.0f);
+        g.setColour (cabOn ? colours::binding.withAlpha (0.65f) : colours::panelOutline.withAlpha (0.45f));
+        g.drawRoundedRectangle (cabRect, 4.0f, 1.2f);
+        const float baffleEdge = facingRight ? cabRect.getRight() : cabRect.getX();
+        const float dir = facingRight ? 1.0f : -1.0f;
+
+        if (cabinetIndex == 0)
+        {
+            const float r = juce::jmin (30.0f, cabRect.getHeight() * 0.34f);
+            const float cx = baffleEdge - dir * 14.0f;
+            g.setColour (speakerCol.withAlpha (0.20f));
+            g.fillEllipse (cx - r * 0.5f, axisY - r, r, 2.0f * r);
+            g.setColour (speakerCol);
+            g.drawLine (baffleEdge - dir * 2.0f, axisY - r, baffleEdge - dir * 18.0f, axisY - r * 0.35f, 2.0f);
+            g.drawLine (baffleEdge - dir * 2.0f, axisY + r, baffleEdge - dir * 18.0f, axisY + r * 0.35f, 2.0f);
+        }
+        else
+        {
+            const float r = juce::jmin (18.0f, cabRect.getHeight() * 0.19f);
+            for (const float offY : { -r * 1.15f, r * 1.15f })
+            {
+                const float cy = axisY + offY;
+                g.setColour (speakerCol.withAlpha (0.18f));
+                g.fillEllipse (baffleEdge - dir * 14.0f - r * 0.5f, cy - r, r, 2.0f * r);
+                g.setColour (speakerCol);
+                g.drawLine (baffleEdge - dir * 2.0f, cy - r, baffleEdge - dir * 16.0f, cy - r * 0.32f, 1.8f);
+                g.drawLine (baffleEdge - dir * 2.0f, cy + r, baffleEdge - dir * 16.0f, cy + r * 0.32f, 1.8f);
+            }
+        }
+
+        if (showTitle)
+        {
+            g.setColour (cabOn ? colours::binding : colours::dimText.withAlpha (0.55f));
+            g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+            g.drawText (cabTitle[static_cast<std::size_t> (juce::jlimit (0, 2, cabinetIndex))],
+                        cabRect.reduced (4.0f, 4.0f), juce::Justification::topLeft);
+            if (! cabOn)
+                g.drawText ("CAB OFF", cabRect.reduced (4.0f, 4.0f), juce::Justification::bottomLeft);
+        }
+    };
+
+    const std::array<juce::Colour, 2> baseColours {
+        juce::Colour (0xff5cd4ae), juce::Colour (0xfff6d155)
+    };
+    const auto drawMicMarker = [&] (int i, float mx, float my, float dx, float dy)
+    {
+        const bool active = cabOn && enabled[static_cast<std::size_t> (i)];
+        const auto col = active ? baseColours[static_cast<std::size_t> (i)]
+                                : baseColours[static_cast<std::size_t> (i)].interpolatedWith (colours::ebony, 0.65f);
+        const float tipX = mx + 22.0f * dx;
+        const float tipY = my + 22.0f * dy;
+
+        g.setColour (col.withAlpha (active ? 0.90f : 0.45f));
+        g.drawLine (mx, my, tipX, tipY, 2.0f);
+        juce::Path arrow;
+        arrow.addTriangle (tipX, tipY,
+                           tipX - 6.0f * dx - 3.0f * dy, tipY - 6.0f * dy + 3.0f * dx,
+                           tipX - 6.0f * dx + 3.0f * dy, tipY - 6.0f * dy - 3.0f * dx);
+        g.fillPath (arrow);
+
+        g.setColour (colours::ebony);
+        g.fillEllipse (mx - 9.0f, my - 9.0f, 18.0f, 18.0f);
+        g.setColour (col);
+        g.fillEllipse (mx - 7.5f, my - 7.5f, 15.0f, 15.0f);
+        g.setColour (colours::ebony);
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText (i == 0 ? "L" : "R",
+                    juce::Rectangle<int> (juce::roundToInt (mx - 7.5f), juce::roundToInt (my - 7.5f), 15, 15),
+                    juce::Justification::centred);
+    };
+
+    if (doubleMode)
+    {
+        const float leftBaffleX = bounds.getX() + 92.0f;
+        const float rightBaffleX = bounds.getRight() - 92.0f;
+        const float midX = bounds.getCentreX();
+        const float span = juce::jmax (20.0f, (midX - leftBaffleX) - 24.0f);
+        const auto xForDual = [&] (int sideIdx, float cm)
+        {
+            const float norm = static_cast<float> (std::log10 (juce::jlimit (1.0f, 100.0f, cm)) * 0.5);
+            return sideIdx == 0 ? (leftBaffleX + 14.0f + norm * span)
+                                : (rightBaffleX - 14.0f - norm * span);
+        };
+
+        g.setFont (juce::FontOptions (9.0f));
+        for (const float cm : { 10.0f, 30.0f, 100.0f })
+        {
+            for (int sideIdx = 0; sideIdx < 2; ++sideIdx)
+            {
+                const float gx = xForDual (sideIdx, cm);
+                g.setColour (colours::panelOutline.withAlpha (0.28f));
+                g.drawVerticalLine (juce::roundToInt (gx), bounds.getY() + 8.0f, bounds.getBottom() - 18.0f);
+                g.setColour (colours::dimText.withAlpha (0.65f));
+                g.drawText (juce::String (juce::roundToInt (cm)) + (cm >= 100.0f ? "cm" : ""),
+                            juce::Rectangle<int> (juce::roundToInt (gx - 18.0f),
+                                                  juce::roundToInt (bounds.getBottom() - 16.0f), 36, 13),
+                            juce::Justification::centred);
+            }
+        }
+        g.setColour (colours::panelOutline.withAlpha (0.45f));
+        g.drawVerticalLine (juce::roundToInt (midX), bounds.getY() + 8.0f, bounds.getBottom() - 18.0f);
+        g.setColour (colours::panelOutline.withAlpha (0.38f));
+        g.drawHorizontalLine (juce::roundToInt (axisY), leftBaffleX, rightBaffleX);
+
+        drawSpeakerCab (juce::Rectangle<float> (bounds.getX() + 14.0f, bounds.getY() + 14.0f,
+                                              leftBaffleX - bounds.getX() - 14.0f, bounds.getHeight() - 28.0f),
+                        true, true);
+        drawSpeakerCab (juce::Rectangle<float> (rightBaffleX, bounds.getY() + 14.0f,
+                                              bounds.getRight() - 14.0f - rightBaffleX, bounds.getHeight() - 28.0f),
+                        false, false);
+
+        for (int i = 0; i < 2; ++i)
+        {
+            const float side = i == 0 ? -1.0f : 1.0f;
+            const float mx = xForDual (i, distanceCm[static_cast<std::size_t> (i)]);
+            const float my = axisY + side * (juce::jlimit (0.0f, 15.0f, positionCm[static_cast<std::size_t> (i)]) / 15.0f) * maxPosHalfPx;
+            const float rad = juce::degreesToRadians (juce::jlimit (0.0f, 90.0f, angleDegrees[static_cast<std::size_t> (i)]));
+            const float dx = i == 0 ? -std::cos (rad) : std::cos (rad);
+            const float dy = -side * std::sin (rad);
+            drawMicMarker (i, mx, my, dx, dy);
+        }
+        return;
+    }
+
+    const float baffleX = bounds.getX() + 108.0f;
+    const float roomRight = bounds.getRight() - 28.0f;
 
     const auto xForDist = [&] (float cm)
     {
@@ -738,83 +875,20 @@ void ElectryMicView::paint (juce::Graphics& g)
     g.drawHorizontalLine (juce::roundToInt (axisY), baffleX, roomRight);
 
     // Cabinet enclosure & speaker cone on the left
-    const auto cabRect = juce::Rectangle<float> (bounds.getX() + 14.0f, bounds.getY() + 14.0f,
-                                                 baffleX - bounds.getX() - 14.0f, bounds.getHeight() - 28.0f);
-    g.setColour (cabOn ? colours::panelTop : colours::panel);
-    g.fillRoundedRectangle (cabRect, 4.0f);
-    g.setColour (cabOn ? colours::binding.withAlpha (0.65f) : colours::panelOutline.withAlpha (0.45f));
-    g.drawRoundedRectangle (cabRect, 4.0f, 1.2f);
-
-    const auto speakerCol = cabOn ? colours::nickel : colours::dimText.withAlpha (0.35f);
-    if (cabinetIndex == 0)
-    {
-        // 1x12 open cone profile
-        const float r = juce::jmin (30.0f, cabRect.getHeight() * 0.34f);
-        const float cx = cabRect.getRight() - 14.0f;
-        g.setColour (speakerCol.withAlpha (0.20f));
-        g.fillEllipse (cx - r * 0.5f, axisY - r, r, 2.0f * r);
-        g.setColour (speakerCol);
-        g.drawLine (baffleX - 2.0f, axisY - r, baffleX - 18.0f, axisY - r * 0.35f, 2.0f);
-        g.drawLine (baffleX - 2.0f, axisY + r, baffleX - 18.0f, axisY + r * 0.35f, 2.0f);
-    }
-    else
-    {
-        // 4x12 dual-column cone profile
-        const float r = juce::jmin (18.0f, cabRect.getHeight() * 0.19f);
-        for (const float offY : { -r * 1.15f, r * 1.15f })
-        {
-            const float cy = axisY + offY;
-            g.setColour (speakerCol.withAlpha (0.18f));
-            g.fillEllipse (cabRect.getRight() - 14.0f - r * 0.5f, cy - r, r, 2.0f * r);
-            g.setColour (speakerCol);
-            g.drawLine (baffleX - 2.0f, cy - r, baffleX - 16.0f, cy - r * 0.32f, 1.8f);
-            g.drawLine (baffleX - 2.0f, cy + r, baffleX - 16.0f, cy + r * 0.32f, 1.8f);
-        }
-    }
-
-    static constexpr std::array<const char*, 3> cabTitle { "1x12 OPEN", "4x12 T", "4x12 V" };
-    g.setColour (cabOn ? colours::binding : colours::dimText.withAlpha (0.55f));
-    g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
-    g.drawText (cabTitle[static_cast<std::size_t> (juce::jlimit (0, 2, cabinetIndex))],
-                cabRect.reduced (4.0f, 4.0f), juce::Justification::topLeft);
-    if (! cabOn)
-        g.drawText ("CAB OFF", cabRect.reduced (4.0f, 4.0f), juce::Justification::bottomLeft);
+    drawSpeakerCab (juce::Rectangle<float> (bounds.getX() + 14.0f, bounds.getY() + 14.0f,
+                                          baffleX - bounds.getX() - 14.0f, bounds.getHeight() - 28.0f),
+                    true, true);
 
     // Draw Left (mint) and Right (gold) microphones
-    const std::array<juce::Colour, 2> baseColours {
-        juce::Colour (0xff5cd4ae), juce::Colour (0xfff6d155)
-    };
     for (int i = 0; i < 2; ++i)
     {
-        const bool active = cabOn && enabled[static_cast<std::size_t> (i)];
-        const auto col = active ? baseColours[static_cast<std::size_t> (i)]
-                                : baseColours[static_cast<std::size_t> (i)].interpolatedWith (colours::ebony, 0.65f);
         const float side = i == 0 ? -1.0f : 1.0f;
         const float mx = xForDist (distanceCm[static_cast<std::size_t> (i)]);
         const float my = axisY + side * (juce::jlimit (0.0f, 15.0f, positionCm[static_cast<std::size_t> (i)]) / 15.0f) * maxPosHalfPx;
         const float rad = juce::degreesToRadians (juce::jlimit (0.0f, 90.0f, angleDegrees[static_cast<std::size_t> (i)]));
         const float dx = -std::cos (rad);
         const float dy = -side * std::sin (rad);
-        const float tipX = mx + 22.0f * dx;
-        const float tipY = my + 22.0f * dy;
-
-        g.setColour (col.withAlpha (active ? 0.90f : 0.45f));
-        g.drawLine (mx, my, tipX, tipY, 2.0f);
-        juce::Path arrow;
-        arrow.addTriangle (tipX, tipY,
-                           tipX - 6.0f * dx - 3.0f * dy, tipY - 6.0f * dy + 3.0f * dx,
-                           tipX - 6.0f * dx + 3.0f * dy, tipY - 6.0f * dy - 3.0f * dx);
-        g.fillPath (arrow);
-
-        g.setColour (colours::ebony);
-        g.fillEllipse (mx - 9.0f, my - 9.0f, 18.0f, 18.0f);
-        g.setColour (col);
-        g.fillEllipse (mx - 7.5f, my - 7.5f, 15.0f, 15.0f);
-        g.setColour (colours::ebony);
-        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
-        g.drawText (i == 0 ? "L" : "R",
-                    juce::Rectangle<int> (juce::roundToInt (mx - 7.5f), juce::roundToInt (my - 7.5f), 15, 15),
-                    juce::Justification::centred);
+        drawMicMarker (i, mx, my, dx, dy);
     }
 }
 
@@ -1014,7 +1088,7 @@ void ElectryFretboardDisplay::paint (juce::Graphics& graphics)
         const float x = fretX (f);
         graphics.setColour (colours::fretWire.withAlpha (0.65f));
         graphics.drawLine (x, neckArea.getY(), x, neckArea.getBottom(), 1.1f);
-        if (f == 3 || f == 5 || f == 7 || f == 9 || f == 12 || f == 15 || f == 17 || f == 21)
+        if (f == 3 || f == 5 || f == 7 || f == 9 || f == 12 || f == 15 || f == 17 || f == 19 || f == 21)
         {
             graphics.setColour (colours::dimText.withAlpha (0.65f));
             graphics.setFont (juce::FontOptions (8.5f));
@@ -1106,13 +1180,14 @@ void ElectryFretboardDisplay::paint (juce::Graphics& graphics)
             const float markerX = row.state.fret > 0
                 ? 0.5f * (fretX (row.state.fret - 1) + fretX (row.state.fret))
                 : neckArea.getX() + 8.0f;
+            const auto noteText = midiNoteName (row.state.note);
+            const float pillW = noteText.length() > 2 ? 22.0f : 18.0f;
+            const auto pill = juce::Rectangle<float> (markerX - pillW * 0.5f, rowY - 6.5f, pillW, 13.0f);
             graphics.setColour (colours::accentBright);
-            graphics.fillEllipse (markerX - 6.0f, rowY - 6.0f, 12.0f, 12.0f);
+            graphics.fillRoundedRectangle (pill, 6.0f);
             graphics.setColour (colours::background);
             graphics.setFont (juce::FontOptions (8.0f, juce::Font::bold));
-            graphics.drawText (midiNoteName (row.state.note),
-                               static_cast<int> (markerX - 12), static_cast<int> (rowY - 6),
-                               24, 12, juce::Justification::centred);
+            graphics.drawText (noteText, pill.getSmallestIntegerContainer(), juce::Justification::centred);
         }
     }
 }
@@ -1356,6 +1431,13 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
         electryProcessor.triggerKeyswitch (note, false);
     };
     addAndMakeVisible (articulationStrip);
+
+    soloLabel.setText ("STRING SOLO", juce::dontSendNotification);
+    soloLabel.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+    soloLabel.setColour (juce::Label::textColourId, colours::dimText);
+    soloLabel.setJustificationType (juce::Justification::centredLeft);
+    soloLabel.setAccessible (false);
+    addAndMakeVisible (soloLabel);
 
     static constexpr std::array<const char*, 6> soloNames { "E2", "A2", "D3", "G3", "B3", "E4" };
     for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)
@@ -1620,6 +1702,8 @@ void ElectryAudioProcessorEditor::setActiveTab (ActiveTab tab)
 void ElectryAudioProcessorEditor::updateTabVisibility()
 {
     const bool playVisible = activeTab == ActiveTab::play;
+    playTabButton.setToggleState (playVisible, juce::dontSendNotification);
+    ampTabButton.setToggleState (! playVisible, juce::dontSendNotification);
     playTabButton.setColour (juce::TextButton::buttonColourId,
                              playVisible ? colours::accentDark : colours::panel);
     ampTabButton.setColour (juce::TextButton::buttonColourId,
@@ -1631,7 +1715,7 @@ void ElectryAudioProcessorEditor::updateTabVisibility()
 
     for (auto* c : std::initializer_list<juce::Component*> {
             &fretboardDisplay, &strokeStrip, &dampButton, &articulationStrip,
-            &timingSyncButton, &articulationTimingKnob,
+            &soloLabel, &timingSyncButton, &articulationTimingKnob,
             &guitarStrip, &stratPickupStrip, &telePickupStrip, &doubleModeButton,
             &volumeKnob, &toneNeckKnob, &toneMiddleKnob, &pickPositionKnob,
             &pickKnob, &strumKnob, &releaseNoiseKnob, &playerNoiseKnob })
@@ -1686,6 +1770,7 @@ void ElectryAudioProcessorEditor::syncUiState()
         electry::parameters::guitar)->load (std::memory_order_relaxed) >= 0.5f;
     stratPickupStrip.setEnabledState (! isTele);
     telePickupStrip.setEnabledState (isTele);
+    toneNeckKnob.setLabelText (isTele ? "TONE" : "TONE NECK");
     toneMiddleKnob.setEnabled (! isTele);
 
     const bool ampOn = electryProcessor.parameters.getRawParameterValue (
@@ -1741,8 +1826,10 @@ void ElectryAudioProcessorEditor::syncUiState()
 
     const int cabIdx = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
         electry::parameters::cabinet)->load (std::memory_order_relaxed));
+    const bool isDouble = electryProcessor.parameters.getRawParameterValue (
+        electry::parameters::doubleMode)->load (std::memory_order_relaxed) >= 0.5f;
     micView.updateState (
-        cabIdx, cabOn,
+        cabIdx, cabOn, isDouble,
         { leftOn, rightOn },
         {
             electryProcessor.parameters.getRawParameterValue (electry::parameters::micLeftPosition)->load (std::memory_order_relaxed),
@@ -1898,7 +1985,9 @@ void ElectryAudioProcessorEditor::resized()
         strokeStrip.setBounds (topRow);
         inner.removeFromTop (8);
         articulationStrip.setBounds (inner.removeFromTop (96));
-        inner.removeFromTop (8);
+        inner.removeFromTop (6);
+        soloLabel.setBounds (inner.removeFromTop (14));
+        inner.removeFromTop (2);
         auto soloRow = inner.removeFromTop (30);
         const int soloW = (soloRow.getWidth() - 5 * 6) / 6;
         for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)

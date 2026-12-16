@@ -98,6 +98,8 @@ class ElectryKnob final : public juce::Component
 {
 public:
     explicit ElectryKnob (juce::String name);
+    void setLabelText (const juce::String& text);
+    juce::String getLabelText() const { return label.getText(); }
     void parentHierarchyChanged() override;
     void resized() override;
 
@@ -137,7 +139,7 @@ private:
 class ElectryMicView final : public juce::Component
 {
 public:
-    void updateState (int cabIndex, bool cabEnabled,
+    void updateState (int cabIndex, bool cabEnabled, bool doubleEnabled,
                       const std::array<bool, 2>& micOn,
                       const std::array<float, 2>& posCm,
                       const std::array<float, 2>& distCm,
@@ -147,6 +149,7 @@ public:
 private:
     int cabinetIndex = 0;
     bool cabOn = false;
+    bool doubleMode = false;
     std::array<bool, 2> enabled {{ true, true }};
     std::array<float, 2> positionCm {{ 0.0f, 0.0f }};
     std::array<float, 2> distanceCm {{ 3.0f, 3.0f }};
@@ -244,6 +247,7 @@ private:
         { "SUS", "MUT", "H/P", "SLD", "HRM", "PNC", "BND", "SL-IN", "VIB", "H-BND" },
         5, "PLAY STYLE"
     };
+    juce::Label soloLabel;
     std::array<std::unique_ptr<ElectryTextButton>, ElectryAudioProcessor::stringCount> soloButtons;
     ElectryTextButton timingSyncButton { "SYNC" };
     ElectryKnob articulationTimingKnob { "TIMING" };
