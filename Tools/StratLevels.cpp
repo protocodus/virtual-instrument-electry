@@ -24,7 +24,8 @@
 //
 // The playing, as the portfolio's other plucked instruments are measured: one
 // MIDI channel, so the performer chooses the strings, at 48 kHz in 256-sample
-// blocks, each event alone in a 1.5 s slot and held for 0.8 s.
+// blocks, each event alone in a 1.5 s slot and held for 0.8 s, after 0.5 s
+// with the controls set and nothing played.
 //  - Typical playing: single notes every fourth semitone from the low E to
 //    an octave above the open high E, and eight chords (E, A, D, G, C and Am
 //    open, two barre chords up the neck), at velocities 70, 90 and 110. Its
@@ -60,6 +61,7 @@ constexpr double rate = 48000.0;
 constexpr int block = 256;
 constexpr double slotSeconds = 1.5;
 constexpr double holdSeconds = 0.8;
+constexpr double settleSeconds = 0.5;
 constexpr double vuOffsetDb = 12.0;
 constexpr double voltsAtFullScale = 10.0;
 constexpr double belowLimiterDb = 20.0;
@@ -113,6 +115,13 @@ std::vector<float> perform(const electry::StratControls& controls, const std::ve
     auto performer = std::make_unique<electry::StratPerformer>();
     performer->prepare(rate);
     performer->setControls(controls);
+    // The controls glide in from the defaults (Output over 5 ms, the amp
+    // warming over 80 ms). A first chord struck at once was played at nearly
+    // 0 dB of Output whatever Output was asked, so the peaks read 20 dB under
+    // the Output asked for came out up to 11 dB too hot.
+    std::vector<float> settle(block);
+    for (int done = 0; done < static_cast<int>(settleSeconds * rate); done += block)
+        performer->render(settle.data(), block);
     // The performer's latency is left in: each slot's tail takes the event
     // that started that much before it.
     const long long total = slot * static_cast<long long>(events.size()) + performer->latencySamples();
