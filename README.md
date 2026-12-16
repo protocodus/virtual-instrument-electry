@@ -62,8 +62,11 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
-### 3.12.1 — 2026-12-16 — Player Feel's floor at the amp
+### 3.12.1 — 2026-12-16 — Finger attack and Player Feel's floor after 3.12.0
 
+- Plucking with the fingers keeps the release it had before 3.12.0: the
+  pick's lighter tip no longer shortens it, so a finger-plucked chord's 2–6 kHz
+  attack stands 3.6 dB under the picked one's again (0.5 dB in 3.12.0).
 - Player Feel's hum and hiss keep the level they had at the amp before
   3.12.0 re-measured the amp's input: they had fallen 1.3 dB with it.
 

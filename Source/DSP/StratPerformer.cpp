@@ -92,7 +92,8 @@ constexpr int ordinaryVelocity = 77;
 // 2.7 and 6.5 dB over, every string's whole 260 ms within -2.1 to 2.8.
 // 3.12.0 lightens the tip to 40 mg (128 us), outside that fit's flat 80 to
 // 120 mg, chosen by ear for a crisper slip against DI captures
-// (Docs/decisions.md, 2026-12-14, Set 5 C).
+// (Docs/decisions.md, 2026-12-14, Set 5 C). The finger keeps the fitted
+// tip (fingerTipKilograms).
 constexpr double gripDepth = 0.0003;
 constexpr double mediumStiffness = 6000.0;
 constexpr double mediumTipKilograms = 40e-6;
@@ -305,6 +306,11 @@ constexpr int pinchHighestPartial = 10;
 // it, the near edge of the places that fit (Docs/decisions.md).
 constexpr double fingerOffsetMetres = 0.020;
 constexpr double fingerReleaseShare = 1.0;
+// The pick the finger was set against had the fitted 80 mg tip. 3.12.0's
+// lighter tip was chosen by ear on picked phrases only; the finger following
+// it left a finger-plucked chord's 2-6 kHz attack 0.5 dB under the picked
+// one's, where the plucked notes above stand 3 dB poorer at 1 to 4 kHz.
+constexpr double fingerTipKilograms = 80e-6;
 
 // A hammer-on or pull-off: the finger strikes or flicks the string inside
 // the active speaking length with a pitch-scaled release so chained legatos and
@@ -1015,7 +1021,7 @@ double StratPerformer::releaseSeconds(int s, double force, bool fingerStroke) co
 {
     if (fingerStroke)
     {
-        const double tip = 0.5 * pi * math::Sqrt(mediumTipKilograms / mediumStiffness);
+        const double tip = 0.5 * pi * math::Sqrt(fingerTipKilograms / mediumStiffness);
         return fingerReleaseShare * (impedance(s) * gripDepth / force + tip);
     }
     const double thickness = thinThickness + (heavyThickness - thinThickness) * current.pick;
