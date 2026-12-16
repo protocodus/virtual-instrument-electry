@@ -98,6 +98,7 @@ double StratCircuit::audioTaper(double rotation) noexcept
 void StratCircuit::prepare(double rate) noexcept
 {
     sampleRate = sanitizeSampleRate(rate);
+    network.SetContractiveBalanced(true);
     network.Prepare(sampleRate, buildConfig(current));
 }
 

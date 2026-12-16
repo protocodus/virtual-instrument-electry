@@ -169,6 +169,16 @@ public:
     static constexpr int stateCount = 9;
     static constexpr int inputCount = 3;
 
+    bool isContractiveBalanced() const noexcept { return network.IsContractiveBalanced(); }
+    const protocodus::dsp::math::ContractiveBalanceReport& contractiveReport() const noexcept
+    {
+        return network.ContractiveReport();
+    }
+    const protocodus::dsp::circuits::SwitchBusPickupNetwork<inputCount, 2>& pickupNetwork() const noexcept
+    {
+        return network;
+    }
+
 private:
     void updateCoefficients() noexcept;
 

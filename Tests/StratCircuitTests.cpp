@@ -501,6 +501,169 @@ void testTeleVoicing()
     }
 }
 
+void testContractiveBalanceAndLiveSweeps()
+{
+    namespace math = protocodus::dsp::math;
+    namespace circuits = protocodus::dsp::circuits;
+
+    const auto activePhiNorm = [](const auto& solver) {
+        const std::size_t n = solver.ActiveStateCount();
+        std::array<double, 16 * 16> phi {};
+        for (std::size_t r = 0; r < n; ++r)
+        {
+            const std::size_t rr = solver.ActiveRow(r);
+            for (std::size_t c = 0; c < n; ++c)
+                phi[r * n + c] = solver.Phi(rr, solver.ActiveRow(c));
+        }
+        return math::detail::SpectralNorm2<16>(phi.data(), n);
+    };
+
+    // 1. Verify ||Phi_tilde||_2 < 1 across Strat & Tele, all switch positions,
+    //    sample rates, and pot extremes (including disconnected 2x2 coil blocks).
+    double worstBalancedNorm = 0.0;
+    const Position stratPositions[] = {Position::bridge, Position::bridgeMiddle, Position::middle,
+                                       Position::middleNeck, Position::neck};
+    const Position telePositions[] = {Position::bridge, Position::bridgeNeck, Position::neck};
+
+    for (double sr : {44100.0, 48000.0, 96000.0})
+    {
+        StratCircuit circuit;
+        circuit.prepare(sr);
+        for (const auto guitar : {StratCircuit::Guitar::strat, StratCircuit::Guitar::tele})
+        {
+            const Position* posList = guitar == StratCircuit::Guitar::tele ? telePositions : stratPositions;
+            const std::size_t posCount = guitar == StratCircuit::Guitar::tele ? 3u : 5u;
+            for (std::size_t piIdx = 0; piIdx < posCount; ++piIdx)
+            {
+                const Position pos = posList[piIdx];
+                for (double vol : {0.0, 0.5, 1.0})
+                {
+                    for (double tone : {0.0, 0.5, 1.0})
+                    {
+                        StratCircuit::Controls ctrl;
+                        ctrl.guitar = guitar;
+                        ctrl.position = pos;
+                        ctrl.volume = vol;
+                        ctrl.toneNeck = tone;
+                        ctrl.toneMiddle = 1.0 - 0.5 * tone;
+                        circuit.setControls(ctrl);
+                        check(circuit.isContractiveBalanced(), "StratCircuit stays contractive balanced");
+                        check(circuit.contractiveReport().converged, "StratCircuit Lyapunov balance converged");
+                        const auto& solver = circuit.pickupNetwork().Solver();
+                        const double actNorm = activePhiNorm(solver);
+                        check(actNorm < 1.0 && circuit.contractiveReport().balancedSpectralNorm < 1.0,
+                              "StratCircuit active ||Phi_tilde||_2 < 1");
+                        check(std::abs(actNorm - circuit.contractiveReport().balancedSpectralNorm) < 1.0e-12,
+                              "StratCircuit measured ||Phi_tilde||_2 matches report");
+                        worstBalancedNorm = std::max(worstBalancedNorm, actNorm);
+
+                        const Selection sel = selectionFor(ctrl);
+                        for (std::size_t k = 0; k < 3; ++k)
+                        {
+                            if (sel.coil[k])
+                                continue;
+                            const double block[4] = {
+                                solver.Phi(k, k), solver.Phi(k, 3 + k),
+                                solver.Phi(3 + k, k), solver.Phi(3 + k, 3 + k)
+                            };
+                            const double coilNorm = math::detail::SpectralNorm2<2>(block, 2);
+                            check(coilNorm < 1.0, "disconnected coil 2x2 ||Phi_tilde||_2 < 1");
+                            worstBalancedNorm = std::max(worstBalancedNorm, coilNorm);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::printf("StratCircuit contractive worst ||Phi_tilde||_2 = %.6f\n", worstBalancedNorm);
+
+    // 2. Verify click-free live pot sweeps and mid-note selector switching against
+    //    unbalanced reference.
+    constexpr double fs = 48000.0;
+    constexpr int totalSamples = 72000;
+    const auto buildRefConfig = [](const StratCircuit::Controls& ctrl) {
+        using C = StratCircuit;
+        const Selection sel = selectionFor(ctrl);
+        circuits::SwitchBusPickupNetwork<3, 2>::Configuration cfg {};
+        const circuits::CoilSpec strat {C::coilOhms, C::coilHenries, C::coilFarads, C::eddyOhms};
+        if (ctrl.guitar == C::Guitar::tele)
+        {
+            cfg.coils = {
+                circuits::CoilSpec {C::teleNeckOhms, C::teleNeckHenries, C::teleNeckFarads, C::teleNeckEddyOhms},
+                strat,
+                circuits::CoilSpec {C::teleBridgeOhms, C::teleBridgeHenries, C::teleBridgeFarads,
+                                    C::teleBridgeEddyOhms}
+            };
+        }
+        else
+        {
+            cfg.coils = {strat, strat, strat};
+        }
+        for (std::size_t k = 0; k < 3; ++k)
+            cfg.coilConnected[k] = sel.coil[k];
+        cfg.toneRotation = {ctrl.toneNeck, ctrl.toneMiddle};
+        cfg.toneConnected = {sel.tone[0], sel.tone[1]};
+        cfg.volumeRotation = ctrl.volume;
+        cfg.load.potOhms = C::potOhms;
+        cfg.load.toneFarads = ctrl.guitar == C::Guitar::tele ? C::teleToneFarads : C::toneFarads;
+        cfg.load.cableFarads = C::cableFarads;
+        cfg.load.ampInputOhms = C::ampInputOhms;
+        cfg.load.contactOhms = C::contactOhms;
+        cfg.load.potEndOhms = C::potEndOhms;
+        return cfg;
+    };
+
+    for (const auto guitar : {StratCircuit::Guitar::strat, StratCircuit::Guitar::tele})
+    {
+        StratCircuit bal;
+        StratCircuit::Controls ctrl;
+        ctrl.guitar = guitar;
+        ctrl.position = Position::neck;
+        bal.setControls(ctrl);
+        bal.prepare(fs);
+
+        circuits::SwitchBusPickupNetwork<3, 2> ref;
+        ref.SetContractiveBalanced(false);
+        ref.Prepare(fs, buildRefConfig(ctrl));
+
+        double maxDiff = 0.0;
+        double maxSmoothStep = 0.0;
+        double prevY = 0.0;
+        Position prevPos = ctrl.position;
+        for (int i = 0; i < totalSamples; ++i)
+        {
+            const double t = static_cast<double>(i) / static_cast<double>(totalSamples - 1);
+            bool switchedPos = false;
+            if (i % 8 == 0)
+            {
+                ctrl.volume = 0.5 + 0.5 * std::cos(2.0 * pi * t);
+                ctrl.toneNeck = 0.5 + 0.5 * std::sin(2.0 * pi * 2.0 * t);
+                ctrl.toneMiddle = 0.5 - 0.5 * std::sin(2.0 * pi * 1.5 * t);
+                if (guitar == StratCircuit::Guitar::strat)
+                    ctrl.position = stratPositions[(i / 14400) % 5];
+                else
+                    ctrl.position = telePositions[(i / 24000) % 3];
+                switchedPos = (ctrl.position != prevPos);
+                prevPos = ctrl.position;
+                bal.setControls(ctrl);
+                ref.Configure(buildRefConfig(ctrl));
+            }
+            const double s = std::sin(2.0 * pi * 330.0 * i / fs);
+            const double emf[3] = {s, -0.7 * s, 0.4 * s};
+            const double yBal = bal.process(emf[0], emf[1], emf[2]);
+            const double yRef = ref.Process(emf);
+            maxDiff = std::max(maxDiff, std::abs(yBal - yRef));
+            if (i > 0 && !switchedPos)
+                maxSmoothStep = std::max(maxSmoothStep, std::abs(yBal - prevY));
+            prevY = yBal;
+        }
+        std::printf("%s live sweep: maxDiff=%.3e, maxSmoothStep=%.4f\n",
+                    guitar == StratCircuit::Guitar::tele ? "Tele" : "Strat", maxDiff, maxSmoothStep);
+        check(maxDiff < 1.0e-10, "StratCircuit live pot+switch sweep matches unbalanced physical reference");
+        check(maxSmoothStep < 0.15, "StratCircuit live pot sweep is click-free");
+    }
+}
+
 } // namespace
 
 int main()
@@ -515,6 +678,7 @@ int main()
     testCoilLossesAgainstMeasurements();
     testSwitchMapping();
     testTeleVoicing();
+    testContractiveBalanceAndLiveSweeps();
     if (failures == 0)
         std::printf("StratCircuit: all checks passed\n");
     return failures == 0 ? 0 : 1;
