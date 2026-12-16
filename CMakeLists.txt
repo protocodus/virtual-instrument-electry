@@ -23,7 +23,7 @@ endif()
 # C is required in addition to C++: JUCE's macOS plug-in wrappers (AU, Standalone)
 # compile C/Objective-C sources. Restricting this to CXX breaks non-Xcode
 # generators (Ninja/Makefiles) with a missing CMAKE_C_COMPILE_OBJECT error.
-project(Electry VERSION 3.12.1 LANGUAGES C CXX)
+project(Electry VERSION 3.12.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -166,11 +166,13 @@ if(BUILD_TESTING)
     set_tests_properties(Electry.PickAudio PROPERTIES LABELS audio)
 
     if(ELECTRY_BUILD_TOOLS)
-        # The jack alone at the defaults reads -15.5 VU on Reason's meter, the
-        # level the string mic and the cabinet alone are pinned to, with the
-        # loudest chords out of the red and the limiter.
+        # Typical playing at the defaults on Reason's meter, with the loudest
+        # chords out of the red and the limiter: the jack alone at -15.5 VU,
+        # the level the string mic and the cabinet alone are pinned to, and
+        # the amp's cabinet at -11.5 VU (StratAmp.h).
         add_test(NAME Electry.JackLevel COMMAND ElectryStratLevels --typical -15.5)
-        set_tests_properties(Electry.JackLevel PROPERTIES LABELS audio)
+        add_test(NAME Electry.AmpLevel COMMAND ElectryStratLevels --amp --typical -11.5)
+        set_tests_properties(Electry.JackLevel Electry.AmpLevel PROPERTIES LABELS audio)
     endif()
 
     add_executable(ElectryStratPerformerTests Tests/StratPerformerTests.cpp)

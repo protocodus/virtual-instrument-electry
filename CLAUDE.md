@@ -130,10 +130,10 @@ ctest --test-dir build-dsp -L unit --output-on-failure
 Use a separate `build-plugin` directory (`-DELECTRY_BUILD_PLUGIN=ON`, the
 default) for the processor, editor and packaging. Electry's suites by tier:
 `unit` (including `Electry.DspFuzzReplay`), `audio` (the rig and More demos in
-`build-plugin`, the technique takes and `Electry.JackLevel` in `build-dsp`),
-`render` (the editor screenshot), `fuzz` (the parameter matrix in
-`build-plugin`, which CTest runs with `--rotation` and the main build in full;
-`ElectryDspFuzz` with `-DELECTRY_BUILD_FUZZER=ON` and Clang) and `perf`
+`build-plugin`, the technique takes, `Electry.JackLevel` and `Electry.AmpLevel`
+in `build-dsp`), `render` (the editor screenshot), `fuzz` (the parameter matrix
+in `build-plugin`, which CTest runs with `--rotation` and the main build in
+full; `ElectryDspFuzz` with `-DELECTRY_BUILD_FUZZER=ON` and Clang) and `perf`
 (`Electry.CpuBudget`, the rig demos in a Release `build-plugin` without
 sanitizers). Select the suites that cover a change with `-R` and build
 `ElectryDSPCxx17` for any `Source/DSP/` change. `scripts/validate-plugins.sh

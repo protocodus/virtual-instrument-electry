@@ -65,18 +65,22 @@ public:
 
     // The output's levels on Reason's meter (ElectryStratLevels, typical
     // playing; owner, 2026-12-10: switching the cabinet on must not lose
-    // level, nor push the playing into the limiter). At the 3.12.0 voicing
-    // (130 mm pick, retired broad neck mode), DI reads -13.7 VU, amp + cab
-    // reads -10.9 VU (loudest chord -1.4 VU), amp direct out reads -11.2 VU,
-    // and cabinet alone reads -13.7 VU.
-    static constexpr double kJackVoltsPerPascal = 0.0252;
+    // level, nor push the playing into the limiter). The cabinet reads -11.5
+    // VU at the defaults, the highest whole half dB at which the loudest
+    // chords stay out of the red (-1 VU, here -1.1; at -11.0 they read -0.8).
+    // The amp's direct out reads as the cabinet does, the median over the
+    // three amps' three channels (the cabinet then reads -0.8 to +0.5 dB from
+    // it), and the cabinet alone reads as the jack alone does (-15.8 VU).
+    // Pin all three again whenever kAmpVoltsPerJackVolt changes: the cabinet
+    // alone shares kJackVoltsPerPascal with the amp's cabinet.
+    static constexpr double kJackVoltsPerPascal = 0.0210;
     // The amp hears a Strat's own volts: an open E chord at the ordinary
     // stroke from the neck and the middle coils reads the geometric mean of
     // Elliott's 76 and 72 mV RMS (StratAmpTests' AmpHearsAStrat measures it).
     // Measured again for every change to the jack's level.
     static constexpr double kAmpVoltsPerJackVolt = 0.266;
-    static constexpr double kDirectOutPerSpeakerVolt = 0.0235;
-    static constexpr double kDirectCabinetVoltsPerInput = 46.4;
+    static constexpr double kDirectOutPerSpeakerVolt = 0.0263;
+    static constexpr double kDirectCabinetVoltsPerInput = 53.7;
     static constexpr double kWarmSeconds = 0.08;
     static constexpr double kFadeSeconds = 0.01;
     static constexpr double kControlSmoothSeconds = 0.010;

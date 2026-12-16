@@ -62,6 +62,15 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.2 — 2026-12-16 — The amp's levels measured again
+
+- With the amp on, typical playing at the defaults reads −11.5 VU on
+  Reason's meter. 3.12.1's new amp input had raised it to −9.9 VU and put
+  the loudest chords in the red (−0.4 VU); they now read −1.1 VU. At 3.5.0's
+  −11.0 VU they would read −0.8 VU, so the cabinet sits half a decibel lower.
+- The amp's direct out reads as the cabinet does again, over the three amps'
+  three channels, and the cabinet alone reads as the jack alone (−15.8 VU).
+
 ### 3.12.1 — 2026-12-16 — 3.11.0's pick stroke, finger attack and Player Feel's floor
 
 - The pick strikes where it did in 3.11.0, a mean of 109 mm from the bridge
@@ -1188,7 +1197,7 @@ the displayed values before a preset is applied.
 Clone with `--recursive` (or run `git submodule update --init`) so
 `External/ProtocodusDSP` is populated.
 
-JUCE-free C++17 DSP core, unit, pick audio and jack level tests, fuzz replay and tools
+JUCE-free C++17 DSP core, unit, pick audio and output level tests, fuzz replay and tools
 
 ```bash
 cmake -S . -B build-dsp -DCMAKE_BUILD_TYPE=Release \
