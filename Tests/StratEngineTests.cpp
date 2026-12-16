@@ -864,6 +864,86 @@ void testGuitarSwitch()
           "a changed guitar plays as one prepared so");
 }
 
+// Both guitars read the same strings while the jack fades from one to the
+// other, so a change under a bright note adds no thump: the jack peaks about
+// as high as the louder guitar playing it alone. Measured over the 300
+// samples after each change, at every 5th sample over 200 (every phase of the
+// high E, a third of the low E's cycle), against each guitar's own engine
+// over the same stretch. Holding the former guitar's last slope through the
+// fade instead (3.12.0 to 3.12.3) read 3.6 here, on the high E through the
+// bridge coil. The new coils start from the former ones' memory of the swing,
+// not their own, so the fade can stand a little off both guitars alone (1.5 %
+// here): the limit is 5 %. A change back during the fade turns the jack back
+// to the former guitar, still playing. The middle coil is left out: the Tele
+// has none, so a Strat's starts with no memory of the string's displacement
+// (README, Known gaps).
+void testGuitarSwitchUnderBrightNote()
+{
+    using G = StratCircuit::Guitar;
+    constexpr int window = 300, step = 5, changes = 40, backAfter = 48;
+    double worst = 0.0, worstBack = 0.0;
+    for (const int factor : {1, 2, 4})
+        for (const Position position : {Position::bridge, Position::neck})
+            for (const int s : {0, 5})
+                for (const G from : {G::strat, G::tele})
+                {
+                    const G to = from == G::strat ? G::tele : G::strat;
+                    const auto start = [&](G guitar) {
+                        auto engine = makeEngine(position, guitar);
+                        engine->setOversampling(factor);
+                        engine->pluck(s, 2.5, 0.05, 0.0002);
+                        return engine;
+                    };
+                    const int first = static_cast<int>(0.1 * rate);
+                    const int length = first + changes * step + 2 * window;
+                    std::vector<float> fromAlone(static_cast<size_t>(length));
+                    std::vector<float> toAlone(static_cast<size_t>(length));
+                    start(from)->process(fromAlone.data(), length);
+                    start(to)->process(toAlone.data(), length);
+                    auto playing = start(from);
+                    std::vector<float> scratch(static_cast<size_t>(first));
+                    playing->process(scratch.data(), first);
+                    const int delay = playing->delaySamples();
+                    const auto peak = [&](const std::vector<float>& x, int offset, int count) {
+                        float p = 0.0f;
+                        for (int i = 0; i < count; ++i)
+                            p = std::max(p, std::abs(x[static_cast<size_t>(offset + delay + i)]));
+                        return static_cast<double>(p);
+                    };
+                    for (int n = 0; n < changes; ++n)
+                    {
+                        const int at = first + n * step;
+                        for (const bool back : {false, true})
+                        {
+                            const int count = window + (back ? backAfter : 0);
+                            auto changed = std::make_unique<StratEngine>(*playing);
+                            StratCircuit::Controls controls = changed->controls();
+                            controls.guitar = to;
+                            changed->setControls(controls);
+                            std::vector<float> y(static_cast<size_t>(count + delay));
+                            int done = 0;
+                            if (back)
+                            {
+                                changed->process(y.data(), backAfter);
+                                controls.guitar = from;
+                                changed->setControls(controls);
+                                done = backAfter;
+                            }
+                            changed->process(y.data() + done, count + delay - done);
+                            const double ratio = peak(y, 0, count)
+                                / std::max(peak(fromAlone, at, count), peak(toAlone, at, count));
+                            double& record = back ? worstBack : worst;
+                            record = std::max(record, ratio);
+                        }
+                        playing->process(scratch.data(), step);
+                    }
+                }
+    std::printf("guitar change under a bright note: jack peak over the louder guitar alone %.3f, "
+                "changing back %.3f\n", worst, worstBack);
+    check(worst <= 1.05, "a change of guitar adds no thump under a bright note");
+    check(worstBack <= 1.05, "a change back during the fade adds no thump");
+}
+
 // A Telecaster's coils alone. The neck's cover is a first-order lag at
 // TeleCoils::coverHz under the coil's sensitivity; as the circuit, it is
 // exact for an input linear between samples, so its response is the analog
@@ -1406,6 +1486,7 @@ int main()
     testTeleCoilSensitivity();
     testTeleHasNoArm();
     testGuitarSwitch();
+    testGuitarSwitchUnderBrightNote();
     testCoilPickOverlapFreeAttack();
     testOpenPluckDuringOpenJoin();
     testNanAndGuardResistance();

@@ -62,6 +62,18 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.4 — 2026-12-16 — No thump when changing guitar under a bright note
+
+- Changing guitar while a note sounds now fades between the two guitars
+  themselves: for the 4 ms of the change both guitars' coils and circuits
+  read the same strings, and the jack fades from one to the other. Since
+  3.12.0 the change held the old guitar's last slope through the fade
+  instead, and on a bright note that thumped: the high E through the bridge
+  coil reached up to 3.7 times its own peak, at every oversampling. The jack
+  now stays within about 2 % of the louder guitar playing the note alone.
+- Changing back within those 4 ms returns to the former guitar, which is
+  still playing.
+
 ### 3.12.3 — 2026-12-16 — A smooth guitar change at every oversampling
 
 - Changing guitar during a note now bridges the jack as smoothly at 2x and 4x
@@ -1154,6 +1166,11 @@ the displayed values before a preset is applied.
   bridge sensitivity (`+0.7 dB`), and `0.022 µF` tone capacitor were chosen by
   measurement and listening against a '58 Telecaster DI library, while bridge
   winding capacitance and steel bridge-plate eddy losses remain estimates.
+- **Changing guitar onto the middle coil.** The Telecaster has no middle
+  coil, so after a change from it a Stratocaster's middle coil starts with
+  no memory of where the string stands over it: for about 50 ms a note
+  through it reads up to 1.3 dB louder than on a Strat that played it
+  throughout.
 - **Two-plane partial beating.** The plain strings now have different
   effective lengths for the two planes based on wire stiffness. The
   fastest beating is closer to the recorded Strat. Its depth and rate

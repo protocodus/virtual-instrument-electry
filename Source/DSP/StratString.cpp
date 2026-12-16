@@ -360,6 +360,7 @@ void StratString::reset() noexcept
     topBlockedForce = pendingTopForce = 0.0;
     topDrive = 1.0f;
     coilPickOverlap.fill(0.0f);
+    readingFormer = false;
     lifted = false;
     fingerEnd = 0.0f;
     fretContact = 1.0f;
@@ -391,7 +392,7 @@ void StratString::reset() noexcept
         const double total = split.Bound(baseLoopDelay);
         split.Snap(total);
         updateMicSpacing(fretMetres(fret));
-        setTaps(tapMetres);
+        placeTaps();
         tunedLeftLength = split.Left();
     }
 }
@@ -676,7 +677,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
         split.Snap(total);
         tuned = true;
         updateMicSpacing(speaking);
-        setTaps(tapMetres);
+        placeTaps();
         placeDampers();
         tunedLeftLength = split.Left();
         return;
@@ -684,7 +685,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
 
     split.Aim(total, rampSamples, glide);
     updateMicSpacing(speaking);
-    setTaps(tapMetres);
+    placeTaps();
     placeDampers();
     // The skip above needs the rails where this call placed the taps: a
     // left rail still walking to its target has not arrived there yet.
@@ -712,6 +713,18 @@ double StratString::lastUsablePosition() const noexcept
 void StratString::setTaps(const std::array<double, tapCount>& metresFromBridge) noexcept
 {
     tapMetres = metresFromBridge;
+    placeTaps();
+}
+
+void StratString::setFormerTaps(const std::array<double, tapCount>& metresFromBridge) noexcept
+{
+    formerTapMetres = metresFromBridge;
+    readingFormer = true;
+    placeTaps();
+}
+
+void StratString::placeTaps() noexcept
+{
     // The lumped end filters consume some propagation delay. At the highest
     // frets the neck coil can lie beyond the stored rail even while it is
     // physically before the fret. Keep the read inside the live string;
@@ -724,6 +737,11 @@ void StratString::setTaps(const std::array<double, tapCount>& metresFromBridge) 
         taps[static_cast<size_t>(k)] = pickupTapAt(
             positionSamples(tapMetres[static_cast<size_t>(k)]),
             halfApertureSamples, maxPos);
+    if (readingFormer)
+        for (int k = 0; k < tapCount; ++k)
+            formerTaps[static_cast<size_t>(k)] = pickupTapAt(
+                positionSamples(formerTapMetres[static_cast<size_t>(k)]),
+                halfApertureSamples, maxPos);
     pick = tapAt(clamp(positionSamples(pickMetres), 1.0, maxPos));
     fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, maxPos));
     setFretObstacle(crown.metres, crown.clearance);
@@ -745,9 +763,7 @@ void StratString::updatePickOverlaps() noexcept
     // overlap between the pick kernel and any overlapping pickup tap whenever
     // a sustained DC force steps the pick; subtract that instantaneous overlap
     // on readout so coil velocity and swing never integrate phantom DC offset.
-    for (int k = 0; k < tapCount; ++k)
-    {
-        const LoopTap& tap = taps[static_cast<size_t>(k)];
+    const auto coilOverlap = [&](const LoopTap& tap) {
         const auto overlap = [&](const auto& t) {
             double sum = 0.0;
             int j = t.base - pick.base;
@@ -762,8 +778,13 @@ void StratString::updatePickOverlaps() noexcept
         const double sum = tap.wide
             ? 0.5 * overlap(tap.center) + 0.25 * (overlap(tap.near) + overlap(tap.far))
             : overlap(tap);
-        coilPickOverlap[static_cast<size_t>(k)] = static_cast<float>(sum);
-    }
+        return static_cast<float>(sum);
+    };
+    for (int k = 0; k < tapCount; ++k)
+        coilPickOverlap[static_cast<size_t>(k)] = coilOverlap(taps[static_cast<size_t>(k)]);
+    if (readingFormer)
+        for (int k = 0; k < tapCount; ++k)
+            formerPickOverlap[static_cast<size_t>(k)] = coilOverlap(formerTaps[static_cast<size_t>(k)]);
 }
 
 void StratString::setFretObstacle(double metresFromBridge, double clearanceMetres) noexcept
@@ -943,14 +964,14 @@ void StratString::updateDamperTuning() noexcept
                        static_cast<int>(newRead) + 5);
         split.Snap(total);
         updateMicSpacing(fretMetres(fret));
-        setTaps(tapMetres);
+        placeTaps();
         placeDampers();
         tunedLeftLength = split.Left();
         return;
     }
     split.Aim(total, rampSamples, false);
     updateMicSpacing(fretMetres(fret));
-    setTaps(tapMetres);
+    placeTaps();
     placeDampers();
     tunedLeftLength = split.StableLeft();
 }
@@ -1522,6 +1543,37 @@ float StratString::arrive() noexcept
     return arrestGain * arrivingAtNeck;
 }
 
+ELECTRY_FORCE_INLINE void StratString::readCoils(const std::array<LoopTap, tapCount>& set,
+                                                  const std::array<float, tapCount>& overlaps,
+                                                  float v, float topVelocity, bool readMiddle,
+                                                  std::array<float, tapCount>& towardPoles,
+                                                  std::array<float, tapCount>& alongTop) const noexcept
+{
+    for (int k = 0; k < tapCount; ++k)
+    {
+        if (!readMiddle && k == 1)
+        {
+            towardPoles[1] = 0.0f;
+            alongTop[1] = 0.0f;
+            continue;
+        }
+        readPickupPair(set[static_cast<size_t>(k)],
+                       towardPoles[static_cast<size_t>(k)],
+                       alongTop[static_cast<size_t>(k)]);
+        const float overlap = overlaps[static_cast<size_t>(k)];
+        if (overlap != 0.0f)
+        {
+            towardPoles[static_cast<size_t>(k)] -= overlap * v;
+            alongTop[static_cast<size_t>(k)] -= overlap * topVelocity;
+        }
+        if (arrestGain != 1.0f)
+        {
+            towardPoles[static_cast<size_t>(k)] *= arrestGain;
+            alongTop[static_cast<size_t>(k)] *= arrestGain;
+        }
+    }
+}
+
 void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardPoles,
                         std::array<float, tapCount>& alongTop, bool readMiddle) noexcept
 {
@@ -1706,29 +1758,9 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
     if (crown.position != 0 && !lifted && !openJoinPending)
         meetCrown(fretMotion);
 
-    for (int k = 0; k < tapCount; ++k)
-    {
-        if (!readMiddle && k == 1)
-        {
-            towardPoles[1] = 0.0f;
-            alongTop[1] = 0.0f;
-            continue;
-        }
-        readPickupPair(taps[static_cast<size_t>(k)],
-                       towardPoles[static_cast<size_t>(k)],
-                       alongTop[static_cast<size_t>(k)]);
-        const float overlap = coilPickOverlap[static_cast<size_t>(k)];
-        if (overlap != 0.0f)
-        {
-            towardPoles[static_cast<size_t>(k)] -= overlap * v;
-            alongTop[static_cast<size_t>(k)] -= overlap * topVelocity;
-        }
-        if (arrestGain != 1.0f)
-        {
-            towardPoles[static_cast<size_t>(k)] *= arrestGain;
-            alongTop[static_cast<size_t>(k)] *= arrestGain;
-        }
-    }
+    readCoils(taps, coilPickOverlap, v, topVelocity, readMiddle, towardPoles, alongTop);
+    if (readingFormer)
+        readCoils(formerTaps, formerPickOverlap, v, topVelocity, true, formerPoles, formerTop);
 
     write = (write + 1) & railMask;
     if (pickArrestLength > 0 && pickArrestRemaining == 0)

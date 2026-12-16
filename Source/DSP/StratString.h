@@ -108,6 +108,13 @@ public:
     double fretMetres(double fret) const noexcept;
 
     void setTaps(const std::array<double, tapCount>& metresFromBridge) noexcept;
+    // While the guitar changes (StratEngine), the former guitar's coils go on
+    // reading the string at their own places: each leave() also reads them,
+    // into formerTowardPoles and formerAlongTop, until endFormerTaps.
+    void setFormerTaps(const std::array<double, tapCount>& metresFromBridge) noexcept;
+    void endFormerTaps() noexcept { readingFormer = false; }
+    const std::array<float, tapCount>& formerTowardPoles() const noexcept { return formerPoles; }
+    const std::array<float, tapCount>& formerAlongTop() const noexcept { return formerTop; }
 
     // The string lifted off its fret under the finger: the flesh, of this
     // resistance in kg/s, ends it instead of the fret, which the neck then no
@@ -337,6 +344,9 @@ private:
         Tap center {}, near {}, far {};
     };
     static LoopTap pickupTapAt(double position, double halfApertureSamples, double maxPosition) noexcept;
+    // The coils' taps and everything placed with them, at the string's
+    // current wave speed.
+    void placeTaps() noexcept;
 
     // One plane of the swing: its counter-propagating circular rails.
     struct Plane
@@ -353,6 +363,12 @@ private:
     void clearLeft(int fromPosition, int toPosition) noexcept;
     void clearRight(int fromPosition, int toPosition) noexcept;
     void readPickupPair(const LoopTap& tap, float& towardPoles, float& alongTop) const noexcept;
+    // One set of coils' reading of this sample: v and topVelocity are the
+    // pick's injections, which each tap's overlap with the pick takes out.
+    void readCoils(const std::array<LoopTap, tapCount>& set, const std::array<float, tapCount>& overlaps,
+                   float v, float topVelocity, bool readMiddle,
+                   std::array<float, tapCount>& towardPoles,
+                   std::array<float, tapCount>& alongTop) const noexcept;
     struct Crown
     {
         double metres = 0.0;
@@ -450,6 +466,11 @@ private:
 
     std::array<double, tapCount> tapMetres {};
     std::array<LoopTap, tapCount> taps {};
+    bool readingFormer = false;
+    std::array<double, tapCount> formerTapMetres {};
+    std::array<LoopTap, tapCount> formerTaps {};
+    std::array<float, tapCount> formerPickOverlap {};
+    std::array<float, tapCount> formerPoles {}, formerTop {};
 
     using Damper = protocodus::dsp::filters::WaveguideDamper;
     std::array<Damper, damperCount> dampers {};
