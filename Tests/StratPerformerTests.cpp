@@ -4794,6 +4794,26 @@ void testVibratoResetDoubleToggleAndSilenceReentry()
         fresh->noteOn(0, 45, 100);
         fresh->render(yFresh.data(), 12000);
         check(yDirty == yFresh, "single reset after active palm mute is bit-exact with fresh instance");
+
+        // Single reset during sustain release / openJoinPending with pitch bend + modWheel is bit-exact.
+        dirty->reset();
+        dirty->sustain(true);
+        dirty->modWheel(0.7);
+        dirty->pitchBend(0, 0.75);
+        dirty->noteOn(0, 57, 100);
+        dirty->render(tmp.data(), 4800);
+        dirty->noteOff(0, 57);
+        dirty->render(tmp.data(), 2400);
+        dirty->sustain(false);
+        dirty->render(tmp.data(), 1200);
+        dirty->reset();
+        dirty->noteOn(0, 50, 100);
+        dirty->render(yDirty.data(), 12000);
+
+        fresh->reset();
+        fresh->noteOn(0, 50, 100);
+        fresh->render(yFresh.data(), 12000);
+        check(yDirty == yFresh, "single reset during sustain lift/openJoin with bend is bit-exact with fresh instance");
     }
 }
 

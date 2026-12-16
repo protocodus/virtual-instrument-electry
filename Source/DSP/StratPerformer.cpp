@@ -660,6 +660,7 @@ void StratPerformer::prepare(double rate, StratEngine::TeleBridge bridgeType)
 
 void StratPerformer::reset() noexcept
 {
+    guitar->reset();
     guitar->setArm(0.0);
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
