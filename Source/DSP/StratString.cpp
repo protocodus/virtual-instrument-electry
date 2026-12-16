@@ -849,9 +849,10 @@ void StratString::meetCrown(float fretMotion) noexcept
     }
     else if (pOld == 0.0)
     {
-        // Static contact right at clearance: closed-form quadratic (ratio == 1).
+        // Static contact right at clearance: discrete gradient of V(p) = (k/3) max(0, p)^3
+        // from pOld = 0 gives (V(pNew) - 0) / pNew = (k/3) * pNew^2.
         pNew = free / (0.5 + math::Sqrt(0.25 + aq * free));
-        slope = k * pNew * pNew;
+        slope = (k / 3.0) * pNew * pNew;
     }
     else
     {

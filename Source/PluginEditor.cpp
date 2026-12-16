@@ -593,6 +593,10 @@ void ElectryKnob::setLabelText (const juce::String& text)
 {
     if (label.getText() != text)
         label.setText (text, juce::dontSendNotification);
+    if (slider.getTitle() != text)
+        slider.setTitle (text);
+    if (slider.getName() != text)
+        slider.setName (text);
 }
 
 void ElectryKnob::parentHierarchyChanged()
@@ -815,13 +819,21 @@ void ElectryMicView::paint (juce::Graphics& g)
                 const float gx = xForDual (sideIdx, cm);
                 g.setColour (colours::panelOutline.withAlpha (0.28f));
                 g.drawVerticalLine (juce::roundToInt (gx), bounds.getY() + 8.0f, bounds.getBottom() - 18.0f);
-                g.setColour (colours::dimText.withAlpha (0.65f));
-                g.drawText (juce::String (juce::roundToInt (cm)) + (cm >= 100.0f ? "cm" : ""),
-                            juce::Rectangle<int> (juce::roundToInt (gx - 18.0f),
-                                                  juce::roundToInt (bounds.getBottom() - 16.0f), 36, 13),
-                            juce::Justification::centred);
+                if (cm < 100.0f)
+                {
+                    g.setColour (colours::dimText.withAlpha (0.65f));
+                    g.drawText (juce::String (juce::roundToInt (cm)),
+                                juce::Rectangle<int> (juce::roundToInt (gx - 18.0f),
+                                                      juce::roundToInt (bounds.getBottom() - 16.0f), 36, 13),
+                                juce::Justification::centred);
+                }
             }
         }
+        g.setColour (colours::dimText.withAlpha (0.65f));
+        g.drawText ("100cm",
+                    juce::Rectangle<int> (juce::roundToInt (midX - 18.0f),
+                                          juce::roundToInt (bounds.getBottom() - 16.0f), 36, 13),
+                    juce::Justification::centred);
         g.setColour (colours::panelOutline.withAlpha (0.45f));
         g.drawVerticalLine (juce::roundToInt (midX), bounds.getY() + 8.0f, bounds.getBottom() - 18.0f);
         g.setColour (colours::panelOutline.withAlpha (0.38f));

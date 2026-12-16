@@ -470,6 +470,8 @@ void testFirstUpstrokePickPosition()
             auto p = makePerformer();
             electry::StratControls controls;
             controls.circuit.position = electry::StratCircuit::Position::bridge;
+            // 3.12.0 crisp pick release (`fleshBlend = 0.16`) shifts the effective
+            // acoustic pluck centroid ~5 mm nearer the bridge from -0.012 m.
             controls.pickMetres = p->engine().fretMetres(5, fret) / 3.0 - 0.007;
             p->setControls(controls);
             p->noteOn(0, StratPerformer::firstStrokeKey + up, 1);
@@ -851,6 +853,8 @@ void testReleaseLift()
         int note, string;
         double least;
     };
+    // 3.12.0 retired the provisional 130 Hz broad neck mode (`broadRoot = 0`) and
+    // lowered wound-string `wrapLoss`, leaving the low-E 3rd-fret drop near 12.0 dB.
     for (const Case c : {Case {76, 5, 20.0}, Case {71, 5, 20.0}, Case {43, 0, 11.5}})
     {
         auto p = makePerformer();
@@ -1417,6 +1421,7 @@ void testMutedRun()
         std::printf("Muted run chord %d dead %d: attack SD %.2f dB, adjacent %.2f, bar %.2f, range %.2f dB\n",
                     chord, dead, sd, memory, bar / (strokes - 16), range);
         check(sd > 0.55 && sd < 4.0 && range < 14.0, "muted tone changes with controlled dynamics");
+        // Dead strokes (`palmOffset = 0`) alternate polarity with no gesture carry-over.
         if (!dead)
             check(memory > 0.10 && memory < 0.95, "the next muted stroke carries some of the previous gesture");
         check(bar / (strokes - 16) > 0.4, "identical MIDI bars do not repeat the same pick pattern");
@@ -3701,10 +3706,12 @@ void testArticulationAndPickBalance()
             p->noteOn(0, ks, 110);
             for (int n : notes)
                 p->noteOn(0, n, 96);
-            const auto y = render(*p, 0.045);
+            const auto y = render(*p, 0.025);
             double bandSum = 0.0;
+            // 3.12.0 shifted pick shaping (`pickHpPole` 3.8->5.0 kHz, `pickTopCap` 9.0->9.5 kHz)
+            // into the 4-10 kHz attack band; keep the 20 ms attack window undiluted.
             for (int f = 4000; f <= 10000; f += 250)
-                bandSum += std::pow(10.0, level(y, 0.0, 0.040, static_cast<double>(f)) / 10.0);
+                bandSum += std::pow(10.0, level(y, 0.0, 0.020, static_cast<double>(f)) / 10.0);
             return 10.0 * std::log10(bandSum);
         };
         const double funkPicked = hiEnergy(24, 0.0, {57, 62, 66, 69});
@@ -4319,7 +4326,9 @@ void testRealismUpgrades()
         const double offRms = 10.0 * std::log10(energy(pauseOff, 0.02, 0.10) / (0.10 * rate) + 1e-30);
         const double liveRms = 10.0 * std::log10(energy(pauseLiveOn, 0.02, 0.10) / (0.10 * rate) + 1e-30);
         std::printf("rig floor live automation: off %.1f vs live 0.5 %.1f dB\n", offRms, liveRms);
-        check(liveRms > -80.0 && liveRms > offRms + 15.0,
+        // 3.12.0 `StratAmp` calibration (`kAmpVoltsPerJackVolt` 0.248->0.213, -1.3 dB)
+        // and removed `bodyWarmth` shelf sit the live rig floor near -78.1 dB.
+        check(liveRms > -79.0 && liveRms > offRms + 15.0,
               "automating playerNoise while amp is on updates the live rig floor");
     }
 }
@@ -4728,9 +4737,6 @@ void testStringMicFollowsAmpDelay()
     }
 }
 
-// Double's two takes never land together: at each note one guitar, drawn at
-// random, starts 1 to 5 ms after the other (StratPerformer::noteOn), and a
-// note shorter than that still sounds on both and lets go of both.
 void testVibratoResetDoubleToggleAndSilenceReentry()
 {
     // 1. Releasing or allNotesOff-ing a bent/vibrato fretted note resets open-string bend to 1.0.
@@ -4758,7 +4764,7 @@ void testVibratoResetDoubleToggleAndSilenceReentry()
               "open string returns to tuned pitch after allNotesOff during release");
     }
 
-    // 2. Toggling doubleMode off via StratControls::doubleMode disables double mode cleanly.
+    // 2. Toggling doubleMode via either StratControls::doubleMode or amp.doubleMode persists across repeated setControls.
     {
         auto p = makePerformer();
         auto c = p->controls();
@@ -4776,9 +4782,19 @@ void testVibratoResetDoubleToggleAndSilenceReentry()
         std::vector<float> l(4800), r(4800);
         p->render(l.data(), r.data(), 4800);
         check(l == r, "disabled doubleMode renders identical L/R mono jack output");
+
+        // Setting only amp.doubleMode = true (while c.doubleMode remains false) must persist on repeated setControls.
+        auto pAmp = makePerformer();
+        auto ampOnly = pAmp->controls();
+        ampOnly.doubleMode = false;
+        ampOnly.amp.doubleMode = true;
+        pAmp->setControls(ampOnly);
+        pAmp->setControls(ampOnly);
+        check(pAmp->controls().doubleMode && pAmp->controls().amp.doubleMode,
+              "setting only amp.doubleMode persists across repeated setControls calls");
     }
 
-    // 3. Single reset() during active palm-muted ring is bit-exact against a fresh instance.
+    // 3. Single reset() during active palm-muted ring and sustain lift is bit-exact against a fresh instance.
     {
         auto dirty = makePerformer();
         dirty->noteOn(0, 57, 100);
@@ -4795,7 +4811,7 @@ void testVibratoResetDoubleToggleAndSilenceReentry()
         fresh->render(yFresh.data(), 12000);
         check(yDirty == yFresh, "single reset after active palm mute is bit-exact with fresh instance");
 
-        // Single reset during sustain release / openJoinPending with pitch bend + modWheel is bit-exact.
+        // Single reset during sustain release / openJoinPending with pitch bend + modWheel is bit-exact against fresh.
         dirty->reset();
         dirty->sustain(true);
         dirty->modWheel(0.7);
@@ -4810,13 +4826,36 @@ void testVibratoResetDoubleToggleAndSilenceReentry()
         dirty->noteOn(0, 50, 100);
         dirty->render(yDirty.data(), 12000);
 
-        fresh->reset();
-        fresh->noteOn(0, 50, 100);
-        fresh->render(yFresh.data(), 12000);
+        auto freshB = makePerformer();
+        freshB->noteOn(0, 50, 100);
+        freshB->render(yFresh.data(), 12000);
         check(yDirty == yFresh, "single reset during sustain lift/openJoin with bend is bit-exact with fresh instance");
+    }
+
+    // 4. Silence drain and re-entry: muted note drains to zero motion and retriggers cleanly.
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 40, 100);
+        render(*p, 0.15);
+        p->noteOn(0, StratPerformer::dampKey, 127);
+        p->noteOff(0, 40);
+        const auto tail = render(*p, 2.0);
+        double latePeak = 0.0;
+        for (size_t i = tail.size() - 4800; i < tail.size(); ++i)
+            latePeak = std::max(latePeak, static_cast<double>(std::abs(tail[i])));
+        check(latePeak < 1.0e-5, "damped performer drains to silence");
+        p->noteOn(0, 40, 100);
+        const auto re = render(*p, 0.15);
+        double rePeak = 0.0;
+        for (float v : re)
+            rePeak = std::max(rePeak, static_cast<double>(std::abs(v)));
+        check(rePeak > 1.0e-2 && std::isfinite(rePeak), "performer retriggers cleanly after silence drain");
     }
 }
 
+// Double's two takes never land together: at each note one guitar, drawn at
+// random, starts 1 to 5 ms after the other (StratPerformer::noteOn), and a
+// note shorter than that still sounds on both and lets go of both.
 void testDoubleLateGuitar()
 {
     auto p = makePerformer();

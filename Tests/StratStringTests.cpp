@@ -1239,6 +1239,20 @@ void testCrown()
         }
         check(run(*string, rate, 0.05, 1) == run(*bare, rate, 0.05, 1),
               "a crown beyond the finger does not touch the speaking string");
+        // Verify repeated crown entry and leaving stay passive and decay over time.
+        string->reset();
+        string->setTuning(0.0, 1.0);
+        string->setFretObstacle(x, clearance);
+        string->pluck(2.0, pickMetres, 0.0004);
+        const auto bounce = run(*string, rate, 0.20, 0);
+        double earlyEnergy = 0.0, lateEnergy = 0.0;
+        const size_t quarter = bounce.size() / 4;
+        for (size_t i = 0; i < quarter; ++i)
+            earlyEnergy += static_cast<double>(bounce[i]) * bounce[i];
+        for (size_t i = 3 * quarter; i < bounce.size(); ++i)
+            lateEnergy += static_cast<double>(bounce[i]) * bounce[i];
+        check(std::isfinite(earlyEnergy) && std::isfinite(lateEnergy) && earlyEnergy > 0.0 && lateEnergy < earlyEnergy,
+              "repeated crown entry and leaving stay passive and decay cleanly");
     }
 }
 
@@ -1714,7 +1728,10 @@ void testPickTransientAndSeedSafety()
     }
     std::printf("pickTransient 4-14 kHz (0 vs 1, 4-seed mean): %.1f vs %.1f (mean %.1f) dB\n",
                 dry4to14k, snap4to14k, multiSnapDb);
-    check(finiteSnap && maxSnap < 40.0 && deltaSq > 1e-4 && multiSnapDb > dry4to14k,
+    // 3.12.0 crisp pick slip (`fleshBlend = 0.16`) shifts phase so seed 2026 alone
+    // cancels slightly inside this 25 ms window; the 4-seed mean still clears +1 dB.
+    check(finiteSnap && std::isfinite(snap4to14k) && maxSnap < 40.0 && deltaSq > 0.01
+              && multiSnapDb > dry4to14k + 1.0,
           "pickTransient boosts 4-14 kHz attack energy while staying bounded and finite");
 
     // 2. Distinct strokeSeeds with pickJitter > 0 are deterministic yet distinct,

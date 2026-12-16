@@ -68,7 +68,9 @@ Calibrated against licensed dry DI captures (*Session Guitarist – Electric Vin
 
 - Telecaster bridge coil updated to Pure Vintage `'64` inductance (`2.68 H`), `+0.7 dB` sensitivity, and `0.022 µF` master tone capacitor (`StratCircuit.h`, `StratEngine.h`).
 - Removed the post-circuit `bodyWarmth`/`topSmooth` EQ shelves, returned `cableFarads` to `470 pF`, and calibrated crisp celluloid pick slip (`40 mg` tip, `fleshBlend = 0.16`, `5 kHz` / `9.5 kHz` shaping) with `130 mm` default pick position (`heldShare = 0.72`, `pushRatio = 1.35`) for fuller `<250 Hz` fundamental weight and clear `3.5–10 kHz` attack.
-- Re-pinned wound-string `wrapLoss` (`45 / 58 / 30 dB/s` at `2.8 kHz`) and retired the provisional `130 Hz` broad body mode (`StratBody::broadRoot = 0.0`), leaving Fleischer's three measured neck/body modes alone.
+- Re-pinned wound-string `wrapLoss` (`45 / 58 / 30 dB/s` at `2.8 kHz`), retired the provisional `130 Hz` broad body mode (`StratBody::broadRoot = 0.0`), and re-pinned `restPitch` open-string tuning.
+- Switched `StratString::meetCrown` to an energy-conserving discrete-gradient contact law, `StratEngine` guitar switching to tangent-continued `QuinticGlide`, `StratAmp` gain calibration to `74 mV` at the amp input (`-10.9 VU` amp+cab, `-11.2 VU` direct, `-13.7 VU` cab-only), and `StratPerformer` release/reset to clear open-string bend on lift/panic, honour `doubleMode`/`amp.doubleMode` toggles, and match a fresh instance on single `reset()`.
+- Updated the plug-in editor fretboard note names to middle C = C4, fixed `T-STYLE` `"TONE"` knob label/accessibility and double-mode mic distance labels, and bumped `ProtocodusDSP` to `v0.99.2`.
 
 ### 3.11.0 — 2026-12-13 — Recording outputs
 

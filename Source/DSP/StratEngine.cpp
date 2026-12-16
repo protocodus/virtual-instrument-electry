@@ -407,6 +407,8 @@ void StratEngine::reset() noexcept
         swingTop[static_cast<size_t>(s)] = {};
         pending[static_cast<size_t>(s)].changed = false;
         pending[static_cast<size_t>(s)].glide = false;
+        if (pending[static_cast<size_t>(s)].fret <= 0.0)
+            tremolo.setPress(s, 0.0);
         // reset clears motion, not the held fret and bend. Keep tuning and
         // pickup geometry consistent with the bridge's retained tension.
         strings[static_cast<size_t>(s)].setTuning(

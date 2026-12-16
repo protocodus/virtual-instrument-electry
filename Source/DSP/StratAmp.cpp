@@ -126,7 +126,7 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
 void StratAmp::process(const float* jack, float* left, float* right, int samples, Sends sends,
                      protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
-    if (!prepared || !stage)
+    if (!stage)
     {
         if (samples > 0 && left && right)
         {
@@ -134,6 +134,7 @@ void StratAmp::process(const float* jack, float* left, float* right, int samples
             {
                 const float raw = jack ? jack[i] : 0.0f;
                 const float x = protocodus::dsp::math::IsFinite(raw) ? raw : 0.0f;
+                taps.Bypass(i, x, x);
                 left[i] = x;
                 right[i] = x;
             }
@@ -147,7 +148,7 @@ void StratAmp::processDual(const float* jackL, const float* jackR, float* left, 
                            Sends sendL, Sends sendR,
                      protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
-    if (!prepared || !stage)
+    if (!stage)
     {
         if (samples > 0 && left && right)
         {
@@ -155,8 +156,11 @@ void StratAmp::processDual(const float* jackL, const float* jackR, float* left, 
             {
                 const float rawL = jackL ? jackL[i] : 0.0f;
                 const float rawR = jackR ? jackR[i] : 0.0f;
-                left[i] = protocodus::dsp::math::IsFinite(rawL) ? rawL : 0.0f;
-                right[i] = protocodus::dsp::math::IsFinite(rawR) ? rawR : 0.0f;
+                const float l = protocodus::dsp::math::IsFinite(rawL) ? rawL : 0.0f;
+                const float r = protocodus::dsp::math::IsFinite(rawR) ? rawR : 0.0f;
+                taps.Bypass(i, l, r);
+                left[i] = l;
+                right[i] = r;
             }
         }
         return;

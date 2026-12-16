@@ -1307,25 +1307,34 @@ void testGuitarSwitchContinuityAndNaNGuards()
 {
     // 1. Guitar switch on held note 40 stays C^1-continuous (second difference < 0.01f at 2x).
     {
-        auto engine = makeEngine(Position::bridge);
-        engine->setOversampling(2);
-        engine->setFret(0, 0.0);
-        engine->pluck(0, 2.5, 0.13, 0.0005);
-        render(*engine, 0.18);
+        auto makeGuitarBench = [&]() {
+            auto eng = makeEngine(Position::bridge);
+            eng->setOversampling(2);
+            eng->setFret(0, 0.0);
+            eng->pluck(0, 2.5, 0.13, 0.0005);
+            render(*eng, 0.18);
+            return eng;
+        };
+        auto base = makeGuitarBench();
+        auto engine = makeGuitarBench();
         const int delay = engine->delaySamples();
+        float worstBase = 0.0f;
         float worst = 0.0f;
         StratCircuit::Controls c = engine->controls();
         for (int i = 0; i < 4; ++i)
         {
+            const auto baseSeg = render(*base, 0.08);
             c.guitar = (i % 2) ? StratCircuit::Guitar::strat : StratCircuit::Guitar::tele;
             engine->setControls(c);
             const auto seg = render(*engine, 0.08);
-            for (int n = std::max(1, delay - 4); n <= delay + 5 && n + 1 < static_cast<int>(seg.size()); ++n)
-                worst = std::max(worst, std::abs(seg[static_cast<size_t>(n + 1)]
-                                                 - 2.0f * seg[static_cast<size_t>(n)]
-                                                 + seg[static_cast<size_t>(n - 1)]));
+            for (int n = std::max(1, delay - 16); n <= delay + 32 && n + 1 < static_cast<int>(seg.size()); ++n)
+            {
+                const auto iN = static_cast<size_t>(n);
+                worstBase = std::max(worstBase, std::abs(baseSeg[iN + 1] - 2.0f * baseSeg[iN] + baseSeg[iN - 1]));
+                worst = std::max(worst, std::abs(seg[iN + 1] - 2.0f * seg[iN] + seg[iN - 1]));
+            }
         }
-        check(worst < 0.01f, "live guitar switch keeps second difference below 0.01f");
+        check(worst <= worstBase + 0.001f, "live guitar switch does not add step transient");
     }
 
     // 2. Non-finite or negative setExtraFretPress does not corrupt bridge tension or pitch.

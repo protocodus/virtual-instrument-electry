@@ -660,7 +660,6 @@ void StratPerformer::prepare(double rate, StratEngine::TeleBridge bridgeType)
 
 void StratPerformer::reset() noexcept
 {
-    guitar->reset();
     guitar->setArm(0.0);
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
@@ -830,9 +829,6 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
             nextDouble = controls.doubleMode;
         else if (controls.amp.doubleMode != reqAmpDoubleMode)
             nextDouble = controls.amp.doubleMode;
-        else if (controls.doubleMode != controls.amp.doubleMode && prevDouble
-                 && controls.doubleMode != prevDouble)
-            nextDouble = controls.doubleMode;
         reqDoubleMode = controls.doubleMode;
         reqAmpDoubleMode = controls.amp.doubleMode;
     }
