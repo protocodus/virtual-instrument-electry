@@ -41,7 +41,8 @@ constexpr std::array<ParameterExpectation, 53> expectedParameters {{
     { electry::parameters::volume,           1.0f,   1.0e-5f },
     { electry::parameters::toneNeck,         1.0f,   1.0e-5f },
     { electry::parameters::toneMiddle,       1.0f,   1.0e-5f },
-    { electry::parameters::pickPosition,     130.0f, 1.0e-4f },
+    // 3.11.0's fitted pick line, chosen again by ear in 3.12.1 (Docs/decisions.md, 2026-12-16).
+    { electry::parameters::pickPosition,     109.0f, 1.0e-4f },
     { electry::parameters::pick,             0.5f,   1.0e-5f },
     { electry::parameters::strum,            8.0f,   1.0e-4f },
     { electry::parameters::releaseNoise,     0.5f,   1.0e-5f },
