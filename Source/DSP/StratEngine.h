@@ -223,6 +223,7 @@ private:
     protocodus::dsp::control::StateCrossfade<StratCircuit> pickupFade;
     protocodus::dsp::control::QuinticGlide modelFade;
     double switchPrev = 0.0, switchLast = 0.0, switchHold = 0.0, switchSlope = 0.0;
+    double switchDecay = 0.92; // what the held slope keeps each sample, set in prepare
     bool switchActive = false;
     int phase = 0;
 

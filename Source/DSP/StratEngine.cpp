@@ -385,6 +385,11 @@ void StratEngine::prepare(double sampleRate, TeleBridge bridgeType) noexcept
     teleCoils.prepare(stringRate);
     circuit.prepare(stringRate);
     pickupFade.Prepare(stringRate, 0.004);
+    // The guitar switch's continuation brakes its held slope in 0.25 ms,
+    // what its first form, 0.92 a sample, gave at 48 kHz. A time, like the
+    // fade it serves: per sample, 2x and 4x stopped the slope two and four
+    // times as fast, with two and four times its curvature at the switch.
+    switchDecay = math::Exp(-1.0 / (0.00025 * stringRate));
     body.prepare(stringRate);
     placePickups();
     designKaiserDecimator<16>(decimator, halfbandBeta);
@@ -931,7 +936,7 @@ double StratEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
         if (!modelFade.Settled())
         {
             switchHold += switchSlope;
-            switchSlope *= 0.92;
+            switchSlope *= switchDecay;
             sample = switchHold + (sample - switchHold) * w;
         }
     }

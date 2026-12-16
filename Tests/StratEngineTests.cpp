@@ -1305,36 +1305,63 @@ void testOversamplingModes()
 
 void testGuitarSwitchContinuityAndNaNGuards()
 {
-    // 1. Guitar switch on held note 40 stays C^1-continuous (second difference < 0.01f at 2x).
+    // 1. Changing guitar under a held low E adds no curvature at the jack
+    // beyond what either guitar gives the same stretch of the note alone.
+    // The change lands at 32 phases of the note, 433 samples apart (0.74 of
+    // its period), each judged on its own window: one change passes or fails
+    // with the phase it catches, so a retuned string moved this check across
+    // its limit without the switch changing. Both guitars are the reference,
+    // as the window before a change back to the Strat plays the Tele. Every
+    // oversampling, as the continuation once braked per sample.
     {
-        auto makeGuitarBench = [&]() {
-            auto eng = makeEngine(Position::bridge);
-            eng->setOversampling(2);
-            eng->setFret(0, 0.0);
-            eng->pluck(0, 2.5, 0.13, 0.0005);
-            render(*eng, 0.18);
-            return eng;
+        using G = StratCircuit::Guitar;
+        constexpr int changes = 32;
+        constexpr int apart = 433;
+        const auto play = [](StratEngine& engine) {
+            std::vector<float> out(apart);
+            engine.process(out.data(), apart);
+            return out;
         };
-        auto base = makeGuitarBench();
-        auto engine = makeGuitarBench();
-        const int delay = engine->delaySamples();
-        float worstBase = 0.0f;
-        float worst = 0.0f;
-        StratCircuit::Controls c = engine->controls();
-        for (int i = 0; i < 4; ++i)
+        const auto curvature = [](const std::vector<float>& x, size_t n) {
+            return std::abs(x[n + 1] - 2.0f * x[n] + x[n - 1]);
+        };
+        for (const int factor : {1, 2, 4})
         {
-            const auto baseSeg = render(*base, 0.08);
-            c.guitar = (i % 2) ? StratCircuit::Guitar::strat : StratCircuit::Guitar::tele;
-            engine->setControls(c);
-            const auto seg = render(*engine, 0.08);
-            for (int n = std::max(1, delay - 16); n <= delay + 32 && n + 1 < static_cast<int>(seg.size()); ++n)
+            const auto bench = [&](G guitar) {
+                auto eng = makeEngine(Position::bridge, guitar);
+                eng->setOversampling(factor);
+                eng->setFret(0, 0.0);
+                eng->pluck(0, 2.5, 0.13, 0.0005);
+                render(*eng, 0.18);
+                return eng;
+            };
+            auto strat = bench(G::strat);
+            auto tele = bench(G::tele);
+            auto engine = bench(G::strat);
+            const int delay = engine->delaySamples();
+            StratCircuit::Controls c = engine->controls();
+            float worstOver = -1.0f;
+            for (int i = 0; i < changes; ++i)
             {
-                const auto iN = static_cast<size_t>(n);
-                worstBase = std::max(worstBase, std::abs(baseSeg[iN + 1] - 2.0f * baseSeg[iN] + baseSeg[iN - 1]));
-                worst = std::max(worst, std::abs(seg[iN + 1] - 2.0f * seg[iN] + seg[iN - 1]));
+                const auto alone = play(*strat);
+                const auto teleAlone = play(*tele);
+                c.guitar = (i % 2) ? G::strat : G::tele;
+                engine->setControls(c);
+                const auto seg = play(*engine);
+                float reference = 0.0f;
+                float worst = 0.0f;
+                for (int n = std::max(1, delay - 16); n <= delay + 32; ++n)
+                {
+                    const auto iN = static_cast<size_t>(n);
+                    reference = std::max({reference, curvature(alone, iN), curvature(teleAlone, iN)});
+                    worst = std::max(worst, curvature(seg, iN));
+                }
+                worstOver = std::max(worstOver, worst - reference);
             }
+            std::printf("guitar change at %dx: worst curvature over either guitar alone %+.5f\n",
+                        factor, static_cast<double>(worstOver));
+            check(worstOver <= 0.001f, "live guitar switch does not add step transient");
         }
-        check(worst <= worstBase + 0.001f, "live guitar switch does not add step transient");
     }
 
     // 2. Non-finite or negative setExtraFretPress does not corrupt bridge tension or pitch.

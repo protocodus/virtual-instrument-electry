@@ -62,6 +62,14 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.3 — 2026-12-16 — A smooth guitar change at every oversampling
+
+- Changing guitar during a note now bridges the jack as smoothly at 2x and 4x
+  oversampling as at 1x. The old guitar's slope, held into the 4 ms fade,
+  stops in 0.25 ms at every rate; 3.12.0 braked it per sample, so 2x and 4x
+  stopped it two and four times as fast, with two and four times the
+  curvature at the change. 1x bridges as before.
+
 ### 3.12.2 — 2026-12-16 — The amp's levels measured again
 
 - With the amp on, typical playing at the defaults reads −11.5 VU on
