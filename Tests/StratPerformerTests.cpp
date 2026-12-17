@@ -470,9 +470,9 @@ void testFirstUpstrokePickPosition()
             auto p = makePerformer();
             electry::StratControls controls;
             controls.circuit.position = electry::StratCircuit::Position::bridge;
-            // 3.12.0 crisp pick release (`fleshBlend = 0.16`) shifts the effective
-            // acoustic pluck centroid ~5 mm nearer the bridge from -0.012 m.
-            controls.pickMetres = p->engine().fretMetres(5, fret) / 3.0 - 0.007;
+            // The pick lands at L/3 on the high E: the control less that
+            // string's place on the hand's slant.
+            controls.pickMetres = p->engine().fretMetres(5, fret) / 3.0 - StratPerformer::pickLineMetres(5);
             p->setControls(controls);
             p->noteOn(0, StratPerformer::firstStrokeKey + up, 1);
             p->noteOn(0, 64 + fret, 1, 5);
@@ -837,6 +837,10 @@ void testRestingHand()
         const auto z = render(*q, 1.0);
         return level(z, 0.5, 0.4, 110.0);
     };
+    // The open A's own level, not its level over the B-flat's: the second
+    // B-flat is the hand's next stroke, not a copy of the first, and need not
+    // sustain as the first did (3.12.0's pick place left it 3.9 dB under, 3.11.0's
+    // 1.9) while the open A rang the same, 0.1 dB apart, under both.
     const double fresh = sympathy(false), after = sympathy(true);
     std::printf("open A under a B-flat: fresh %.1f dB, after a release %.1f dB\n", fresh, after);
     check(std::abs(after - fresh) < 1.0, "the free strings ring again from the next stroke");
@@ -853,9 +857,7 @@ void testReleaseLift()
         int note, string;
         double least;
     };
-    // 3.12.0 retired the provisional 130 Hz broad neck mode (`broadRoot = 0`) and
-    // lowered wound-string `wrapLoss`, leaving the low-E 3rd-fret drop near 12.0 dB.
-    for (const Case c : {Case {76, 5, 20.0}, Case {71, 5, 20.0}, Case {43, 0, 11.5}})
+    for (const Case c : {Case {76, 5, 20.0}, Case {71, 5, 20.0}, Case {43, 0, 13.0}})
     {
         auto p = makePerformer();
         p->noteOn(0, c.note, 90);
@@ -1421,9 +1423,7 @@ void testMutedRun()
         std::printf("Muted run chord %d dead %d: attack SD %.2f dB, adjacent %.2f, bar %.2f, range %.2f dB\n",
                     chord, dead, sd, memory, bar / (strokes - 16), range);
         check(sd > 0.55 && sd < 4.0 && range < 14.0, "muted tone changes with controlled dynamics");
-        // Dead strokes (`palmOffset = 0`) alternate polarity with no gesture carry-over.
-        if (!dead)
-            check(memory > 0.10 && memory < 0.95, "the next muted stroke carries some of the previous gesture");
+        check(memory > 0.10 && memory < 0.95, "the next muted stroke carries some of the previous gesture");
         check(bar / (strokes - 16) > 0.4, "identical MIDI bars do not repeat the same pick pattern");
         return take;
     };
@@ -4326,9 +4326,12 @@ void testRealismUpgrades()
         const double offRms = 10.0 * std::log10(energy(pauseOff, 0.02, 0.10) / (0.10 * rate) + 1e-30);
         const double liveRms = 10.0 * std::log10(energy(pauseLiveOn, 0.02, 0.10) / (0.10 * rate) + 1e-30);
         std::printf("rig floor live automation: off %.1f vs live 0.5 %.1f dB\n", offRms, liveRms);
-        // 3.12.0 `StratAmp` calibration (`kAmpVoltsPerJackVolt` 0.248->0.213, -1.3 dB)
-        // and removed `bodyWarmth` shelf sit the live rig floor near -78.1 dB.
-        check(liveRms > -79.0 && liveRms > offRms + 15.0,
+        // The floor read -74.9 dB at the amp's direct out when 3df6205 set it
+        // (StratPerformer::setControls holds it in the volts the amp hears).
+        // The direct out's trim moves it with the playing, so the bound
+        // moves with the trim from the 0.0293 it had then.
+        const double directTrimDb = 20.0 * std::log10(electry::StratAmp::kDirectOutPerSpeakerVolt / 0.0293);
+        check(liveRms > -75.0 + directTrimDb && liveRms > offRms + 15.0,
               "automating playerNoise while amp is on updates the live rig floor");
     }
 }

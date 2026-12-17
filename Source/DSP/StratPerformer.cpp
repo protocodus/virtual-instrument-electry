@@ -90,6 +90,10 @@ constexpr int ordinaryVelocity = 77;
 // is flat over 80 to 120 mg and 0.2 to 0.3 mm: 80 mg (181 us) and 0.3 mm,
 // its middle, read 3.48 and 3.37 dB, and the plain strings' first 50 ms 1.9,
 // 2.7 and 6.5 dB over, every string's whole 260 ms within -2.1 to 2.8.
+// 3.12.0 lightens the tip to 40 mg (128 us), outside that fit's flat 80 to
+// 120 mg, chosen by ear for a crisper slip against DI captures
+// (Docs/decisions.md, 2026-12-14, Set 5 C). The finger keeps the fitted
+// tip (fingerTipKilograms).
 constexpr double gripDepth = 0.0003;
 constexpr double mediumStiffness = 6000.0;
 constexpr double mediumTipKilograms = 40e-6;
@@ -113,9 +117,11 @@ constexpr double heavyThickness = 1.0e-3;
 // and +0.6 against 0.84, 0.30 and +0.6. Holding 0.4 and 0.6 gives +1.5 and
 // +0.9 dB with pushes of 0.54 and 0.38; 1.5 and 2.5 times the speed give
 // first swings of 0.63 and 0.75, and the attack's third octaves (above)
-// 0.2 to 0.3 dB further off.
-constexpr double heldShare = 0.72;
-constexpr double pushRatio = 1.35;
+// 0.2 to 0.3 dB further off. 3.12.0 held 0.72 and pushed at 1.35 times;
+// a muted run's strokes then stopped carrying anything of the one before,
+// and 3.12.1 returns to these by ear (Docs/decisions.md, 2026-12-16).
+constexpr double heldShare = 0.50;
+constexpr double pushRatio = 1.75;
 
 // No two strokes are alike: the hand lands a little nearer the bridge or
 // further from it, and pushes a little harder or softer. On the Strat
@@ -140,8 +146,10 @@ constexpr double pickScatterMetres = 0.006;
 // nearest the recording's: 89, 93, 112, 116, 121 and 121 mm, about their
 // mean of 109 mm (StratControls::pickMetres). At one place for every
 // string, 130 mm, the partials stood 6.6 dB from the recording's (mean
-// absolute, all 78 notes); at these, 4.5.
-constexpr double pickLine[6] = {-0.012, -0.009, 0.002, 0.005, 0.007, 0.007};
+// absolute, all 78 notes); at these, 4.5. 3.12.0 moved them to a mean of
+// 130 mm; a released low E note then stopped too slowly, and 3.12.1 returns
+// to the fit by ear (Docs/decisions.md, 2026-12-16).
+constexpr double pickLine[6] = {-0.020, -0.016, 0.003, 0.007, 0.012, 0.012};
 constexpr double forceScatter = 0.10;
 
 // The palm, fitted to the palm mutes of IDMT-SMT-Guitar's Stratocaster
@@ -296,6 +304,11 @@ constexpr int pinchHighestPartial = 10;
 // it, the near edge of the places that fit (Docs/decisions.md).
 constexpr double fingerOffsetMetres = 0.020;
 constexpr double fingerReleaseShare = 1.0;
+// The pick the finger was set against had the fitted 80 mg tip. 3.12.0's
+// lighter tip was chosen by ear on picked phrases only; the finger following
+// it left a finger-plucked chord's 2-6 kHz attack 0.5 dB under the picked
+// one's, where the plucked notes above stand 3 dB poorer at 1 to 4 kHz.
+constexpr double fingerTipKilograms = 80e-6;
 
 // A hammer-on or pull-off: the finger strikes or flicks the string inside
 // the active speaking length with a pitch-scaled release so chained legatos and
@@ -867,8 +880,15 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
         const double circuitVol = sanitizeClamped(current.circuit.volume, 0.0, 1.0, 1.0);
         const double f = current.playerNoise;
         const double fCurve = 0.4 * f + 0.6 * f * f;
-        rigHumScale = static_cast<float>(5.5e-4 * fCurve * circuitVol * (humCanceled ? 0.08 : 1.0));
-        rigHissScale = static_cast<float>(2.2e-4 * fCurve * rigHissRateScale);
+        // The floor plays only with the amp on, so its hum and hiss are set in
+        // the volts the amp hears: what 3df6205's Feel recalibration gave them
+        // at an input of 0.248 V/V. Re-pinning that input to the jack's level
+        // (StratAmp::kAmpVoltsPerJackVolt) then leaves the floor where it was.
+        constexpr double humAmpVolts = 5.5e-4 * 0.248;
+        constexpr double hissAmpVolts = 2.2e-4 * 0.248;
+        const double toJack = 1.0 / StratAmp::kAmpVoltsPerJackVolt;
+        rigHumScale = static_cast<float>(humAmpVolts * toJack * fCurve * circuitVol * (humCanceled ? 0.08 : 1.0));
+        rigHissScale = static_cast<float>(hissAmpVolts * toJack * fCurve * rigHissRateScale);
         rigEmitFloor = f > 0.0;
     }
     applyPalm();
@@ -999,7 +1019,7 @@ double StratPerformer::releaseSeconds(int s, double force, bool fingerStroke) co
 {
     if (fingerStroke)
     {
-        const double tip = 0.5 * pi * math::Sqrt(mediumTipKilograms / mediumStiffness);
+        const double tip = 0.5 * pi * math::Sqrt(fingerTipKilograms / mediumStiffness);
         return fingerReleaseShare * (impedance(s) * gripDepth / force + tip);
     }
     const double thickness = thinThickness + (heavyThickness - thinThickness) * current.pick;
@@ -2104,6 +2124,11 @@ double StratPerformer::strumTravelSeconds(double strumSeconds, double velocity) 
     return strumSeconds * ordinaryVelocity / math::Max(velocity, 0.5 * ordinaryVelocity);
 }
 
+double StratPerformer::pickLineMetres(int stringIndex) noexcept
+{
+    return pickLine[stringIndex < 0 ? 0 : stringIndex % StratEngine::stringCount];
+}
+
 // During a run the heel rocks on the bridge over several notes. The pick
 // rotates in the grip a little faster. Reuse the two independent draws for
 // position and pressure, retaining a short, time-based memory of each.
@@ -2773,9 +2798,9 @@ void StratPerformer::runEvent(const Event& e) noexcept
     }
     // Near the bridge saddle the string's transverse boundary stiffness is
     // higher so the pick slips off more crisply; over the neck it yields longer.
-    const double refPick = 0.130 + pickLine[s];
+    const double refPick = 0.109 + pickLine[s];
     const double boundaryYield = pinched
-        ? math::Pow(clamp(current.pickMetres / 0.130, 0.35, 2.2), 0.22)
+        ? math::Pow(clamp(current.pickMetres / 0.109, 0.35, 2.2), 0.22)
         : math::Pow(clamp(pickAt / refPick, 0.35, 2.2), 0.22);
     double relSeconds
         = boundaryYield * (upstroke && !e.fingerStroke ? 0.92 : 1.0) * releaseSeconds(s, force, e.fingerStroke);

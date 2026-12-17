@@ -21,14 +21,14 @@ microphones and room.
 
 | # | Preset | Demo | Length | Peak |
 | --- | --- | --- | --- | --- |
-| 1 | Init (S-Style Neck) | [01-init-s-style-neck.wav](Docs/audio/01-init-s-style-neck.wav) | 11.3 s | -10.4 dBFS |
-| 2 | S Clean Studio | [02-s-clean-studio.wav](Docs/audio/02-s-clean-studio.wav) | 10.3 s | -6.1 dBFS |
-| 4 | S Glassy Chime | [04-s-glassy-chime.wav](Docs/audio/04-s-glassy-chime.wav) | 11.2 s | -7.0 dBFS |
-| 6 | S Funk Quack | [06-s-funk-quack.wav](Docs/audio/06-s-funk-quack.wav) | 10.4 s | -7.7 dBFS |
-| 8 | S Warm Blues | [08-s-warm-blues.wav](Docs/audio/08-s-warm-blues.wav) | 10.7 s | -14.9 dBFS |
-| 11 | T British Crunch | [11-t-british-crunch.wav](Docs/audio/11-t-british-crunch.wav) | 10.9 s | -13.0 dBFS |
-| 14 | S Hot Rod Lead | [14-s-hot-rod-lead.wav](Docs/audio/14-s-hot-rod-lead.wav) | 9.7 s | -14.7 dBFS |
-| 18 | S Modern Metal | [18-s-modern-metal.wav](Docs/audio/18-s-modern-metal.wav) | 10.5 s | -12.4 dBFS |
+| 1 | Init (S-Style Neck) | [01-init-s-style-neck.wav](Docs/audio/01-init-s-style-neck.wav) | 11.3 s | -10.7 dBFS |
+| 2 | S Clean Studio | [02-s-clean-studio.wav](Docs/audio/02-s-clean-studio.wav) | 10.3 s | -7.0 dBFS |
+| 4 | S Glassy Chime | [04-s-glassy-chime.wav](Docs/audio/04-s-glassy-chime.wav) | 11.2 s | -7.6 dBFS |
+| 6 | S Funk Quack | [06-s-funk-quack.wav](Docs/audio/06-s-funk-quack.wav) | 10.4 s | -7.1 dBFS |
+| 8 | S Warm Blues | [08-s-warm-blues.wav](Docs/audio/08-s-warm-blues.wav) | 10.7 s | -15.9 dBFS |
+| 11 | T British Crunch | [11-t-british-crunch.wav](Docs/audio/11-t-british-crunch.wav) | 10.9 s | -14.1 dBFS |
+| 14 | S Hot Rod Lead | [14-s-hot-rod-lead.wav](Docs/audio/14-s-hot-rod-lead.wav) | 9.7 s | -16.3 dBFS |
+| 18 | S Modern Metal | [18-s-modern-metal.wav](Docs/audio/18-s-modern-metal.wav) | 10.5 s | -14.0 dBFS |
 
 <!-- audio-demos-end -->
 
@@ -61,6 +61,51 @@ playing instructions.
 No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
+
+### 3.12.4 — 2026-12-16 — No thump when changing guitar under a bright note
+
+- Changing guitar while a note sounds now fades between the two guitars
+  themselves: for the 4 ms of the change both guitars' coils and circuits
+  read the same strings, and the jack fades from one to the other. Since
+  3.12.0 the change held the old guitar's last slope through the fade
+  instead, and on a bright note that thumped: the high E through the bridge
+  coil reached up to 3.7 times its own peak, at every oversampling. The jack
+  now stays within about 2 % of the louder guitar playing the note alone.
+- Changing back within those 4 ms returns to the former guitar, which is
+  still playing.
+
+### 3.12.3 — 2026-12-16 — A smooth guitar change at every oversampling
+
+- Changing guitar during a note now bridges the jack as smoothly at 2x and 4x
+  oversampling as at 1x. The old guitar's slope, held into the 4 ms fade,
+  stops in 0.25 ms at every rate; 3.12.0 braked it per sample, so 2x and 4x
+  stopped it two and four times as fast, with two and four times the
+  curvature at the change. 1x bridges as before.
+
+### 3.12.2 — 2026-12-16 — The amp's levels measured again
+
+- With the amp on, typical playing at the defaults reads −11.5 VU on
+  Reason's meter. 3.12.1's new amp input had raised it to −9.9 VU and put
+  the loudest chords in the red (−0.4 VU); they now read −1.1 VU. At 3.5.0's
+  −11.0 VU they would read −0.8 VU, so the cabinet sits half a decibel lower.
+- The amp's direct out reads as the cabinet does again, over the three amps'
+  three channels, and the cabinet alone reads as the jack alone (−15.8 VU).
+
+### 3.12.1 — 2026-12-16 — 3.11.0's pick stroke, finger attack and Player Feel's floor
+
+- The pick strikes where it did in 3.11.0, a mean of 109 mm from the bridge
+  (89 to 121 mm across the strings), and holds and pushes the string as it
+  did: chosen by ear over 3.12.0's stroke, under which a released low E note
+  stopped too slowly and muted strokes no longer carried anything from one to
+  the next ([decisions](Docs/decisions.md)). 3.12.0's lighter tip stays, and
+  Pick Position's default is 109 mm again.
+- The open strings are tuned again for that stroke (within 0.12 cents at the
+  ordinary stroke), and the amp's input is measured again (0.266 V/V): an
+  open E chord reaches the amp at 74 mV, as a Strat's does.
+- Plucking with the fingers keeps the release it had before 3.12.0: the
+  pick's lighter tip no longer shortens it.
+- Player Feel's hum and hiss keep the level they had at the amp before
+  3.12.0 re-measured the amp's input: they had fallen 1.3 dB with it.
 
 ### 3.12.0 — 2026-12-14 — Telecaster '64 bridge, wound-string HF & fundamental voicing
 
@@ -872,7 +917,7 @@ distribution builds arrived during 1.2.0 development.
 ## Downloads
 
 <!-- build-download-begin -->
-**[Download main build 246](https://github.com/protocodus/virtual-instrument-electry/actions/runs/49538141406/artifacts/16881294686)**, built from [`8db41a7fa3af`](https://github.com/protocodus/virtual-instrument-electry/commit/8db41a7fa3af4656a904044553a72d54910a79f5). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
+**[Download main build 260](https://github.com/protocodus/virtual-instrument-electry/actions/runs/49822968555/artifacts/17030263922)**, built from [`216dba64b325`](https://github.com/protocodus/virtual-instrument-electry/commit/216dba64b325ada8e1f52da3215b576509ac6959). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
 <!-- build-download-end -->
 
 This link downloads the complete binary package set, including the plug-ins and
@@ -1121,6 +1166,11 @@ the displayed values before a preset is applied.
   bridge sensitivity (`+0.7 dB`), and `0.022 µF` tone capacitor were chosen by
   measurement and listening against a '58 Telecaster DI library, while bridge
   winding capacitance and steel bridge-plate eddy losses remain estimates.
+- **Changing guitar onto the middle coil.** The Telecaster has no middle
+  coil, so after a change from it a Stratocaster's middle coil starts with
+  no memory of where the string stands over it: for about 50 ms a note
+  through it reads up to 1.3 dB louder than on a Strat that played it
+  throughout.
 - **Two-plane partial beating.** The plain strings now have different
   effective lengths for the two planes based on wire stiffness. The
   fastest beating is closer to the recorded Strat. Its depth and rate
@@ -1172,7 +1222,7 @@ the displayed values before a preset is applied.
 Clone with `--recursive` (or run `git submodule update --init`) so
 `External/ProtocodusDSP` is populated.
 
-JUCE-free C++17 DSP core, unit and pick audio tests, fuzz replay and tools
+JUCE-free C++17 DSP core, unit, pick audio and output level tests, fuzz replay and tools
 
 ```bash
 cmake -S . -B build-dsp -DCMAKE_BUILD_TYPE=Release \

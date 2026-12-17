@@ -4,6 +4,35 @@ Directions chosen by ear, recorded per the A–Z listening-test convention in
 the repository's `CLAUDE.md`. A choice made by ear is recorded as made by ear,
 never written up as though a measurement had settled it.
 
+## 2026-12-16 — 3.11.0's pick place, held share and push come back (D)
+
+Decided by ear. 3.12.0's stroke (2026-12-14, Set 5 `D`, kept in `E`) failed
+two of `Electry.StratPerformer`'s checks: a released low E note at the 3rd
+fret fell 12.0 dB in its first 20 ms (at least 13; 3.11.0 read 14.3), and a
+run of dead strokes no longer carried anything of one stroke into the next
+(adjacent correlation -0.06 against 0.10 to 0.95; 3.11.0 read 0.25).
+Bisecting 3.12.0 put the first on the pick place and the second on the held
+share and push.
+
+Two clips, non-blind, 48 kHz 24-bit mono, through `StratPerformer` with
+default controls (amp off): ten low E notes at frets 3 to 8, each held 0.4 s
+and let go for 0.2 s, neck pickup, whole-file RMS matched to `-20 dBFS`
+(trims `A -10.54`, `B -9.09`, `C -8.62`, `D -7.62 dB`); and 32 dead
+downstrokes on an E5 shape at 100 BPM, bridge pickup, matched to `-25 dBFS`
+(`A -14.59`, `B -14.23`, `C -14.40`, `D -14.32 dB`).
+
+- `A`: 3.12.0's stroke (mean `130 mm`, `118` to `137 mm` across the strings,
+  `heldShare = 0.72`, `pushRatio = 1.35`).
+- `B`: `A` with 3.11.0's place (mean `109 mm`, `89` to `121 mm`, the fit).
+- `C`: `A` with 3.11.0's `heldShare = 0.50` and `pushRatio = 1.75`.
+- `D`: `B` and `C`.
+- **The owner chose `D`.** The two checks read 14.5 dB and 0.26 with it and
+  pass at their original limits, which the follow-up to 3.12.0 had moved to
+  11.5 dB and to palm-muted runs only; both are back. `D` keeps 3.12.0's
+  `40 mg` tip, `fleshBlend` and pick shaping (Set 5 `C`). It moved the open
+  strings' tuning and the jack's level, so `restPitch` and the amp's input
+  were measured again: those are measurements, not part of the choice.
+
 ## 2026-12-14 — Telecaster '64 bridge spec, wound-string wrap loss, crisp pick & 470 pF cable (1: C, 2: B, 3: B, 5: E, 6: A)
 
 Decided: calibrating Electry's T-style and S-style DI models against the owner's

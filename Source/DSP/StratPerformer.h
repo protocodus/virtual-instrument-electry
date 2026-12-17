@@ -18,7 +18,7 @@ namespace electry
 struct StratControls
 {
     StratCircuit::Controls circuit {};
-    double pickMetres = 0.130;    // pick position from the bridge, mean over the strings, 0.025 to 0.250
+    double pickMetres = 0.109;    // pick position from the bridge, mean over the strings, 0.025 to 0.250
     double pick = 0.5;            // plectrum, 0 thin to 1 heavy
     double strumSeconds = 0.008;  // pick travel from one string to the next at an ordinary stroke, 0 to 0.040
     double releaseNoise = 0.5;    // finger-lift release noise, 0 silent to 1 full
@@ -107,6 +107,9 @@ public:
     // The pick's travel from one string to the next on a stroke of this
     // velocity (the stroke's mean), for a Strum setting: StratPerformer.cpp.
     static double strumTravelSeconds(double strumSeconds, double velocity) noexcept;
+    // Where the pick strikes each string, metres nearer the neck than the
+    // Pick Position control (the hand's slant across the strings).
+    static double pickLineMetres(int stringIndex) noexcept;
 
     enum class Articulation : std::uint8_t
     {

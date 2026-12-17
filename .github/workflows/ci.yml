@@ -50,6 +50,9 @@ jobs:
       - name: Compare bridge attacks at 1x and 4x
         run: ctest --test-dir build-dsp --output-on-failure --no-tests=error -L audio -R '^Electry\.PickAudio$'
 
+      - name: Read the jack's and the amp's levels on Reason's meter
+        run: ctest --test-dir build-dsp --output-on-failure --no-tests=error -L audio -R '^Electry\.(JackLevel|AmpLevel)$'
+
       - name: Validate C++17 embedded instrument
         run: |
           cmake -S . -B build-embedded -G Ninja \

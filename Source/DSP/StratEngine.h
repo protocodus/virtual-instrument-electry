@@ -93,8 +93,10 @@ public:
             return decimator.LatencySamples();
         return static_cast<int>(decimator.BaseRateDelaySamples() + 0.5 * decimator2.BaseRateDelaySamples() + 0.5);
     }
+    // A change of guitar fades the jack from the former guitar's coils and
+    // circuit to the new one's over 4 ms, both reading the same strings.
     void setControls(const StratCircuit::Controls& controls) noexcept;
-    const StratCircuit::Controls& controls() const noexcept { return circuit.controls(); }
+    const StratCircuit::Controls& controls() const noexcept { return live.circuit.controls(); }
 
     // A fret change without glide stops the string there at once, so a pluck
     // in the same sample sounds the new note. A glide, the arm and finger
@@ -182,26 +184,48 @@ private:
         bool changed = false;
     };
     void applyPending() noexcept;
+    // One guitar's coils over the strings: where they stand on the body,
+    // each string's place over them and the field's memory of its swing
+    // there, and the coils' own filter and circuit to the jack.
+    struct Coils
+    {
+        // The straight pickups share their motion across the six strings.
+        // The slanted bridge coil samples the body at each pole.
+        StratBody::Port neckMount {}, middleMount {};
+        std::array<StratBody::Port, stringCount> bridgeMounts {};
+        std::array<std::array<float, coilCount>, stringCount> gapSteps {};
+        std::array<std::array<float, coilCount>, stringCount> swing {};
+        std::array<std::array<float, coilCount>, stringCount> swingTop {};
+        std::array<std::array<float, coilCount>, stringCount> bendOffset {};
+        TeleCoils teleCoils;
+        StratCircuit circuit;
+        protocodus::dsp::control::StateCrossfade<StratCircuit> pickupFade;
+
+        StratCircuit::Guitar guitar() const noexcept { return circuit.controls().guitar; }
+        bool hasMiddle() const noexcept { return guitar() != StratCircuit::Guitar::tele; }
+        // The coils' EMF through their filter and circuit: the jack's voltage
+        // at the same instant.
+        double jack(const float (&emf)[coilCount]) noexcept;
+    };
+    bool guitarFading() const noexcept { return !guitarFade.Settled(); }
+    void placePickups(Coils& coils) noexcept;
     // The string's place over each coil at its fret and bend.
     void updateCoilGeometry(int stringIndex) noexcept;
+    // Every string's taps under the live coils and, while the guitar fades,
+    // the former ones.
+    void placeTaps() noexcept;
     // One sample of every sounding string, and of every string while the
-    // neck moves, summed into each coil's EMF.
-    void stepStrings(float (&emf)[coilCount]) noexcept;
-    // The coils' EMF through this guitar's coils and circuit: the jack's
-    // voltage at the same instant.
-    double stepCircuit(const float (&emf)[coilCount]) noexcept;
+    // neck moves, summed into each coil's EMF, the live guitar's and, while
+    // the guitar fades, the former's.
+    void stepStrings(float (&emf)[coilCount], float (&formerEmf)[coilCount]) noexcept;
+    // The jack's voltage at the same instant.
+    double stepCircuit(const float (&emf)[coilCount], const float (&formerEmf)[coilCount]) noexcept;
 
     std::array<StratString, stringCount> strings {};
     double masterTune = 1.0;
     std::array<double, stringCount> stringDetuneRatio {{1.0, 1.0, 1.0, 1.0, 1.0, 1.0}};
     TeleBridge teleBridge = TeleBridge::diveOnly;
-    StratCircuit::Guitar guitar = StratCircuit::Guitar::strat;
     StratBody body;
-    // The straight pickups share their motion across the six strings.
-    // The slanted bridge coil samples the body at each pole.
-    StratBody::Port neckMount {}, middleMount {};
-    std::array<StratBody::Port, stringCount> bridgeMounts {};
-    void placePickups() noexcept;
     std::array<Pending, stringCount> pending {};
     std::array<int, stringCount> quietSamples {};
     std::array<int, stringCount> quietLimit {};
@@ -209,21 +233,17 @@ private:
     // One flux table, with separate motion for each string at each coil.
     protocodus::dsp::pickups::MagneticPickup pickupField;
     std::array<float, stringCount> steel {};
-    std::array<std::array<float, coilCount>, stringCount> gapSteps {};
-    std::array<std::array<float, coilCount>, stringCount> swing {};
-    std::array<std::array<float, coilCount>, stringCount> swingTop {};
-    std::array<std::array<float, coilCount>, stringCount> bendOffset {};
     std::array<double, stringCount> gapSetSpeaking {};
     double hostSampleRate = 48000.0;
     double stringRate = 48000.0; // the strings', coils' and circuit's rate
     StratBridge tremolo;
     bool bridgeMoved = false;
-    TeleCoils teleCoils;
-    StratCircuit circuit;
-    protocodus::dsp::control::StateCrossfade<StratCircuit> pickupFade;
-    protocodus::dsp::control::QuinticGlide modelFade;
-    double switchPrev = 0.0, switchLast = 0.0, switchHold = 0.0, switchSlope = 0.0;
-    bool switchActive = false;
+    // The guitar playing, and the one it is changing from: the jack's weight
+    // of the live guitar rises from 0 to 1 over guitarFadeSeconds.
+    static constexpr double guitarFadeSeconds = 0.004;
+    Coils live, former;
+    protocodus::dsp::control::QuinticGlide guitarFade;
+    bool jackSounded = false; // since the last reset
     int phase = 0;
 
     // Requested oversampling factor (1, 2, or 4), clamped so internal stringRate <= 384 kHz.
