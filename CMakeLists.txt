@@ -118,7 +118,11 @@ if(NOT MSVC)
     target_compile_definitions(ElectryDSPCxx17 PRIVATE
         ELECTRY_EMBEDDED_TARGET=1)
     target_compile_options(ElectryDSPCxx17 PRIVATE
-        -Wall -fno-exceptions -fno-rtti -fno-builtin)
+        -Wall -Wextra -Werror -fno-exceptions -fno-rtti -fno-builtin)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(ElectryDSPCxx17 PRIVATE
+            -fnew-alignment=8 -fno-aligned-allocation -Wover-aligned)
+    endif()
 endif()
 
 option(ELECTRY_BUILD_TOOLS "Build the Strat CLI render and level tools" ON)
@@ -370,7 +374,7 @@ if(BUILD_TESTING)
             "$<TARGET_PROPERTY:Electry,JUCE_GENERATED_SOURCES_DIRECTORY>"
             "$<TARGET_PROPERTY:Electry,INCLUDE_DIRECTORIES>")
         target_compile_features(ElectryParameterMatrixTests PRIVATE cxx_std_20)
-        add_test(NAME Electry.ParameterMatrix COMMAND ElectryParameterMatrixTests --rotation)
+        add_test(NAME Electry.ParameterMatrix COMMAND ElectryParameterMatrixTests --rotation --jobs 4)
         set_tests_properties(Electry.ParameterMatrix PROPERTIES LABELS fuzz TIMEOUT 1800)
 
         # U11: every parameter reaches held and new notes after long play.
@@ -389,11 +393,11 @@ if(BUILD_TESTING)
             "$<TARGET_PROPERTY:Electry,INCLUDE_DIRECTORIES>")
         target_compile_features(RenderElectryPresetDemos PRIVATE cxx_std_20)
         add_test(NAME Electry.AudioDemos
-                 COMMAND RenderElectryPresetDemos --check
+                 COMMAND RenderElectryPresetDemos --check --jobs 4
                          "${CMAKE_CURRENT_SOURCE_DIR}/Docs/audio/midi")
         set_tests_properties(Electry.AudioDemos PROPERTIES LABELS audio TIMEOUT 600)
         add_test(NAME Electry.MoreDemos
-                 COMMAND RenderElectryPresetDemos --more --check
+                 COMMAND RenderElectryPresetDemos --more --check --jobs 4
                          "${CMAKE_CURRENT_SOURCE_DIR}/Docs/audio/midi/more")
         set_tests_properties(Electry.MoreDemos PROPERTIES LABELS audio TIMEOUT 600)
         # U7: the rig demos timed on one thread against the budget in
