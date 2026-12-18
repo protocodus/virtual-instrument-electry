@@ -607,6 +607,110 @@ void testEditorRenderingAndSnapshot()
 
     p->releaseResources();
 }
+
+void testPhase31ProcessorFixes()
+{
+    // 1. setCurrentProgram preserves oversampling across factory program switches.
+    {
+        auto p = std::make_unique<ElectryAudioProcessor>();
+        p->prepareToPlay (sampleRate, blockSize);
+        p->setCurrentProgram (8); // T Warm Blues at 1x oversampling
+        renderSeconds (*p, 0.02);
+        const int bluesLatency1x = p->getLatencySamples();
+        p->setCurrentProgram (0); // Init
+        setParameterValue (*p, electry::parameters::oversampling, 2.0f); // 4x
+        p->setCurrentProgram (8); // T Warm Blues must keep 4x oversampling
+        expect (std::abs (parameterValue (*p, electry::parameters::oversampling) - 2.0f) < 1e-4f,
+                "setCurrentProgram reset user oversampling choice");
+        renderSeconds (*p, 0.02);
+        expect (p->getLatencySamples() > bluesLatency1x + 20,
+                "setCurrentProgram dropped oversampling engine+amp latency");
+        p->releaseResources();
+    }
+
+    // 2. processBlockBypassed clears audio, clears MIDI bitmask, and resets sounding notes.
+    {
+        auto p = std::make_unique<ElectryAudioProcessor>();
+        p->prepareToPlay (sampleRate, blockSize);
+        juce::AudioBuffer<float> buf (2, blockSize);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 52, (juce::uint8) 115), 0);
+        renderBlock (*p, buf, midi, blockSize);
+        const auto maskWhileHeld = p->getActiveMidiNotesLo();
+        expect (((maskWhileHeld >> 52) & 1ull) != 0ull,
+                "active MIDI note bitmask did not set note 52 on noteOn");
+        buf.setSize (2, blockSize, false, false, true);
+        for (int c = 0; c < 2; ++c)
+            std::fill_n (buf.getWritePointer (c), blockSize, 0.5f);
+        p->processBlockBypassed (buf, midi);
+        std::vector<float> byp (buf.getReadPointer (0), buf.getReadPointer (0) + blockSize);
+        expect (rmsLevel (byp) == 0.0 && p->getActiveMidiNotesLo() == 0ull
+                    && p->getActiveVoiceCount() == 0,
+                "processBlockBypassed did not silence buffer and reset active notes");
+        p->releaseResources();
+    }
+
+    // 3. Same-sample CC 120 settles before Note On in the same sample position.
+    {
+        auto p = std::make_unique<ElectryAudioProcessor>();
+        p->prepareToPlay (sampleRate, blockSize);
+        juce::AudioBuffer<float> buf;
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 45, (juce::uint8) 100), 0);
+        renderBlock (*p, buf, midi, blockSize);
+        // Host sends Note On BEFORE CC 120 at sample 0 in buffer iteration order.
+        midi.addEvent (juce::MidiMessage::noteOn (1, 55, (juce::uint8) 115), 0);
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, 120, 0), 0);
+        renderBlock (*p, buf, midi, blockSize);
+        const auto audio = renderSeconds (*p, 0.12);
+        expect (p->getActiveVoiceCount() == 1 && rmsLevel (audio) > 0.005,
+                "same-sample CC 120 wiped out co-located Note On");
+        p->releaseResources();
+    }
+
+    // 4. Fractional AudioParameterChoice state restore normalizes host float.
+    {
+        auto p = std::make_unique<ElectryAudioProcessor>();
+        juce::MemoryBlock state;
+        p->getStateInformation (state);
+        auto* guitarParam = p->parameters.getParameter (electry::parameters::guitar);
+        expect (guitarParam != nullptr, "missing guitar parameter");
+        if (guitarParam != nullptr)
+        {
+            guitarParam->setValueNotifyingHost (0.3f);
+            p->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+            expect (juce::exactlyEqual (guitarParam->getValue(), guitarParam->getDefaultValue()),
+                    "fractional AudioParameterChoice value survived restore");
+        }
+    }
+
+    // 5. MPE master pitch bend RPN 0 scales master bend & member channel pressure is isolated.
+    {
+        auto p = std::make_unique<ElectryAudioProcessor>();
+        p->prepareToPlay (sampleRate, blockSize);
+        juce::AudioBuffer<float> buf;
+        juce::MidiBuffer midi;
+        for (const auto msg : juce::MPEMessages::setLowerZone (15))
+            midi.addEvent (msg.getMessage(), 0);
+        // Set master channel 1 bend range = 4 semitones via RPN 0 (default 2).
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, 101, 0), 0);
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, 100, 0), 0);
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, 6, 4), 0);
+        midi.addEvent (juce::MidiMessage::noteOn (2, 64, (juce::uint8) 100), 1);
+        midi.addEvent (juce::MidiMessage::noteOn (3, 59, (juce::uint8) 100), 1);
+        midi.addEvent (juce::MidiMessage::channelPressureChange (2, 100), 2);
+        midi.addEvent (juce::MidiMessage::channelPressureChange (3, 90), 2);
+        midi.addEvent (juce::MidiMessage::pitchWheel (1, 12288), 2); // +0.5 wheel * (4/2) -> +1.0
+        renderBlock (*p, buf, midi, blockSize);
+        // Release channel 2; channel 3 pressure stays intact without throwing/zeroing.
+        midi.addEvent (juce::MidiMessage::noteOff (2, 64), 0);
+        renderBlock (*p, buf, midi, blockSize);
+        const auto tail = renderSeconds (*p, 0.08);
+        expect (allFinite (tail) && p->getActiveVoiceCount() == 1 && rmsLevel (tail) > 0.005,
+                "MPE master bend RPN 0 or member pressure release failed");
+        p->releaseResources();
+    }
+}
 } // namespace
 
 int main()
@@ -618,6 +722,7 @@ int main()
     testStateRoundTripAndMalformedChunks();
     testAudioKeyswitchesAndStratTeleAmp();
     testDecodePitchBendAndMpe();
+    testPhase31ProcessorFixes();
     testEditorRenderingAndSnapshot();
 
     if (failureCount != 0)

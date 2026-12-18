@@ -900,6 +900,16 @@ bool isAttackConditioningMidiEvent (
         || isRpnStateMidiEvent (metadata);
 }
 
+bool isChannelResetMidiEvent (
+    const juce::MidiMessageMetadata& metadata) noexcept
+{
+    if (! isValidChannelMidiData (metadata.data, metadata.numBytes)
+        || (metadata.data[0] & 0xf0u) != 0xb0u)
+        return false;
+    const auto controller = metadata.data[1] & 0x7fu;
+    return controller == 120u || controller == 123u;
+}
+
 float valueOf (const std::atomic<float>* value, float minimum = 0.0f,
                float maximum = 1.0f, float fallback = 0.0f) noexcept
 {
@@ -1103,13 +1113,17 @@ void ElectryAudioProcessor::setCurrentProgram (int index)
         if (parameter == nullptr)
             continue;
 
+        bool hasOverride = false;
         auto target = parameter->getDefaultValue();
         for (const auto& value : overrides)
             if (parameter->paramID == value.id)
             {
                 target = parameter->convertTo0to1 (value.plainValue);
+                hasOverride = true;
                 break;
             }
+        if (! hasOverride && parameter->paramID == electry::parameters::oversampling)
+            continue;
 
         if (! juce::approximatelyEqual (parameter->getValue(), target))
             parameter->setValueNotifyingHost (target);
@@ -1406,6 +1420,8 @@ void ElectryAudioProcessor::prepareToPlay (double sampleRate, int)
     discardUiMidiEvents();
     performer.reset();
     mpeRpnDetector.reset();
+    mpeMemberPressure.fill (0.0f);
+    clearActiveMidiNotes();
     midiMutePressureForDisplay.store (0, std::memory_order_relaxed);
     displaySampleRate.store (sampleRate, std::memory_order_relaxed);
     const int initialLatency = performer.latencySamples();
@@ -1419,6 +1435,8 @@ void ElectryAudioProcessor::releaseResources()
 {
     const bool wasReady = engineReady.exchange (false, std::memory_order_acq_rel);
     mpeRpnDetector.reset();
+    mpeMemberPressure.fill (0.0f);
+    clearActiveMidiNotes();
     if (wasReady)
         performer.reset();
     midiMutePressureForDisplay.store (0, std::memory_order_relaxed);
@@ -1460,6 +1478,8 @@ void ElectryAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     {
         discardUiMidiEvents();
         performer.reset();
+        mpeMemberPressure.fill (0.0f);
+        clearActiveMidiNotes();
         midiMutePressureForDisplay.store (0, std::memory_order_relaxed);
         publishDisplayState();
     }
@@ -1485,12 +1505,23 @@ void ElectryAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                && (*groupEnd).samplePosition == (*event).samplePosition)
             ++groupEnd;
 
+        // Channel reset messages (CC 120 All Sound Off, CC 123 All Notes Off)
+        // settle first so a DAW loop-start reset at sample 0 cannot wipe out
+        // same-sample keyswitches or Note Ons.
+        for (auto current = event; current != groupEnd; ++current)
+        {
+            const auto metadata = *current;
+            if (isChannelResetMidiEvent (metadata))
+                dispatchMidiData (metadata.data, metadata.numBytes);
+        }
+
         // Conditioning events (keyswitches, CCs, MPE RPNs) settle before
         // same-sample playable Note Ons regardless of DAW buffer ordering.
         for (auto current = event; current != groupEnd; ++current)
         {
             const auto metadata = *current;
-            if (isAttackConditioningMidiEvent (metadata))
+            if (! isChannelResetMidiEvent (metadata)
+                && isAttackConditioningMidiEvent (metadata))
             {
                 if (isRpnStateMidiEvent (metadata))
                     static_cast<void> (processMpeController (metadata.data, metadata.numBytes));
@@ -1501,7 +1532,8 @@ void ElectryAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         for (auto current = event; current != groupEnd; ++current)
         {
             const auto metadata = *current;
-            if (! isAttackConditioningMidiEvent (metadata))
+            if (! isChannelResetMidiEvent (metadata)
+                && ! isAttackConditioningMidiEvent (metadata))
                 dispatchMidiData (metadata.data, metadata.numBytes);
         }
 
@@ -1519,6 +1551,21 @@ void ElectryAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     buffer.applyGain (0, 0, numSamples, jackToHostScale);
     buffer.applyGain (1, 0, numSamples, jackToHostScale);
 
+    publishDisplayState();
+}
+
+void ElectryAudioProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer,
+                                                  juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    buffer.clear();
+    discardUiMidiEvents();
+    mpeRpnDetector.reset();
+    mpeMemberPressure.fill (0.0f);
+    clearActiveMidiNotes();
+    midiMutePressureForDisplay.store (0, std::memory_order_relaxed);
+    if (engineReady.load (std::memory_order_acquire))
+        performer.reset();
     publishDisplayState();
 }
 
@@ -1547,14 +1594,33 @@ void ElectryAudioProcessor::dispatchMidiData (const juce::uint8* data, int numBy
         const int note = static_cast<int> (data[1] & 0x7fu);
         const int velocity = static_cast<int> (data[2] & 0x7fu);
         if (velocity > 0)
+        {
+            setActiveMidiNote (midiChannel, note, true);
             performer.noteOn (performerChannel, note, velocity);
+        }
         else
+        {
+            setActiveMidiNote (midiChannel, note, false);
             performer.noteOff (performerChannel, note);
+            if (performerChannel > 0 && mpeMemberPressure[static_cast<std::size_t> (midiChannel - 1)] > 0.0f)
+            {
+                mpeMemberPressure[static_cast<std::size_t> (midiChannel - 1)] = 0.0f;
+                const float maxPressure = *std::max_element (mpeMemberPressure.begin(), mpeMemberPressure.end());
+                performer.channelPressure (static_cast<double> (maxPressure));
+            }
+        }
     }
     else if (kind == 0x80u && numBytes >= 3)
     {
         const int note = static_cast<int> (data[1] & 0x7fu);
+        setActiveMidiNote (midiChannel, note, false);
         performer.noteOff (performerChannel, note);
+        if (performerChannel > 0 && mpeMemberPressure[static_cast<std::size_t> (midiChannel - 1)] > 0.0f)
+        {
+            mpeMemberPressure[static_cast<std::size_t> (midiChannel - 1)] = 0.0f;
+            const float maxPressure = *std::max_element (mpeMemberPressure.begin(), mpeMemberPressure.end());
+            performer.channelPressure (static_cast<double> (maxPressure));
+        }
     }
     else if (kind == 0xb0u && numBytes >= 3)
     {
@@ -1574,6 +1640,7 @@ void ElectryAudioProcessor::dispatchMidiData (const juce::uint8* data, int numBy
         else if (controller == 121u)
         {
             mpeRpnDetector.reset();
+            mpeMemberPressure.fill (0.0f);
             performer.modWheel (0.0);
             performer.channelPressure (0.0);
             performer.sustain (false);
@@ -1583,17 +1650,23 @@ void ElectryAudioProcessor::dispatchMidiData (const juce::uint8* data, int numBy
         }
         else if (controller == 120u)
         {
+            mpeMemberPressure.fill (0.0f);
+            clearActiveMidiNotes();
             performer.reset();
             midiMutePressureForDisplay.store (0, std::memory_order_relaxed);
         }
         else if (controller == 123u)
         {
+            clearActiveMidiNotes();
             performer.allNotesOff();
         }
     }
     else if (kind == 0xd0u && numBytes >= 2)
     {
-        performer.channelPressure (static_cast<double> (data[1] & 0x7fu) / 127.0);
+        const float pressure = static_cast<float> (data[1] & 0x7fu) / 127.0f;
+        mpeMemberPressure[static_cast<std::size_t> (midiChannel - 1)] = pressure;
+        const float maxPressure = *std::max_element (mpeMemberPressure.begin(), mpeMemberPressure.end());
+        performer.channelPressure (static_cast<double> (maxPressure));
     }
     else if (kind == 0xe0u && numBytes >= 3)
     {
@@ -1647,16 +1720,18 @@ bool ElectryAudioProcessor::processMpeController (const juce::uint8* data,
         if (parsed->channel == 1)
         {
             const auto zone = mpeZoneLayout.getLowerZone();
-            mpeZoneLayout.setLowerZone (zone.numMemberChannels,
-                                        zone.perNotePitchbendRange, range);
+            if (zone.isActive())
+                mpeZoneLayout.setLowerZone (zone.numMemberChannels,
+                                            zone.perNotePitchbendRange, range);
             lowerMasterPitchBendRange = exactRange;
             return true;
         }
         if (parsed->channel == 16)
         {
             const auto zone = mpeZoneLayout.getUpperZone();
-            mpeZoneLayout.setUpperZone (zone.numMemberChannels,
-                                        zone.perNotePitchbendRange, range);
+            if (zone.isActive())
+                mpeZoneLayout.setUpperZone (zone.numMemberChannels,
+                                            zone.perNotePitchbendRange, range);
             upperMasterPitchBendRange = exactRange;
             return true;
         }
@@ -1699,7 +1774,35 @@ void ElectryAudioProcessor::dispatchPitchWheel (int midiChannel, float bend) noe
                              static_cast<double> (bend) * (upperPerNotePitchBendRange / 48.0));
         return;
     }
-    performer.pitchBend (0, static_cast<double> (bend));
+    const float masterRange = (upper.isActive() && midiChannel == 16)
+        ? upperMasterPitchBendRange
+        : lowerMasterPitchBendRange;
+    performer.pitchBend (0, static_cast<double> (bend) * (static_cast<double> (masterRange) / 2.0));
+}
+
+void ElectryAudioProcessor::setActiveMidiNote (int midiChannel, int note, bool down) noexcept
+{
+    if (midiChannel < 1 || midiChannel > 16 || note < 0 || note > 127)
+        return;
+    auto& channelMask = activeMidiChannelMask[static_cast<std::size_t> (note)];
+    const auto channelBit = static_cast<std::uint16_t> (1u << (midiChannel - 1));
+    if (down)
+        channelMask = static_cast<std::uint16_t> (channelMask | channelBit);
+    else
+        channelMask = static_cast<std::uint16_t> (channelMask & ~channelBit);
+    const bool noteDown = channelMask != 0u;
+    const auto noteBit = std::uint64_t { 1 } << (note & 63);
+    auto& word = note < 64 ? activeMidiNotesLo : activeMidiNotesHi;
+    auto current = word.load (std::memory_order_relaxed);
+    current = noteDown ? (current | noteBit) : (current & ~noteBit);
+    word.store (current, std::memory_order_relaxed);
+}
+
+void ElectryAudioProcessor::clearActiveMidiNotes() noexcept
+{
+    activeMidiChannelMask.fill (0u);
+    activeMidiNotesLo.store (0u, std::memory_order_relaxed);
+    activeMidiNotesHi.store (0u, std::memory_order_relaxed);
 }
 
 float ElectryAudioProcessor::decodePitchBend14 (juce::uint8 data1, juce::uint8 data2) noexcept
@@ -1781,8 +1884,13 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.mics[0].position = 0.01 * valueOf (parameterPointers.micLeftPosition, 0.0f, 15.0f, 0.0f);
     next.amp.mics[0].distance = 0.01 * valueOf (parameterPointers.micLeftDistance, 1.0f, 100.0f, 3.0f);
     next.amp.mics[0].angle = degToRad * valueOf (parameterPointers.micLeftAngle, 0.0f, 90.0f, 0.0f);
-    next.amp.mics[0].volume = std::pow (10.0, static_cast<double> (
-        valueOf (parameterPointers.micLeftVolume, -24.0f, 6.0f, 0.0f)) / 20.0);
+    const float micLeftVolDb = valueOf (parameterPointers.micLeftVolume, -24.0f, 6.0f, 0.0f);
+    if (micLeftVolDb != cachedMicLeftVolumeDb)
+    {
+        cachedMicLeftVolumeDb = micLeftVolDb;
+        cachedMicLeftGain = std::pow (10.0, static_cast<double> (micLeftVolDb) / 20.0);
+    }
+    next.amp.mics[0].volume = cachedMicLeftGain;
     next.amp.mics[0].pan = static_cast<double> (
         valueOf (parameterPointers.micLeftPan, -100.0f, 100.0f, -100.0f)) / 100.0;
     next.amp.mics[0].phaseInvert = valueOf (parameterPointers.micLeftPhase, 0.0f, 1.0f, 0.0f) >= 0.5f;
@@ -1793,8 +1901,13 @@ void ElectryAudioProcessor::updatePerformerControls() noexcept
     next.amp.mics[1].position = 0.01 * valueOf (parameterPointers.micRightPosition, 0.0f, 15.0f, 0.0f);
     next.amp.mics[1].distance = 0.01 * valueOf (parameterPointers.micRightDistance, 1.0f, 100.0f, 3.0f);
     next.amp.mics[1].angle = degToRad * valueOf (parameterPointers.micRightAngle, 0.0f, 90.0f, 0.0f);
-    next.amp.mics[1].volume = std::pow (10.0, static_cast<double> (
-        valueOf (parameterPointers.micRightVolume, -24.0f, 6.0f, 0.0f)) / 20.0);
+    const float micRightVolDb = valueOf (parameterPointers.micRightVolume, -24.0f, 6.0f, 0.0f);
+    if (micRightVolDb != cachedMicRightVolumeDb)
+    {
+        cachedMicRightVolumeDb = micRightVolDb;
+        cachedMicRightGain = std::pow (10.0, static_cast<double> (micRightVolDb) / 20.0);
+    }
+    next.amp.mics[1].volume = cachedMicRightGain;
     next.amp.mics[1].pan = static_cast<double> (
         valueOf (parameterPointers.micRightPan, -100.0f, 100.0f, 100.0f)) / 100.0;
     next.amp.mics[1].phaseInvert = valueOf (parameterPointers.micRightPhase, 0.0f, 1.0f, 0.0f) >= 0.5f;
@@ -2001,14 +2114,28 @@ void ElectryAudioProcessor::setStateInformation (const void* data, int sizeInByt
             && rawProgram < static_cast<double> (getNumPrograms())
                 ? static_cast<int> (rawProgram) : 0;
         parameters.replaceState (validatedState);
-        // JUCE stores the raw host float for a switch, but replaceState
-        // compares rounded values. Restoring Off over 0.25 would otherwise
-        // report 0.25 back to the host even though the audio is already off.
+        // JUCE stores the raw host float for switches and choices, but replaceState
+        // compares rounded values. Restoring Off over 0.25 or choice 1 over 0.6f
+        // would otherwise report stale fractional floats back to the host.
         for (auto* parameter : getParameters())
+        {
             if (auto* toggle = dynamic_cast<juce::AudioParameterBool*> (parameter))
+            {
                 if (const float restored = toggle->get() ? 1.0f : 0.0f;
                     ! juce::exactlyEqual (parameter->getValue(), restored))
                     toggle->setValueNotifyingHost (restored);
+            }
+            else if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (parameter))
+            {
+                const float restored = choice->convertTo0to1 (
+                    static_cast<float> (choice->getIndex()));
+                if (! juce::exactlyEqual (parameter->getValue(), restored))
+                    choice->setValueNotifyingHost (restored);
+            }
+        }
+        timingSyncForFormatting.store (
+            valueOf (parameterPointers.timingSync) >= 0.5f,
+            std::memory_order_relaxed);
 
         currentProgram.store (restoredProgram, std::memory_order_relaxed);
         requestPanic();

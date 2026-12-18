@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <limits>
 
 namespace electry::parameters
 {
@@ -92,6 +93,7 @@ public:
     void releaseResources() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -156,6 +158,14 @@ public:
     double getCurrentSampleRateForDisplay() const noexcept
     {
         return displaySampleRate.load (std::memory_order_relaxed);
+    }
+    std::uint64_t getActiveMidiNotesLo() const noexcept
+    {
+        return activeMidiNotesLo.load (std::memory_order_relaxed);
+    }
+    std::uint64_t getActiveMidiNotesHi() const noexcept
+    {
+        return activeMidiNotesHi.load (std::memory_order_relaxed);
     }
     bool isEngineReady() const noexcept
     {
@@ -262,6 +272,8 @@ private:
     void dispatchMidiData (const juce::uint8* data, int numBytes) noexcept;
     bool processMpeController (const juce::uint8* data, int numBytes) noexcept;
     void dispatchPitchWheel (int midiChannel, float bend) noexcept;
+    void setActiveMidiNote (int midiChannel, int note, bool down) noexcept;
+    void clearActiveMidiNotes() noexcept;
     void updatePerformerControls() noexcept;
     void publishDisplayState() noexcept;
 
@@ -279,6 +291,9 @@ private:
     std::atomic<std::uint8_t> soloStringMaskForDisplay { 0 };
     std::atomic<int> midiMutePressureForDisplay { 0 };
     std::atomic<double> displaySampleRate { 0.0 };
+    std::atomic<std::uint64_t> activeMidiNotesLo { 0 };
+    std::atomic<std::uint64_t> activeMidiNotesHi { 0 };
+    std::array<std::uint16_t, 128> activeMidiChannelMask {};
     std::array<std::atomic<std::uint32_t>, stringCount> packedStrings {};
 
     juce::MPEZoneLayout mpeZoneLayout;
@@ -287,6 +302,11 @@ private:
     float lowerMasterPitchBendRange { 2.0f };
     float upperPerNotePitchBendRange { 48.0f };
     float upperMasterPitchBendRange { 2.0f };
+    std::array<float, 16> mpeMemberPressure {};
+    float cachedMicLeftVolumeDb { std::numeric_limits<float>::quiet_NaN() };
+    double cachedMicLeftGain { 1.0 };
+    float cachedMicRightVolumeDb { std::numeric_limits<float>::quiet_NaN() };
+    double cachedMicRightGain { 1.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ElectryAudioProcessor)
 };
