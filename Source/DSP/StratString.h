@@ -520,6 +520,14 @@ private:
     int pickArrestLength = 0;
     int pickArrestRemaining = 0;
     float arrestGain = 1.0f;
+    double pickArrestTargetGain = 0.25;
+    float pickStrokeVel = 0.0f;
+    float pickCatchDepth = 0.0f;
+    std::uint32_t pickCatchSeed = 0u;
+    float pickCatchPhase = 0.0f, pickCatchStep = 1.0f;
+    float pickCatchPrev = 0.0f, pickCatchCur = 0.0f;
+    float pickCatchHpX = 0.0f, pickCatchHpY = 0.0f;
+    double pickPriorMotion = 0.0;
     void bakePickArrest() noexcept;
     int stickRemaining = 0;
     double contact = 0.0;

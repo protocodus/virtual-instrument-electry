@@ -287,6 +287,10 @@ private:
         double place = 1.0 / 3.0;    // press: where the fingertip lands
         double slideFrets = 0.0;     // strike: frets it slides after the pick, down below 0
         double bendSemitones = 0.0;  // strike: how far the finger bends it up
+        double mutedTightness = 0.0;
+        double strokeNoiseSeed = 0.0;
+        double mutePressure = 0.0;
+        double muteShift = 0.0;
     };
 
     // MIDI held back by the lookahead, in arrival order.
@@ -454,6 +458,7 @@ private:
     std::array<TouchDamper, StratEngine::stringCount> touchDamper {};
     bool palmDamperActive = true;
     double cachedPalmEngage = -1.0, cachedPalmFirm = -1.0, cachedPalmPressure = -1.0;
+    double cachedPalmShift = 0.0, cachedPalmResScale = 1.0;
     std::array<double, StratEngine::stringCount> palmRestCache {};
     std::array<double, StratEngine::stringCount> palmPlainLogRatio {};
     double rigHumSin = 0.0, rigHumCos = 1.0, rigHumStepSin = 0.0, rigHumStepCos = 1.0;
@@ -505,11 +510,19 @@ private:
     int lastStrokeCount = 0;
     bool nextStrokeUp = false;
     std::uint32_t tilt = tiltSeed; // the picking hand's tilt from stroke to stroke
+    static constexpr std::uint32_t strokeTextureSeed = 0x7F4A7C15u;
+    std::uint32_t strokeTexture = strokeTextureSeed;
     protocodus::dsp::math::Random scatter { scatterSeed }; // and its place and push
     protocodus::dsp::math::Random press { pressSeed };     // and the palm's from stroke to stroke
     protocodus::dsp::math::Random fretHand { fretHandSeed }; // and the fretting hand's
     // Wrist position and roll are shared by all strings in a muted stroke.
     double heel = 0.0, roll = 0.0;
+    double mutedTightness = 0.0;
+    int mutedStreak = 0;
+    double palmPositionOffset = 0.0;
+    double palmResOffset = 0.0;
+    double mutePressureOffset = 0.0;
+    double muteShiftOffset = 0.0;
     bool lastMutedPick = false;
     double strokePick = 0.0;    // this stroke's pick offset from the control
     bool steadyStroke = true;   // the first stroke after a reset

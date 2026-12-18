@@ -62,6 +62,13 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.8 — 2026-12-18 — Natural variety and interaction for consecutive chugs and mutes
+
+- **`StratString` (vibrating-string pick arrest & catch texture):**
+  - Replaced the abrupt amplitude threshold in `StratString::pluck()` with a smooth progressive arrest ramp (`priorRatio` `0.025..0.090`) coupled to a short, phase- and velocity-dependent pick-catch micro-transient across the contact arrest window plus subtle prior-motion wrap-scrape variation when striking an already moving palm-muted or ringing string.
+- **`StratPerformer` (close-proximity chug & dead/damp mute continuity):**
+  - Extended `mutedStroke()` across palm-muted chugs, `Dead`, and `Damp` articulations with a continuous gap-driven closeness envelope, wrist-rebound micro-dynamics, bridge-side pick clearance tightening, slight palm-heel shift and impedance modulation at firm pressure, and an independent per-stroke texture seed for palm, `Dead`, and `Damp` runs even when `Player Feel` is at zero.
+
 ### 3.12.7 — 2026-12-18 — Balanced palm-mute body, cohesive attack, and 88 Hz chug thump
 
 - **`StratPerformer` (palm-mute body retention & attack cohesion):**

@@ -329,6 +329,9 @@ void StratString::settle() noexcept
     pickHpY1 = 0.0f;
     pickHpY2 = 0.0f;
     pickTopCap.Reset();
+    pickCatchDepth = 0.0f;
+    pickCatchPhase = pickCatchPrev = pickCatchCur = pickCatchHpX = pickCatchHpY = 0.0f;
+    pickPriorMotion = 0.0;
 }
 
 void StratString::reset() noexcept
@@ -347,6 +350,14 @@ void StratString::reset() noexcept
     releaseLength = releasePosition = 0;
     pickArrestLength = pickArrestRemaining = 0;
     arrestGain = 1.0f;
+    pickArrestTargetGain = 0.25;
+    pickStrokeVel = 0.0f;
+    pickCatchDepth = 0.0f;
+    pickCatchSeed = 0u;
+    pickCatchPhase = 0.0f;
+    pickCatchStep = 1.0f;
+    pickCatchPrev = pickCatchCur = pickCatchHpX = pickCatchHpY = 0.0f;
+    pickPriorMotion = 0.0;
     stickRemaining = 0;
     stickRelease = 0.0;
     activeContactStiffness = contactStiffness;
@@ -1190,6 +1201,10 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         && forceNewtons != 0.0 && activeWrapScrape > 0.0 ? pickLossSeconds : 0.0;
     pickArrestLength = pickArrestRemaining = 0;
     arrestGain = 1.0f;
+    pickArrestTargetGain = 0.25;
+    pickStrokeVel = 0.0f;
+    pickCatchDepth = 0.0f;
+    pickPriorMotion = 0.0;
     stickRemaining = 0;
     pickMetres = sanitizeClamped(metresFromBridge, 0.0, scaleMetres, 0.13);
     if (crown.position != 0)
@@ -1205,10 +1220,47 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
             ? math::Sqrt(math::Max(0.0, bridge.Squares()) / static_cast<double>(bridge.Length()))
             : 0.0;
         const double strokeVel = math::Abs(forceNewtons) / (2.0 * characteristicImpedance);
-        if (priorRms > 0.08 * strokeVel)
+        const bool mutedString = dampers[0].resistance > 0.0 || dampers[1].resistance > 0.0;
+        if (mutedString)
+        {
+            const double priorRatio = strokeVel > 0.0 ? priorRms / strokeVel : 0.0;
+            const double atPick = static_cast<double>(
+                pick.ReadRight(poles.right, write) + pick.ReadLeft(poles.left, write + leftOffset));
+            const double uArr = clamp((priorRatio - 0.025) / 0.065, 0.0, 1.0);
+            const double sArr = uArr * uArr * (3.0 - 2.0 * uArr);
+            if (sArr > 0.0)
+            {
+                pickArrestTargetGain = 1.0 - 0.75 * sArr;
+                pickArrestLength = math::Max(1, static_cast<int>(math::Lround((0.0006 + 0.0009 * sArr) * sampleRate)));
+                pickArrestRemaining = pickArrestLength;
+                pickStrokeVel = static_cast<float>(strokeVel);
+                if (activeWrapScrape > 0.0 && pickTransientDepth > 0.0)
+                {
+                    const double woundBoost = spec->wound ? 1.35 : 0.75;
+                    pickCatchDepth = static_cast<float>(
+                        clamp(0.11 * woundBoost * sArr * clamp(pickTransientDepth, 0.0, 1.5), 0.0, 0.16)
+                        * strokeVel);
+                    pickCatchSeed = pickStrokeNoiseState != 0u
+                        ? (pickStrokeNoiseState ^ 0x517CC1B7u)
+                        : mixSeed(pickBaseNoiseState
+                                  ^ static_cast<std::uint32_t>(math::Abs(atPick) * 1.0e5));
+                    pickCatchPhase = pickCatchPrev = pickCatchCur = pickCatchHpX = pickCatchHpY = 0.0f;
+                    pickCatchStep = static_cast<float>(pickClockRate / sampleRate);
+                }
+            }
+            if (priorRatio > 0.015)
+            {
+                const double signedMotion = (forceNewtons > 0.0 ? 1.0 : -1.0)
+                    * atPick / math::Max(strokeVel, 0.05);
+                pickPriorMotion = clamp(signedMotion, -0.8, 0.8)
+                    * clamp((priorRatio - 0.015) / 0.12, 0.0, 1.0);
+            }
+        }
+        else if (priorRms > 0.08 * strokeVel)
         {
             pickArrestLength = math::Max(1, static_cast<int>(math::Lround(0.0015 * sampleRate)));
             pickArrestRemaining = pickArrestLength;
+            pickArrestTargetGain = 0.25;
         }
         // At most 30 ms, should the string run from the pick.
         stickRemaining = static_cast<int>(0.030 * sampleRate) + 1;
@@ -1301,7 +1353,8 @@ void StratString::startRelease(double from, double to, double seconds) noexcept
     edgeGain = math::Sqrt(stretch);
     clickEnd = clamp(0.50 * pickClickJitter / stretch, 0.15, 0.70);
     clickGain = clamp(0.5 * samples * clickEnd - 0.5, 0.0, 1.0);
-    scrapeCycles = (wound ? pickBevelMetres * stretch / spec->wrapMetres : 3.0) * pickScrapeJitter;
+    scrapeCycles = (wound ? pickBevelMetres * stretch / spec->wrapMetres : 3.0)
+        * pickScrapeJitter * (1.0 + 0.14 * pickPriorMotion);
 }
 
 double StratString::noiseAtSlip(double ageSamples) noexcept
@@ -1538,6 +1591,11 @@ void StratString::finishOpenJoin() noexcept
     bridge.ClearHistory();
     pickArrestLength = pickArrestRemaining = 0;
     arrestGain = 1.0f;
+    pickArrestTargetGain = 0.25;
+    pickStrokeVel = 0.0f;
+    pickCatchDepth = 0.0f;
+    pickCatchPhase = pickCatchPrev = pickCatchCur = pickCatchHpX = pickCatchHpY = 0.0f;
+    pickPriorMotion = 0.0;
     pickLossRemaining = 0.0;
     pickLossGain = 1.0f;
     pickLossCountdown = 0;
@@ -1695,14 +1753,37 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
                   activeNeckCoupling * (scaledNeck + fretMotion) + activeFretReflect * arrivingAtNeck);
 
     bool sampleRelease = false;
+    float catchVel = 0.0f;
     if (pickArrestRemaining > 0)
     {
         --pickArrestRemaining;
         const double u = static_cast<double>(pickArrestLength - pickArrestRemaining)
                        / static_cast<double>(pickArrestLength);
-        constexpr double targetGain = 0.25; // -12 dB smooth pick-contact arrest
+        const double targetGain = pickArrestTargetGain;
         arrestGain = static_cast<float>(
             1.0 - (1.0 - targetGain) * (0.5 - 0.5 * protocodus::dsp::math::Cos(pi * u)));
+        if (pickCatchDepth > 0.0f)
+        {
+            const float atPick = pick.ReadRight(poles.right, write)
+                + pick.ReadLeft(poles.left, write + leftOffset);
+            const float relMotion = math::Clamp(
+                scalarAbs(atPick) / math::Max(pickStrokeVel, 0.05f), 0.15f, 1.0f);
+            pickCatchPhase += pickCatchStep;
+            while (pickCatchPhase >= 1.0f)
+            {
+                pickCatchPhase -= 1.0f;
+                const float w = math::SignedXorShift32(pickCatchSeed);
+                const float hp = 0.72f * (w - pickCatchHpX + pickCatchHpY);
+                pickCatchHpX = w;
+                pickCatchHpY = hp;
+                pickCatchPrev = pickCatchCur;
+                pickCatchCur = hp;
+            }
+            const float grit = pickCatchPrev + pickCatchPhase * (pickCatchCur - pickCatchPrev);
+            const float env = static_cast<float>(protocodus::dsp::math::Sin(pi * u));
+            const float cap = 0.055f * pickStrokeVel;
+            catchVel = math::Clamp(pickCatchDepth * env * relMotion * grit, -cap, cap);
+        }
     }
     else if (stickRemaining > 0)
     {
@@ -1830,10 +1911,12 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
     injected = {v, injected[0], injected[1]};
     // The stroke drives both planes as hard, the top in its own sense;
     // StratEngine weighs what the pickup hears of each.
-    if (v != 0.0f)
-        pick.Inject(poles.right, poles.left, write, write + leftOffset, v);
-    if (topVelocity != 0.0f)
-        pick.Inject(top.right, top.left, write, write + leftOffset, topVelocity);
+    const float vTotal = v + catchVel;
+    const float topTotal = topVelocity + 0.45f * topDrive * catchVel;
+    if (vTotal != 0.0f)
+        pick.Inject(poles.right, poles.left, write, write + leftOffset, vTotal);
+    if (topTotal != 0.0f)
+        pick.Inject(top.right, top.left, write, write + leftOffset, topTotal);
     if (fingerActive)
     {
         // The finger presses mostly toward the poles and stirs a smaller share

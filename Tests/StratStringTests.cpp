@@ -1873,6 +1873,65 @@ void testPhase21Hardenings()
     }
 }
 
+void testVibratingStringPickCatch()
+{
+    for (const double sr : {48000.0, 96000.0})
+    {
+        auto s = makeString(sr, 0, 0.0);
+        s->setDamper(0, 0.024, 1.85, 0.022);
+        const double z = s->impedance();
+        const double force = 3.2;
+        const double rel = 0.00055;
+        const double stickSpeed = 1.75 * force / (2.0 * z);
+
+        // Initial stroke on silent string stays free of arrest/catch artifacts.
+        s->pluck(force, 0.060, rel, stickSpeed, false, 0.5, 900.0, 1.5, 0.0, 1.0, 0.0, 0.0);
+        const auto first = run(*s, sr, 0.095, 2);
+
+        // Immediate follow-up strokes while still ringing trigger progressive arrest & catch.
+        std::vector<double> rmsVals;
+        for (int k = 0; k < 6; ++k)
+        {
+            const double f = (k & 1) ? -force : force;
+            s->pluck(f, 0.060, rel, stickSpeed, false, 0.5, 900.0, 1.5, 100.0 + 37.0 * k, 1.0, 0.35, 0.15);
+            const auto seg = run(*s, sr, 0.095, 2);
+            double sum = 0.0;
+            double pk = 0.0;
+            for (float v : seg)
+            {
+                check(std::isfinite(v), "vibrating palm pick-catch remains finite");
+                sum += static_cast<double>(v) * v;
+                pk = std::max<double>(pk, std::abs(v));
+            }
+            check(pk < 2.0, "vibrating palm pick-catch stays bounded");
+            rmsVals.push_back(10.0 * std::log10(sum / seg.size() + 1e-24));
+        }
+        double firstSum = 0.0;
+        for (float v : first)
+            firstSum += static_cast<double>(v) * v;
+        const double firstRms = 10.0 * std::log10(firstSum / first.size() + 1e-24);
+        const double minR = *std::min_element(rmsVals.begin(), rmsVals.end());
+        const double maxR = *std::max_element(rmsVals.begin(), rmsVals.end());
+        std::printf("StratString E2 vibrating palm catch (sr=%.0f): first %.1f dB, follow [%.1f, %.1f]\n",
+                    sr, firstRms, minR, maxR);
+        check(maxR <= firstRms + 3.5 && minR >= firstRms - 5.0,
+              "vibrating palm pick-catch maintains bounded level across 1x/2x");
+    }
+
+    // Zero-speed legato pluck never triggers pick catch or arrest.
+    auto legA = makeString(48000.0, 0, 5.0);
+    auto legB = makeString(48000.0, 0, 5.0);
+    const double z0 = legA->impedance();
+    legA->pluck(2.0, 0.090, 0.0005, 1.75 * 2.0 / (2.0 * z0), false, 0.5, 800.0, 1.2, 0.0, 1.0);
+    legB->pluck(2.0, 0.090, 0.0005, 1.75 * 2.0 / (2.0 * z0), false, 0.5, 800.0, 1.2, 0.0, 1.0);
+    run(*legA, 48000.0, 0.045, 2);
+    run(*legB, 48000.0, 0.045, 2);
+    legA->pluck(1.4, 0.090, 0.0006, 0.0, false, 0.0, 800.0, 1.0, 1234.0, 1.0, 0.8);
+    legB->pluck(1.4, 0.090, 0.0006, 0.0, false, 0.0, 800.0, 1.0, 1234.0, 1.0, 0.8);
+    check(run(*legA, 48000.0, 0.05, 2) == run(*legB, 48000.0, 0.05, 2),
+          "zero-speed legato pluck stays untouched by vibrating pick-catch");
+}
+
 } // namespace
 
 int main()
@@ -1919,6 +1978,7 @@ int main()
     testPickContactArrestAndMonotonicStick();
     testPickTransientAndSeedSafety();
     testPhase21Hardenings();
+    testVibratingStringPickCatch();
     if (failures == 0)
         std::printf("StratString: all checks passed\n");
     return failures == 0 ? 0 : 1;

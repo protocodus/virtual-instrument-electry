@@ -5311,6 +5311,203 @@ void testPhase23PerformerFixes()
     }
 }
 
+void testCloseChugAndMuteVariety()
+{
+    const auto bandPower = [](const std::vector<float>& x, double t0, double dur, int fLo, int fHi) {
+        double pwr = 0.0;
+        const double step = std::max(25.0, 1.0 / dur);
+        for (double f = fLo; f <= fHi; f += step)
+            pwr += std::pow(10.0, level(x, t0, dur, f) / 10.0);
+        return 10.0 * std::log10(pwr + 1e-30);
+    };
+    const auto cosineCorr = [](const std::vector<float>& a, const std::vector<float>& b) {
+        const size_t n = std::min(a.size(), b.size());
+        double dot = 0.0, na = 0.0, nb = 0.0;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double va = a[i], vb = b[i];
+            dot += va * vb;
+            na += va * va;
+            nb += vb * vb;
+        }
+        return dot / std::max(std::sqrt(na * nb), 1e-30);
+    };
+    const auto diffCosineCorr = [](const std::vector<float>& a, const std::vector<float>& b, size_t samples) {
+        const size_t n = std::min(samples, std::min(a.size(), b.size()));
+        double dot = 0.0, na = 0.0, nb = 0.0;
+        for (size_t i = 1; i < n; ++i)
+        {
+            const double da = static_cast<double>(a[i]) - a[i - 1];
+            const double db = static_cast<double>(b[i]) - b[i - 1];
+            dot += da * db;
+            na += da * da;
+            nb += db * db;
+        }
+        return dot / std::max(std::sqrt(na * nb), 1e-30);
+    };
+
+    // 1. Consecutive rapid dry E2 chugs (105 ms spacing, playerNoise = 0.0) exhibit genuine
+    //    stroke-to-stroke waveform and high/low-band timbral variety while remaining deterministic.
+    const auto runRapidChugs = [&](int blockSize) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.circuit.position = electry::StratCircuit::Position::bridge;
+        c.pickMetres = 0.056;
+        c.pick = 0.94;
+        c.playerNoise = 0.0;
+        c.oversampling = 2;
+        p->setControls(c);
+        p->modWheel(0.95);
+        p->noteOn(0, 31, 100); // DOWN
+        p->noteOff(0, 31);
+        std::vector<std::vector<float>> hits;
+        for (int k = 0; k < 8; ++k)
+        {
+            p->noteOn(0, 40, 116, 0);
+            auto seg = render(*p, 0.090, blockSize);
+            p->noteOff(0, 40);
+            render(*p, 0.015, blockSize);
+            hits.push_back(std::move(seg));
+        }
+        return hits;
+    };
+    const auto chugs64 = runRapidChugs(64);
+    const auto chugs251 = runRapidChugs(251);
+    check(chugs64 == chugs251, "rapid chug variety is deterministic across host block sizes");
+    double corrSum = 0.0, maxDiffCorr = -1.0;
+    int corrCount = 0;
+    double minHi = 1e9, maxHi = -1e9, minLo = 1e9, maxLo = -1e9;
+    const size_t atkSamples = static_cast<size_t>(0.035 * rate);
+    for (size_t k = 1; k < chugs64.size(); ++k)
+    {
+        if (k >= 2)
+        {
+            corrSum += std::abs(cosineCorr(chugs64[k - 1], chugs64[k]));
+            ++corrCount;
+            maxDiffCorr = std::max(maxDiffCorr, std::abs(diffCosineCorr(chugs64[k - 1], chugs64[k], atkSamples)));
+        }
+        const double lo = bandPower(chugs64[k], 0.005, 0.070, 60, 130);
+        const double hi = bandPower(chugs64[k], 0.000, 0.035, 1400, 5000);
+        minLo = std::min(minLo, lo);
+        maxLo = std::max(maxLo, lo);
+        minHi = std::min(minHi, hi);
+        maxHi = std::max(maxHi, hi);
+    }
+    const double meanCorr = corrSum / std::max(corrCount, 1);
+    std::printf("Close dry E2 chugs (105ms, PF=0): mean|corr|=%.3f, maxDiff|corr|=%.3f, hiRange=%.2f dB, loRange=%.2f dB\n",
+                meanCorr, maxDiffCorr, maxHi - minHi, maxLo - minLo);
+    check(meanCorr < 0.90 && maxDiffCorr < 0.90,
+          "consecutive close dry chugs do not repeat identical waveforms or attack transients");
+    check((maxHi - minHi) > 2.0 && (maxLo - minLo) > 1.5,
+          "consecutive close dry chugs show audible spectral and attack variety");
+
+    // 2. Close follow-up chug (90 ms gap) differs audibly from wide-spaced chug (450 ms gap)
+    //    at identical MIDI velocity and modWheel.
+    const auto followChug = [&](double gapSec) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.circuit.position = electry::StratCircuit::Position::bridge;
+        c.pickMetres = 0.056;
+        c.pick = 0.94;
+        c.playerNoise = 0.0;
+        p->setControls(c);
+        p->modWheel(0.95);
+        p->noteOn(0, 31, 100);
+        p->noteOff(0, 31);
+        p->noteOn(0, 40, 116, 0);
+        render(*p, 0.060);
+        p->noteOff(0, 40);
+        render(*p, gapSec - 0.060);
+        p->noteOn(0, 40, 116, 0);
+        return render(*p, 0.080);
+    };
+    const auto chugClose = followChug(0.090);
+    const auto chugWide = followChug(0.550);
+    double diffSum = 0.0, wideSum = 0.0;
+    for (size_t i = 0; i < chugClose.size(); ++i)
+    {
+        const double d = static_cast<double>(chugClose[i]) - chugWide[i];
+        diffSum += d * d;
+        wideSum += static_cast<double>(chugWide[i]) * chugWide[i];
+    }
+    const double relProxDb = 10.0 * std::log10((diffSum + 1e-24) / (wideSum + 1e-24));
+    std::printf("Close (90ms) vs wide (550ms) E2 chug relative diff: %.1f dB\n", relProxDb);
+    check(relProxDb > -18.0, "close chug proximity produces an audible difference vs wide spacing");
+
+    // 3. Consecutive Dead notes (KS 25) and Damp notes (KS 34) with playerNoise = 0.0 carry clear
+    //    timbre variety and proximity impact while keeping fundamental suppressed.
+    for (const int ks : {25, 34})
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.circuit.position = electry::StratCircuit::Position::bridge;
+        c.pick = 0.90;
+        c.playerNoise = 0.0;
+        p->setControls(c);
+        p->noteOn(0, 31, 100);
+        p->noteOff(0, 31);
+        if (ks == 25)
+        {
+            p->noteOn(0, 25, 100);
+            p->noteOff(0, 25);
+        }
+        else
+            p->noteOn(0, 34, 100);
+
+        std::vector<std::vector<float>> mutes;
+        for (int k = 0; k < 6; ++k)
+        {
+            p->noteOn(0, 42, 110, 0);
+            auto seg = render(*p, 0.075);
+            p->noteOff(0, 42);
+            render(*p, 0.020);
+            mutes.push_back(std::move(seg));
+        }
+        double muteHiMin = 1e9, muteHiMax = -1e9, mutePkMin = 1e9, mutePkMax = -1e9;
+        double muteDiffCorrSum = 0.0, muteSpecDistSum = 0.0;
+        int mutePairCount = 0;
+        std::vector<double> prevSpec;
+        for (size_t k = 1; k < mutes.size(); ++k)
+        {
+            std::vector<double> spec;
+            for (int f = 150; f <= 5000; f += 150)
+                spec.push_back(std::pow(10.0, level(mutes[k], 0.0, 0.035, static_cast<double>(f)) / 20.0));
+            if (k >= 2)
+            {
+                muteDiffCorrSum += std::abs(diffCosineCorr(mutes[k - 1], mutes[k], atkSamples));
+                double dot = 0.0, na = 0.0, nb = 0.0;
+                for (size_t b = 0; b < spec.size(); ++b)
+                {
+                    dot += prevSpec[b] * spec[b];
+                    na += prevSpec[b] * prevSpec[b];
+                    nb += spec[b] * spec[b];
+                }
+                muteSpecDistSum += 1.0 - std::clamp(dot / std::max(std::sqrt(na * nb), 1e-30), -1.0, 1.0);
+                ++mutePairCount;
+            }
+            prevSpec = std::move(spec);
+            const double hi = bandPower(mutes[k], 0.0, 0.040, 1200, 5000);
+            double pkVal = 0.0;
+            for (int i = 0; i < static_cast<int>(0.025 * rate); ++i)
+                pkVal = std::max(pkVal, static_cast<double>(std::abs(mutes[k][static_cast<size_t>(i)])));
+            const double pkDb = 20.0 * std::log10(std::max(pkVal, 1e-12));
+            muteHiMin = std::min(muteHiMin, hi);
+            muteHiMax = std::max(muteHiMax, hi);
+            mutePkMin = std::min(mutePkMin, pkDb);
+            mutePkMax = std::max(mutePkMax, pkDb);
+        }
+        const double muteMeanDiffCorr = muteDiffCorrSum / std::max(mutePairCount, 1);
+        const double muteMeanSpecDist = muteSpecDistSum / std::max(mutePairCount, 1);
+        const double fBleed = bandPower(mutes.back(), 0.025, 0.045, 70, 120);
+        const double atkHi = bandPower(mutes.back(), 0.0, 0.025, 1200, 5000);
+        std::printf("Close mutes KS=%d: meanDiff|corr|=%.3f, specDist=%.4f, hiRange=%.2f dB, pkRange=%.2f dB, bleed-atk=%.1f dB\n",
+                    ks, muteMeanDiffCorr, muteMeanSpecDist, muteHiMax - muteHiMin, mutePkMax - mutePkMin, fBleed - atkHi);
+        check(muteMeanDiffCorr < 0.80 && muteMeanSpecDist >= 0.015
+                  && (muteHiMax - muteHiMin) > 2.0 && (mutePkMax - mutePkMin) > 0.8 && fBleed < atkHi,
+              "consecutive close mutes vary cleanly while keeping pitch damped");
+    }
+}
+
 int main()
 {
     testFingerWheel();
@@ -5397,6 +5594,7 @@ int main()
     testVibratoResetDoubleToggleAndSilenceReentry();
     testPhase23PerformerFixes();
     testChugAttackAndLowEnd();
+    testCloseChugAndMuteVariety();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

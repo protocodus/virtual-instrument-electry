@@ -727,6 +727,7 @@ void StratPerformer::reset() noexcept
     lastStrokeCount = 0;
     nextStrokeUp = isDoublePartner;
     tilt = tiltSeed ^ seedXor;
+    strokeTexture = strokeTextureSeed ^ seedXor;
     scatter = protocodus::dsp::math::Random(scatterSeed ^ seedXor);
     press = protocodus::dsp::math::Random(pressSeed ^ seedXor);
     fretHand = protocodus::dsp::math::Random(fretHandSeed ^ seedXor);
@@ -743,6 +744,12 @@ void StratPerformer::reset() noexcept
     rigHoldSamples = 0;
     rigPinkState = 0.0f;
     heel = roll = 0.0;
+    mutedTightness = 0.0;
+    mutedStreak = 0;
+    palmPositionOffset = 0.0;
+    palmResOffset = 0.0;
+    mutePressureOffset = 0.0;
+    muteShiftOffset = 0.0;
     lastMutedPick = false;
     strokePick = 0.0;
     steadyStroke = true;
@@ -772,6 +779,8 @@ void StratPerformer::reset() noexcept
     micRan = false;
     palmDamperActive = true;
     cachedPalmEngage = -1.0;
+    cachedPalmShift = 0.0;
+    cachedPalmResScale = 1.0;
     updateTimingScale();
     applyPalm();
     if (!isDoublePartner && doublePartner)
@@ -1114,6 +1123,8 @@ void StratPerformer::applyPalm() noexcept
             guitar->setDamper(s, 0, palmMetres, 0.0, palmWidth);
         palmDamperActive = false;
         cachedPalmEngage = -1.0;
+        cachedPalmShift = 0.0;
+        cachedPalmResScale = 1.0;
         return;
     }
     const double engage = math::Min(wheel / 0.1, 1.0);
@@ -1123,12 +1134,17 @@ void StratPerformer::applyPalm() noexcept
     const double u = clamp((wheel - 0.70) / 0.30, 0.0, 1.0);
     const double firm = u * u * (3.0 - 2.0 * u);
     const double pressure = clamp((wheel - 0.1) / 0.9 + palmOffset * (1.0 - 0.6 * firm), 0.0, 1.0);
+    const double palmShift = palmPositionOffset;
+    const double palmResScale = math::Exp(palmResOffset * firm);
     if (palmDamperActive && engage == cachedPalmEngage && firm == cachedPalmFirm
-        && pressure == cachedPalmPressure)
+        && pressure == cachedPalmPressure && palmShift == cachedPalmShift
+        && palmResScale == cachedPalmResScale)
         return;
     cachedPalmEngage = engage;
     cachedPalmFirm = firm;
     cachedPalmPressure = pressure;
+    cachedPalmShift = palmShift;
+    cachedPalmResScale = palmResScale;
     palmDamperActive = true;
     // Under firm pressure, the palm heel flattens and spreads slightly forward
     // along the wound strings (20 -> 25.0 mm, width 15 -> 23.0 mm; front edge
@@ -1137,8 +1153,9 @@ void StratPerformer::applyPalm() noexcept
     // absorbing upper-mid and high partials cleanly instead of forming an
     // over-stiff reflective wall that rings in the 1-2 kHz band. Plain strings
     // keep their measured contact geometry and resistance.
-    const double woundMetres = palmMetres + 0.0050 * firm;
-    const double woundWidth = palmWidth + 0.0080 * firm;
+    const double woundMetres = clamp(palmMetres + 0.0050 * firm + palmShift, 0.0170, 0.0266);
+    const double woundWidth = clamp(palmWidth + 0.0080 * firm + 0.50 * palmShift, 0.0150, 0.0238);
+    const double plainMetres = clamp(palmMetres + 0.60 * palmShift, 0.0175, 0.0225);
     const double woundPressed = 1.85;
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
@@ -1151,13 +1168,14 @@ void StratPerformer::applyPalm() noexcept
         {
             if (wound && firm > 0.0)
             {
-                const double target = palmPressedResistance + (woundPressed - palmPressedResistance) * firm;
+                const double target = (palmPressedResistance + (woundPressed - palmPressedResistance) * firm)
+                    * palmResScale;
                 resistance = rest * math::Pow(target / rest, pressure);
             }
             else
                 resistance = rest * math::Exp(pressure * palmPlainLogRatio[static_cast<size_t>(s)]);
         }
-        const double at = wound ? woundMetres : palmMetres;
+        const double at = wound ? woundMetres : plainMetres;
         const double width = wound ? woundWidth : palmWidth;
         guitar->setDamper(s, 0, at, engage * resistance, width);
     }
@@ -2255,24 +2273,57 @@ double StratPerformer::mutedStroke(double position, double pressure, double amou
     if (!connected)
     {
         heel = roll = 0.0;
+        mutedTightness = 0.0;
+        mutedStreak = 0;
+        if (!steadyStroke && amount > 0.0)
+        {
+            const double boundedPressure = clamp(pressure, -2.0, 2.0);
+            const double boundedPos = clamp(position, -2.0, 2.0);
+            palmPositionOffset = 0.0014 * boundedPressure * amount;
+            palmResOffset = 0.14 * boundedPressure * amount;
+            mutePressureOffset = 0.18 * boundedPressure;
+            muteShiftOffset = 0.0045 * boundedPos;
+        }
+        else
+        {
+            palmPositionOffset = 0.0;
+            palmResOffset = 0.0;
+            mutePressureOffset = 0.0;
+            muteShiftOffset = 0.0;
+        }
         return 0.0;
     }
 
     // Ease back into separate strokes after a rest. Keep the variance
-    // of the hand motion similar at eighth- and sixteenth-note speeds.
+    // of the hand motion similar at eighth- and sixteenth-note speeds,
+    // and reflect close follow-up chugs/mutes with tighter wrist seat & rebound.
     const double link = clamp((0.5 - gap) / 0.25, 0.0, 1.0);
+    const double uClose = clamp((0.24 - gap) / 0.18, 0.0, 1.0);
+    const double closeness = uClose * uClose * (3.0 - 2.0 * uClose);
+    mutedTightness = amount * closeness;
+    mutedStreak = math::Min(mutedStreak + 1, 16);
     const auto follow = [gap, link](double prior, double draw, double seconds) {
         const double a = link * math::Exp(-gap / seconds);
         return clamp(a * prior + math::Sqrt(1.0 - a * a) * draw, -2.0, 2.0);
     };
-    heel = follow(heel, pressure, 0.92);
-    roll = follow(roll, position, 0.52);
+    heel = follow(heel, pressure, 0.58);
+    roll = follow(roll, position, 0.36);
     const double blend = link * amount;
+    const double rebound = ((mutedStreak & 1) ? 1.0 : -0.75) * mutedTightness;
     // The wrist anchors the pick. Deeper contact brings it slightly
-    // forward while reducing independent stroke-to-stroke scatter.
-    strokePick += blend * pickScatterMetres * (0.78 * roll + 0.36 * heel - 0.65 * position);
-    palmOffset += blend * palmScatter * (0.78 * heel - 0.72 * pressure);
-    return blend * clamp(0.55 * roll - 0.21 * heel, -1.0, 1.0);
+    // forward while close follow-ups modulate pick clearance and wrist rebound
+    // without shifting the mean palm impedance into reflectivity.
+    strokePick += blend * pickScatterMetres * (0.72 * roll + 0.34 * heel - 0.45 * position)
+        + 0.0022 * rebound;
+    palmOffset += blend * palmScatter * (0.72 * heel - 0.55 * pressure) + 0.02 * rebound;
+    palmPositionOffset = clamp(
+        (0.0012 * heel + 0.0007 * mutedTightness + 0.0006 * rebound) * amount, -0.0016, 0.0018);
+    palmResOffset = clamp(
+        (0.14 * heel - 0.06 * mutedTightness + 0.06 * rebound) * amount, -0.18, 0.18);
+    mutePressureOffset = clamp(0.22 * heel - 0.10 * mutedTightness + 0.12 * rebound, -0.28, 0.38);
+    muteShiftOffset = clamp(0.008 * heel + 0.006 * roll + 0.006 * rebound, -0.015, 0.015);
+    return clamp(blend * (0.55 * roll - 0.20 * heel) + 0.10 * mutedTightness * (0.50 + 0.50 * rebound),
+                 -1.0, 1.0);
 }
 
 void StratPerformer::startStroke() noexcept
@@ -2302,15 +2353,22 @@ void StratPerformer::startStroke() noexcept
             strokePick += 0.014 * (0.45 * feel + 0.55 * feel2) * (2.0 * uniformDraw(playerHand) - 1.0);
     }
     const bool palmDown = math::Max(wheel, wheelTarget) > 0.0;
-    const double pressure = palmDown && !steadyStroke ? normalDraw(press) : 0.0;
-    palmOffset = palmScatter * pressure;
     const bool stopped = damping || latched == Articulation::deadNote;
+    const double pressure = (palmDown || stopped) && !steadyStroke ? normalDraw(press) : 0.0;
+    palmOffset = palmScatter * pressure;
     const double amount = stopped ? 1.0 : latched == Articulation::sustain ? wheel : 0.0;
     const double edge = mutedStroke(position, pressure, fingers ? 0.0 : amount);
     if (palmDown)
         applyPalm();
     else
+    {
         palmOffset = 0.0;
+        palmPositionOffset = 0.0;
+        palmResOffset = 0.0;
+    }
+    const double strokeNoiseSeed = (!steadyStroke && !fingers && (palmDown || stopped))
+        ? (1.0 + uniformDraw(strokeTexture) * 1.0e6)
+        : 0.0;
     // The stroke keys are the pick's: the fingers pluck a chord from its
     // lowest string up whatever stroke was latched before them (owner,
     // 2026-11-25).
@@ -2515,13 +2573,23 @@ void StratPerformer::startStroke() noexcept
         // A little more exposed tip loads the whole stroke, with a
         // smaller change on the trailing strings of a chord.
         const double leverage = 1.0 - 0.35 * static_cast<double>(crossed) / span;
-        e.force = sign * strumArc * singleContour * chordDynamic * strokeForce(notes[i].velocity)
+        const double closeDynamic = 1.0 - 0.03 * (((mutedStreak & 1) ? 1.0 : -0.75) * mutedTightness);
+        e.force = sign * strumArc * singleContour * chordDynamic * closeDynamic * strokeForce(notes[i].velocity)
             * (1.0 + 0.070 * edge * leverage);
         e.touchMetres = dead
-            ? clamp(fingerMetres(*guitar, s, fret, place), 0.12, guitar->fretMetres(s, 0.0) - 0.06)
+            ? clamp(fingerMetres(*guitar, s, fret, place) + (!steadyStroke ? muteShiftOffset : 0.0),
+                    0.10, guitar->fretMetres(s, 0.0) - 0.05)
             : 0.0;
-        e.touchResistance = dead ? deadFingerResistance : 0.0;
-        e.touchWidth = dead ? deadFingerWidth : 0.0;
+        e.touchResistance = dead
+            ? deadFingerResistance * (!steadyStroke ? clamp(math::Exp(mutePressureOffset), 0.78, 1.45) : 1.0)
+            : 0.0;
+        e.touchWidth = dead
+            ? deadFingerWidth * (!steadyStroke ? clamp(1.0 + 0.45 * mutePressureOffset, 0.85, 1.25) : 1.0)
+            : 0.0;
+        e.mutedTightness = mutedTightness;
+        e.strokeNoiseSeed = strokeNoiseSeed;
+        e.mutePressure = !steadyStroke ? mutePressureOffset : 0.0;
+        e.muteShift = !steadyStroke ? muteShiftOffset : 0.0;
         e.pinch = latched == Articulation::pinch;
         e.pickOffset = strokePick;
         e.fingerStroke = fingers;
@@ -2877,7 +2945,11 @@ void StratPerformer::runEvent(const Event& e) noexcept
     if (damping)
     {
         // A stroke under the damping hand, which stays.
-        setTouchDamper(s, fingerMetres(*guitar, s, e.fret), fingerResistance, fingerWidth);
+        const double dampAt = clamp(fingerMetres(*guitar, s, e.fret, st.place) + e.muteShift,
+                                    0.10, guitar->fretMetres(s, 0.0) - 0.05);
+        const double dampRes = fingerResistance * clamp(math::Exp(e.mutePressure), 0.80, 1.45);
+        const double dampWidth = fingerWidth * clamp(1.0 + 0.45 * e.mutePressure, 0.85, 1.25);
+        setTouchDamper(s, dampAt, dampRes, dampWidth);
         guitar->setFret(s, 0.0);
         st.fretted = false;
         st.handResting = true;
@@ -2977,6 +3049,8 @@ void StratPerformer::runEvent(const Event& e) noexcept
         relSeconds *= 0.50;
     else if (naturalHarmonic)
         relSeconds *= 0.72;
+    else if (deadOrDamp && e.mutePressure != 0.0)
+        relSeconds *= clamp(1.0 - 0.16 * e.mutePressure, 0.80, 1.24);
     if (current.playerNoise > 0.0)
     {
         if (!e.fingerStroke)
@@ -3027,20 +3101,31 @@ void StratPerformer::runEvent(const Event& e) noexcept
     if (!e.fingerStroke && !naturalHarmonic)
     {
         const double gaugeShare = clamp(impedance(s) / 0.30, 0.35, 1.0);
+        const double closeBite = 1.0 + 0.12 * e.mutedTightness;
+        wrapScrapeScale *= closeBite;
         pickTransient = gaugeShare * (0.25 + 1.05 * current.pick) * clamp(force / ordinaryForce, 0.45, 1.35)
             * (1.0 - 0.25 * (brace - seated))
-            * (1.0 + 0.35 * brace * e.edge);
+            * (1.0 + 0.35 * brace * e.edge)
+            * closeBite;
         if (deadOrDamp)
         {
             wrapScrapeScale *= 1.45;
             pickTransient *= 1.45;
+        }
+        const double baseMutedJitter = e.strokeNoiseSeed > 0.0
+            ? (0.28 + 0.34 * e.mutedTightness) * (deadOrDamp ? 1.0 : math::Min(wheel / 0.35, 1.0))
+            : 0.0;
+        if (baseMutedJitter > 0.0)
+        {
+            strokeSeed = e.strokeNoiseSeed;
+            pickJitter = baseMutedJitter;
         }
         if (current.playerNoise > 0.0)
         {
             const double f = current.playerNoise;
             const double f2 = f * f;
             strokeSeed = 1.0 + uniformDraw(playerHand) * 1e6;
-            pickJitter = f;
+            pickJitter = baseMutedJitter + (1.0 - baseMutedJitter) * f;
             pickTransient *= 1.0 + 0.40 * f + 0.35 * f2;
             wrapScrapeScale *= (1.0 + 0.85 * f + 0.65 * f2) * (1.0 + 0.40 * f * (2.0 * uniformDraw(playerHand) - 1.0));
         }
