@@ -1559,13 +1559,15 @@ void ElectryAudioProcessor::processBlockBypassed (juce::AudioBuffer<float>& buff
 {
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
+    if (! engineReady.load (std::memory_order_acquire))
+        return;
+    panicRequested.store (false, std::memory_order_release);
     discardUiMidiEvents();
     mpeRpnDetector.reset();
     mpeMemberPressure.fill (0.0f);
     clearActiveMidiNotes();
     midiMutePressureForDisplay.store (0, std::memory_order_relaxed);
-    if (engineReady.load (std::memory_order_acquire))
-        performer.reset();
+    performer.reset();
     publishDisplayState();
 }
 
@@ -1602,12 +1604,7 @@ void ElectryAudioProcessor::dispatchMidiData (const juce::uint8* data, int numBy
         {
             setActiveMidiNote (midiChannel, note, false);
             performer.noteOff (performerChannel, note);
-            if (performerChannel > 0 && mpeMemberPressure[static_cast<std::size_t> (midiChannel - 1)] > 0.0f)
-            {
-                mpeMemberPressure[static_cast<std::size_t> (midiChannel - 1)] = 0.0f;
-                const float maxPressure = *std::max_element (mpeMemberPressure.begin(), mpeMemberPressure.end());
-                performer.channelPressure (static_cast<double> (maxPressure));
-            }
+            clearChannelPressureIfReleased (midiChannel);
         }
     }
     else if (kind == 0x80u && numBytes >= 3)
@@ -1615,12 +1612,7 @@ void ElectryAudioProcessor::dispatchMidiData (const juce::uint8* data, int numBy
         const int note = static_cast<int> (data[1] & 0x7fu);
         setActiveMidiNote (midiChannel, note, false);
         performer.noteOff (performerChannel, note);
-        if (performerChannel > 0 && mpeMemberPressure[static_cast<std::size_t> (midiChannel - 1)] > 0.0f)
-        {
-            mpeMemberPressure[static_cast<std::size_t> (midiChannel - 1)] = 0.0f;
-            const float maxPressure = *std::max_element (mpeMemberPressure.begin(), mpeMemberPressure.end());
-            performer.channelPressure (static_cast<double> (maxPressure));
-        }
+        clearChannelPressureIfReleased (midiChannel);
     }
     else if (kind == 0xb0u && numBytes >= 3)
     {
@@ -1657,8 +1649,10 @@ void ElectryAudioProcessor::dispatchMidiData (const juce::uint8* data, int numBy
         }
         else if (controller == 123u)
         {
+            mpeMemberPressure.fill (0.0f);
             clearActiveMidiNotes();
             performer.allNotesOff();
+            performer.channelPressure (0.0);
         }
     }
     else if (kind == 0xd0u && numBytes >= 2)
@@ -1689,22 +1683,49 @@ bool ElectryAudioProcessor::processMpeController (const juce::uint8* data,
 
     if (parsed->parameterNumber == juce::MPEMessages::zoneLayoutMessagesRpnNumber)
     {
-        if (parsed->value < 16)
+        if (parsed->value < 16 && (parsed->channel == 1 || parsed->channel == 16))
         {
+            std::array<int, 16> oldPerformerChannels {};
+            for (int ch = 1; ch <= 16; ++ch)
+                oldPerformerChannels[static_cast<std::size_t> (ch - 1)] = performerChannelForMidiChannel (ch);
+
             if (parsed->channel == 1)
             {
                 mpeZoneLayout.setLowerZone (parsed->value);
                 lowerPerNotePitchBendRange = 48.0f;
                 lowerMasterPitchBendRange = 2.0f;
-                return true;
             }
-            if (parsed->channel == 16)
+            else
             {
                 mpeZoneLayout.setUpperZone (parsed->value);
                 upperPerNotePitchBendRange = 48.0f;
                 upperMasterPitchBendRange = 2.0f;
-                return true;
             }
+
+            bool pressureDirty = false;
+            for (int ch = 1; ch <= 16; ++ch)
+            {
+                const int oldPerf = oldPerformerChannels[static_cast<std::size_t> (ch - 1)];
+                const int newPerf = performerChannelForMidiChannel (ch);
+                if (oldPerf == newPerf)
+                    continue;
+                const auto chBit = static_cast<std::uint16_t> (1u << (ch - 1));
+                for (int n = 0; n < 128; ++n)
+                    if ((activeMidiChannelMask[static_cast<std::size_t> (n)] & chBit) != 0u)
+                    {
+                        performer.noteOff (oldPerf, n);
+                        setActiveMidiNote (ch, n, false);
+                    }
+                if (mpeMemberPressure[static_cast<std::size_t> (ch - 1)] > 0.0f)
+                {
+                    mpeMemberPressure[static_cast<std::size_t> (ch - 1)] = 0.0f;
+                    pressureDirty = true;
+                }
+            }
+            if (pressureDirty)
+                performer.channelPressure (static_cast<double> (
+                    *std::max_element (mpeMemberPressure.begin(), mpeMemberPressure.end())));
+            return true;
         }
     }
     else if (parsed->parameterNumber == 0)
@@ -1717,38 +1738,36 @@ bool ElectryAudioProcessor::processMpeController (const juce::uint8* data,
                 + (parsed->is14BitValue
                        ? 0.01f * static_cast<float> (parsed->value % 128)
                        : 0.0f));
-        if (parsed->channel == 1)
-        {
-            const auto zone = mpeZoneLayout.getLowerZone();
-            if (zone.isActive())
-                mpeZoneLayout.setLowerZone (zone.numMemberChannels,
-                                            zone.perNotePitchbendRange, range);
-            lowerMasterPitchBendRange = exactRange;
-            return true;
-        }
-        if (parsed->channel == 16)
-        {
-            const auto zone = mpeZoneLayout.getUpperZone();
-            if (zone.isActive())
-                mpeZoneLayout.setUpperZone (zone.numMemberChannels,
-                                            zone.perNotePitchbendRange, range);
-            upperMasterPitchBendRange = exactRange;
-            return true;
-        }
         const auto lower = mpeZoneLayout.getLowerZone();
         const auto upper = mpeZoneLayout.getUpperZone();
-        if (lower.isUsingChannelAsMemberChannel (parsed->channel))
+        if (lower.isActive() && lower.isUsingChannelAsMemberChannel (parsed->channel))
         {
             mpeZoneLayout.setLowerZone (lower.numMemberChannels, range,
                                         lower.masterPitchbendRange);
             lowerPerNotePitchBendRange = exactRange;
             return true;
         }
-        if (upper.isUsingChannelAsMemberChannel (parsed->channel))
+        if (upper.isActive() && upper.isUsingChannelAsMemberChannel (parsed->channel))
         {
             mpeZoneLayout.setUpperZone (upper.numMemberChannels, range,
                                         upper.masterPitchbendRange);
             upperPerNotePitchBendRange = exactRange;
+            return true;
+        }
+        if (parsed->channel == 1)
+        {
+            if (lower.isActive())
+                mpeZoneLayout.setLowerZone (lower.numMemberChannels,
+                                            lower.perNotePitchbendRange, range);
+            lowerMasterPitchBendRange = exactRange;
+            return true;
+        }
+        if (parsed->channel == 16)
+        {
+            if (upper.isActive())
+                mpeZoneLayout.setUpperZone (upper.numMemberChannels,
+                                            upper.perNotePitchbendRange, range);
+            upperMasterPitchBendRange = exactRange;
             return true;
         }
     }
@@ -1796,6 +1815,22 @@ void ElectryAudioProcessor::setActiveMidiNote (int midiChannel, int note, bool d
     auto current = word.load (std::memory_order_relaxed);
     current = noteDown ? (current | noteBit) : (current & ~noteBit);
     word.store (current, std::memory_order_relaxed);
+}
+
+void ElectryAudioProcessor::clearChannelPressureIfReleased (int midiChannel) noexcept
+{
+    if (midiChannel < 1 || midiChannel > 16)
+        return;
+    const auto idx = static_cast<std::size_t> (midiChannel - 1);
+    if (! (mpeMemberPressure[idx] > 0.0f))
+        return;
+    const auto chBit = static_cast<std::uint16_t> (1u << (midiChannel - 1));
+    for (int n = 0; n < 128; ++n)
+        if ((activeMidiChannelMask[static_cast<std::size_t> (n)] & chBit) != 0u)
+            return;
+    mpeMemberPressure[idx] = 0.0f;
+    const float maxPressure = *std::max_element (mpeMemberPressure.begin(), mpeMemberPressure.end());
+    performer.channelPressure (static_cast<double> (maxPressure));
 }
 
 void ElectryAudioProcessor::clearActiveMidiNotes() noexcept

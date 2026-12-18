@@ -44,8 +44,24 @@ constexpr float compactKnobWeight = 0.65f;
 
 class ElectrySliderValueLabel final : public juce::Label
 {
+public:
+    explicit ElectrySliderValueLabel (juce::Slider& owner) : slider (owner) {}
+
+    juce::String getTooltip() override
+    {
+        if (const auto help = slider.getTooltip(); help.isNotEmpty())
+        {
+            const auto name = slider.getTitle().isNotEmpty() ? slider.getTitle() : slider.getName();
+            return name.isNotEmpty() ? name + ". " + help : help;
+        }
+        return juce::Label::getTooltip();
+    }
+
+private:
     void mouseWheelMove (const juce::MouseEvent&,
                          const juce::MouseWheelDetails&) override {}
+
+    juce::Slider& slider;
 };
 
 void layoutKnobRow (juce::Rectangle<int> area, std::initializer_list<ElectryKnob*> knobs,
@@ -405,7 +421,7 @@ juce::Font ElectryLookAndFeel::getComboBoxFont (juce::ComboBox&)
 
 juce::Label* ElectryLookAndFeel::createSliderTextBox (juce::Slider& slider)
 {
-    auto* label = new ElectrySliderValueLabel();
+    auto* label = new ElectrySliderValueLabel (slider);
     label->setJustificationType (juce::Justification::centred);
     label->setKeyboardType (juce::TextInputTarget::decimalKeyboard);
     label->setFont (juce::FontOptions (10.5f));
@@ -414,14 +430,6 @@ juce::Label* ElectryLookAndFeel::createSliderTextBox (juce::Slider& slider)
     label->setColour (juce::Label::textColourId, slider.findColour (juce::Slider::textBoxTextColourId));
     label->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
     label->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
-    label->onTextChange = [label, &slider]
-    {
-        if (const auto help = slider.getTooltip(); help.isNotEmpty())
-        {
-            const auto name = slider.getTitle().isNotEmpty() ? slider.getTitle() : slider.getName();
-            label->setTooltip (name.isNotEmpty() ? name + ". " + help : help);
-        }
-    };
     return label;
 }
 

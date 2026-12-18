@@ -273,6 +273,7 @@ private:
     bool processMpeController (const juce::uint8* data, int numBytes) noexcept;
     void dispatchPitchWheel (int midiChannel, float bend) noexcept;
     void setActiveMidiNote (int midiChannel, int note, bool down) noexcept;
+    void clearChannelPressureIfReleased (int midiChannel) noexcept;
     void clearActiveMidiNotes() noexcept;
     void updatePerformerControls() noexcept;
     void publishDisplayState() noexcept;

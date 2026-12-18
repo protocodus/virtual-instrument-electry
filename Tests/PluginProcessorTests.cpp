@@ -709,7 +709,41 @@ void testPhase31ProcessorFixes()
         const auto tail = renderSeconds (*p, 0.08);
         expect (allFinite (tail) && p->getActiveVoiceCount() == 1 && rmsLevel (tail) > 0.005,
                 "MPE master bend RPN 0 or member pressure release failed");
+
+        // RPN 0 on member ch 16 under a 15-member lower zone must not misroute to upper master.
+        midi.addEvent (juce::MidiMessage::controllerEvent (16, 101, 0), 0);
+        midi.addEvent (juce::MidiMessage::controllerEvent (16, 100, 0), 0);
+        midi.addEvent (juce::MidiMessage::controllerEvent (16, 6, 12), 0);
+        midi.addEvent (juce::MidiMessage::noteOn (16, 67, (juce::uint8) 100), 1);
+        midi.addEvent (juce::MidiMessage::pitchWheel (16, 16383), 2);
+        renderBlock (*p, buf, midi, blockSize);
+        // RPN 6 = 0 deactivates lower zone and must release held member notes on ch 3 and ch 16.
+        for (const auto msg : juce::MPEMessages::setLowerZone (0))
+            midi.addEvent (msg.getMessage(), 0);
+        renderBlock (*p, buf, midi, blockSize);
+        expect (p->getActiveVoiceCount() == 0 && p->getActiveMidiNotesLo() == 0ull
+                    && p->getActiveMidiNotesHi() == 0ull,
+                "MPE zone deactivation did not release active member notes");
+
+        // CC 123 clears held notes/pressure; processBlockBypassed ignores pre-prepare calls & clears panic.
+        midi.addEvent (juce::MidiMessage::noteOn (1, 52, (juce::uint8) 100), 0);
+        midi.addEvent (juce::MidiMessage::channelPressureChange (1, 90), 1);
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, 123, 0), 2);
+        renderBlock (*p, buf, midi, blockSize);
+        p->requestPanic();
+        buf.setSize (2, blockSize, false, false, true);
+        p->processBlockBypassed (buf, midi);
+        p->triggerKeyswitch (60, true);
+        midi.clear();
+        renderBlock (*p, buf, midi, blockSize);
+        expect (p->getActiveVoiceCount() == 1,
+                "processBlockBypassed left stale panicRequested that dropped freshly queued UI note");
         p->releaseResources();
+
+        auto unprepped = std::make_unique<ElectryAudioProcessor>();
+        juce::AudioBuffer<float> unpreppedBuf (2, blockSize);
+        juce::MidiBuffer emptyMidi;
+        unprepped->processBlockBypassed (unpreppedBuf, emptyMidi);
     }
 }
 } // namespace
