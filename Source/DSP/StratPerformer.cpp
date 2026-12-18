@@ -2921,6 +2921,19 @@ void StratPerformer::runEvent(const Event& e) noexcept
         effectiveForce *= (e.harmonicPartial <= 2 ? 1.40 : 1.55);
     else if (deadOrDamp && !e.fingerStroke)
         effectiveForce *= 1.45;
+    const double brace = wheel * wheel;
+    const bool woundString = StratString::construction(s).wound;
+    const double seated = !e.fingerStroke && woundString
+        && !naturalHarmonic && !deadOrDamp && !pinched ? brace : 0.0;
+    const double chugDrive = clamp((math::Abs(effectiveForce) / ordinaryForce - 0.70) / 0.75, 0.0, 1.0);
+    const double uFirm = clamp((wheel - 0.70) / 0.30, 0.0, 1.0);
+    const double firmChug = uFirm * uFirm * (3.0 - 2.0 * uFirm);
+    const double heavyDrive = clamp((math::Abs(effectiveForce) / ordinaryForce - 1.05) / 0.70, 0.0, 1.0);
+    // Braced downward wrist weight transfers extra pick force into firm
+    // wound-string chugs above an ordinary stroke while leaving soft/medium
+    // notes unboosted.
+    if (seated > 0.0 && firmChug > 0.0 && heavyDrive > 0.0)
+        effectiveForce *= 1.0 + 0.30 * firmChug * heavyDrive;
     const double force = math::Abs(effectiveForce);
     // An upstroke catches the string from the treble side at a slightly steeper
     // wrist angle, striking 2.5 mm nearer the bridge with a slightly crisper
@@ -2975,22 +2988,17 @@ void StratPerformer::runEvent(const Event& e) noexcept
         if (st.fretted && e.touchResistance == 0.0 && !damping)
             pressForAttack(s, force);
     }
-    // Braced picking under palm mute: anchoring the wrist on the bridge keeps
-    // firm wound-string chug strokes stiff and crisp (fast plectrum slip with
-    // sharp wrap-ridge attack bite), while lighter strokes and plain strings
-    // keep a gentle release cushion. The wider impedance-matched palm damper
-    // absorbs upper partials cleanly after the initial attack.
-    const double brace = wheel * wheel;
-    const bool woundString = StratString::construction(s).wound;
-    const double seated = !e.fingerStroke && woundString
-        && !naturalHarmonic && !deadOrDamp && !pinched ? brace : 0.0;
-    const double chugDrive = clamp((force / ordinaryForce - 0.70) / 0.75, 0.0, 1.0);
+    // Braced picking under palm mute: keep firm wound-string chugs stiff and
+    // focused without turning the release into a detached click spike, while
+    // lighter strokes and plain strings keep a gentle release cushion. The
+    // wider impedance-matched palm damper absorbs upper partials cleanly after
+    // the initial attack.
     if (!e.fingerStroke && wheel > 0.0)
     {
         if (woundString)
         {
-            const double flex = (1.0 - 0.82 * current.pick) * (1.0 - 0.35 * chugDrive);
-            relSeconds += (0.018 + 0.22 * flex) * brace / guitar->fundamentalHz(s);
+            const double flex = (1.0 - 0.80 * current.pick) * (1.0 - 0.30 * chugDrive);
+            relSeconds += (0.028 + 0.20 * flex) * brace / guitar->fundamentalHz(s);
         }
         else
         {
@@ -3004,15 +3012,15 @@ void StratPerformer::runEvent(const Event& e) noexcept
     const double contactStiffness = e.fingerStroke
         ? 500.0
         : StratString::contactStiffness * (0.65 + 0.70 * current.pick)
-            * (1.0 + 0.40 * seated * chugDrive - 0.20 * seated * (1.0 - chugDrive))
+            * (1.0 + 0.10 * seated * chugDrive - 0.18 * seated * (1.0 - chugDrive))
             * (1.0 + 0.32 * e.edge);
     double wrapScrapeScale = e.fingerStroke
         ? 0.0
         : (0.25 + 1.45 * current.pick)
             * (woundString
-                ? (1.0 + 0.55 * seated * chugDrive - 0.30 * brace * (1.0 - chugDrive))
+                ? (1.0 - 0.14 * seated * (1.0 - 0.40 * chugDrive))
                 : (1.0 - 0.50 * brace * (1.0 - 0.5 * chugDrive)))
-            * (1.0 + (0.36 + 0.32 * brace) * e.edge);
+            * (1.0 + (0.36 + 0.20 * brace) * e.edge);
     double pickTransient = 0.0;
     double strokeSeed = 0.0;
     double pickJitter = 0.0;
@@ -3020,7 +3028,8 @@ void StratPerformer::runEvent(const Event& e) noexcept
     {
         const double gaugeShare = clamp(impedance(s) / 0.30, 0.35, 1.0);
         pickTransient = gaugeShare * (0.25 + 1.05 * current.pick) * clamp(force / ordinaryForce, 0.45, 1.35)
-            * (1.0 + 0.55 * seated * chugDrive - 0.25 * (brace - seated)) * (1.0 + 0.60 * brace * e.edge);
+            * (1.0 - 0.25 * (brace - seated))
+            * (1.0 + 0.35 * brace * e.edge);
         if (deadOrDamp)
         {
             wrapScrapeScale *= 1.45;

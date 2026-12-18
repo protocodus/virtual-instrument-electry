@@ -4929,25 +4929,39 @@ void testChugAttackAndLowEnd()
         return 10.0 * std::log10(pwr + 1e-30);
     };
 
-    // 1. Heavy dry E2 palm chug: low-end body dominates settled 1000-2200 Hz comb band.
+    // 1. Heavy dry E2 palm chug: low-end body dominates settled 1000-2200 Hz comb band,
+    //    natural peak-to-body crest (no detached click spike), and strong body retention vs open.
     {
-        auto p = makePerformer();
-        auto c = p->controls();
-        c.circuit.position = electry::StratCircuit::Position::bridge;
-        c.pickMetres = 0.056;
-        c.pick = 0.94;
-        c.oversampling = 2;
-        p->setControls(c);
-        p->modWheel(0.95);
-        p->noteOn(0, 31, 100);
-        p->noteOff(0, 31);
-        p->noteOn(0, 40, 118);
-        const auto dry = render(*p, 0.12, 64);
+        auto renderDryE2 = [](double wheel) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.circuit.position = electry::StratCircuit::Position::bridge;
+            c.pickMetres = 0.056;
+            c.pick = 0.94;
+            c.oversampling = 2;
+            p->setControls(c);
+            p->modWheel(wheel);
+            p->noteOn(0, 31, 100);
+            p->noteOff(0, 31);
+            p->noteOn(0, 40, 118);
+            return render(*p, 0.12, 64);
+        };
+        const auto dry = renderDryE2(0.95);
+        const auto dryOpen = renderDryE2(0.0);
         const double lo = bandDb(dry, 0.015, 0.080, 60, 240);
         const double mid = bandDb(dry, 0.015, 0.080, 1000, 2200);
-        std::printf("Dry E2 chug (15-95ms): 60-240=%.1f dB, 1-2.2k=%.1f dB (diff %.1f dB)\n",
-                    lo, mid, mid - lo);
+        double pkAtk = 0.0;
+        for (int i = 0; i < static_cast<int>(0.015 * rate); ++i)
+            pkAtk = std::max(pkAtk, static_cast<double>(std::abs(dry[static_cast<size_t>(i)])));
+        const double rmsBody = std::sqrt(energy(dry, 0.015, 0.045) / (0.045 * rate) + 1e-30);
+        const double rmsOpenBody = std::sqrt(energy(dryOpen, 0.015, 0.045) / (0.045 * rate) + 1e-30);
+        const double pkToBodyDb = 20.0 * std::log10((pkAtk + 1e-30) / (rmsBody + 1e-30));
+        const double bodyDropDb = 20.0 * std::log10((rmsBody + 1e-30) / (rmsOpenBody + 1e-30));
+        std::printf("Dry E2 chug (15-95ms): 60-240=%.1f dB, 1-2.2k=%.1f dB (diff %.1f dB) | pk-body=%.1f dB, bodyVsOpen=%.1f dB\n",
+                    lo, mid, mid - lo, pkToBodyDb, bodyDropDb);
         check(mid - lo <= -15.0, "dry E2 palm chug suppresses 1-2.2 kHz comb buzz");
+        check(pkToBodyDb <= 21.5, "dry E2 palm chug avoids detached pick-click spike");
+        check(bodyDropDb >= -9.0, "dry E2 palm chug retains body energy to drive high-gain preamps");
     }
 
     // 2. Distorted CaliforniaLead + Modern412 E2 chug: crisp attack, deep low-end, clean body.
@@ -4980,12 +4994,14 @@ void testChugAttackAndLowEnd()
         const double fundLo = bandDb(ampOut, 0.015, 0.080, 60, 120);
         const double bodyLo = bandDb(ampOut, 0.015, 0.080, 60, 240);
         const double bodyMid = bandDb(ampOut, 0.015, 0.080, 1000, 2200);
+        const double bodyMidHigh = bandDb(ampOut, 0.015, 0.080, 450, 4500);
         const double bodyTot = bandDb(ampOut, 0.015, 0.080, 50, 8000);
-        std::printf("Amp E2 chug: atk2-6.5k=%+.1f dB | 60-120=%+.1f dB 1-2.2k-vs-lo=%+.1f dB\n",
-                    atkHi - atkTot, fundLo - bodyTot, bodyMid - bodyLo);
+        std::printf("Amp E2 chug: atk2-6.5k=%+.1f dB | 60-120=%+.1f dB 1-2.2k-vs-lo=%+.1f dB 450-4.5k=%+.1f dB\n",
+                    atkHi - atkTot, fundLo - bodyTot, bodyMid - bodyLo, bodyMidHigh - bodyTot);
         check(atkHi - atkTot > -12.0, "distorted E2 chug attack carries clear 2-6.5 kHz plectrum snap");
-        check(fundLo - bodyTot >= -19.0, "distorted E2 chug preserves 60-120 Hz low-end weight");
+        check(fundLo - bodyTot >= -15.5, "distorted E2 chug preserves 60-120 Hz low-end weight");
         check(bodyMid - bodyLo <= -14.0, "distorted E2 chug keeps 1-2.2 kHz body clean below low end");
+        check(bodyMidHigh - bodyTot >= -18.5, "distorted E2 chug preserves saturated mid/high grind");
     }
 
     // 3. Monotonic pick-position clearance under palm mute + preserved open-wheel stroke.

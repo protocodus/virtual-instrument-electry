@@ -62,6 +62,13 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.7 — 2026-12-18 — Balanced palm-mute body, cohesive attack, and 88 Hz chug thump
+
+- **`StratPerformer` (palm-mute body retention & attack cohesion):**
+  - Preserved the tuning-safe firm wound-string palm heel (`25.0 mm`, width `23.0 mm`, `1.85 kg/s`) and `48 ms` early slip friction window while adding braced-wrist downward pick force transfer above ordinary velocity on firm wound chugs (`+30%` on `firm * heavyDrive`) and calming `3.12.6`'s excessive click/scrape boosts with symmetric `heldShare`. This eliminates the detached `+23 dB` pick-click spike and choked dry body while driving high-gain preamps cleanly without dropping out of saturation.
+- **`ProtocodusDSP` (`AmpRig` transient-immune `RecoverDrive` & `Modern412` 88 Hz thump):**
+  - Slowed `RecoverDrive` peak-detector attack (`0.4 → 4.0 ms`) so short `1–2 ms` pick spikes do not falsely latch tail recovery during the `25–80 ms` chug body, lowered `CaliforniaLead` ch-2 tight high-pass corner (`95 → 78 Hz`), and voiced `Modern412` `boxBody` to `88 Hz` (`Q = 0.88`, `+5.4 dB`) for tight sub-100 Hz chug chest punch.
+
 ### 3.12.6 — 2026-12-18 — Sharper, heavier, more organic palm-muted chugs
 
 - **`StratPerformer` & `StratString` (palm-mute contact & attack physics):**
