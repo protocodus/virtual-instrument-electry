@@ -4912,6 +4912,179 @@ void testDoubleLateGuitar()
     check(late < 1.0e-3, "Double: a very short note lets go of both guitars");
 }
 
+void testPhase23PerformerFixes()
+{
+    // 1. Oldest-order duplicate noteOff releases the earlier note first.
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 64, 90, 5); // older on high E
+        render(*p, 0.02);
+        p->noteOn(0, 64, 90, 4); // newer on B fret 5
+        render(*p, 0.02);
+        p->noteOff(0, 64);
+        render(*p, 0.01);
+        check(p->stringNote(5) == -1 && p->stringNote(4) == 64,
+              "duplicate noteOff releases oldest active string first");
+    }
+
+    // 2. MPE member-channel pitch bend bypasses fingerBendWheel slew.
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.fingerBendWheel = true;
+        p->setControls(c);
+        p->noteOn(2, 67, 100);
+        render(*p, 0.02);
+        p->pitchBend(2, 0.5); // saturates MPE member bend clamp (4 semitones)
+        render(*p, 0.002);    // < 14 ms wheel smoothing
+        int bendStr = -1;
+        for (int s = 0; s < electry::StratEngine::stringCount; ++s)
+            if (p->stringNote(s) == 67)
+                bendStr = s;
+        check(bendStr >= 0 && p->engine().bridge().bendRatio(bendStr) > 1.25,
+              "MPE member-channel bend bypasses fingerWheel slew immediately");
+    }
+
+    // 3. Double-stop bend containing 86..87 places both strings instead of dropping top note.
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 30, 100); // Bend (+2)
+        render(*p, 0.002);
+        p->noteOn(0, 79, 95);
+        p->noteOn(0, 87, 95);
+        render(*p, 0.02);
+        check(p->stringNote(4) == 79 && p->stringNote(5) == 87 && p->stringFret(5) == 21,
+              "double-stop with note 87 in Bend places both strings properly");
+
+        p->reset();
+        p->noteOn(0, 38, 100); // Half bend (+1)
+        render(*p, 0.002);
+        p->noteOn(0, 76, 95);
+        p->noteOn(0, 86, 95);
+        render(*p, 0.02);
+        check(p->stringNote(4) == 76 && p->stringNote(5) == 86 && p->stringFret(5) == 21,
+              "double-stop with note 86 in Half bend places both strings properly");
+    }
+
+    // 4. Turning lookahead off flushes distinct timestamps without merging or cancelling strokes,
+    //    and 0-length delayed notes do not leave prepared fingers stuck.
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = true;
+        p->setControls(c);
+        p->noteOn(0, 52, 95);
+        render(*p, 0.015);
+        p->noteOff(0, 52);
+        render(*p, 0.005);
+        p->noteOn(0, 57, 95);
+        c.lookahead = false;
+        p->setControls(c);
+        render(*p, 0.01);
+        int note57Str = -1;
+        for (int s = 0; s < electry::StratEngine::stringCount; ++s)
+            if (p->stringNote(s) == 57)
+                note57Str = s;
+        check(p->stringNote(2) != 52 && note57Str >= 0,
+              "turning lookahead off flushes queued timestamps sequentially");
+
+        // 0-length delayed note under lookahead leaves string free/open.
+        auto p0 = makePerformer();
+        p0->setControls(c);
+        c.lookahead = true;
+        p0->setControls(c);
+        p0->noteOn(0, 62, 100);
+        p0->noteOff(0, 62);
+        render(*p0, 0.08);
+        bool anyHeld = false;
+        for (int s = 0; s < electry::StratEngine::stringCount; ++s)
+            anyHeld = anyHeld || p0->stringNote(s) >= 0;
+        check(!anyHeld, "0-length delayed note under lookahead leaves no hung note or finger");
+    }
+
+    // 5. Queued MidiKind::pedal release in lookahead prepareNotes lets finger release & prepare next note.
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = true;
+        p->setControls(c);
+        p->sustain(true);
+        p->noteOn(0, 52, 95, 2);
+        render(*p, 0.06);
+        p->noteOff(0, 52);
+        p->sustain(false); // queued in delayed before next note
+        p->noteOn(0, 55, 95, 2);
+        const auto y = render(*p, 0.12);
+        check(p->stringNote(2) == 55 && energy(y, 0.06, 0.05) > 0.0,
+              "queued sustain-off in lookahead allows next note on same string cleanly");
+    }
+
+    // 6. Oversampling switch preserves slot-1 touch/damp damper; pre-prepare masterTune syncs Double.
+    {
+        auto p = std::make_unique<StratPerformer>();
+        p->setMasterTune(50.0);
+        p->prepare(rate);
+        auto c = p->controls();
+        c.doubleMode = true;
+        p->setControls(c);
+        p->noteOn(0, 40, 90, 0);
+        render(*p, 0.02);
+        const double expectedHz = tunedHz(0) * std::pow(2.0, 50.0 / 1200.0);
+        check(std::abs(p->engine().fundamentalHz(0) - expectedHz) < 0.5,
+              "pre-prepare setMasterTune persists into prepare");
+
+        auto damped = makePerformer();
+        auto undamped = makePerformer();
+        damped->noteOn(0, 34, 100); // Damp all strings
+        render(*damped, 0.01);
+        auto cd = damped->controls();
+        cd.oversampling = 2;
+        damped->setControls(cd);
+        auto cu = undamped->controls();
+        cu.oversampling = 2;
+        undamped->setControls(cu);
+        damped->noteOn(0, 40, 100, 0);
+        undamped->noteOn(0, 40, 100, 0);
+        const auto yD = render(*damped, 0.15);
+        const auto yU = render(*undamped, 0.15);
+        check(energy(yD, 0.04, 0.10) < 0.02 * energy(yU, 0.04, 0.10),
+              "oversampling switch preserves active slot-1 damping");
+    }
+
+    // 7. micInvert snap on wake produces opposite polarity without zero-crossing dip.
+    {
+        auto pJack = makePerformer();
+        auto pNormal = makePerformer();
+        auto pInv = makePerformer();
+        auto cn = pNormal->controls();
+        cn.micLevel = 1.0;
+        pNormal->setControls(cn);
+        auto ci = pInv->controls();
+        ci.micLevel = 0.0;
+        ci.micInvert = true;
+        pInv->setControls(ci);
+        render(*pInv, 0.02); // stay idle with micInvert true
+        ci.micLevel = 1.0;
+        pInv->setControls(ci);
+        pJack->noteOn(0, 40, 100, 0);
+        pNormal->noteOn(0, 40, 100, 0);
+        pInv->noteOn(0, 40, 100, 0);
+        const auto yJ = render(*pJack, 0.04);
+        const auto yN = render(*pNormal, 0.04);
+        const auto yI = render(*pInv, 0.04);
+        double dot = 0.0, normSq = 0.0;
+        for (size_t i = 0; i < yN.size(); ++i)
+        {
+            const double mn = static_cast<double>(yN[i]) - yJ[i];
+            const double mi = static_cast<double>(yI[i]) - yJ[i];
+            dot += mn * mi;
+            normSq += mn * mn;
+        }
+        check(normSq > 0.0 && dot < -0.95 * normSq,
+              "micInvert snapped on wake inverts mic output immediately without flip fade");
+    }
+}
+
 int main()
 {
     testFingerWheel();
@@ -4996,6 +5169,7 @@ int main()
     testStringMicFollowsAmpDelay();
     testDoubleLateGuitar();
     testVibratoResetDoubleToggleAndSilenceReentry();
+    testPhase23PerformerFixes();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

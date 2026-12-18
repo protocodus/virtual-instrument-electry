@@ -369,6 +369,7 @@ private:
     std::uint32_t playerHand = 0xA511E9B3u;
     // The palm as the Palm mute key, the mod wheel and this stroke's
     // pressure off the Palm control (palmOffset) put it.
+    void updateTimingScale() noexcept;
     double timingDurationScale() const noexcept;
     double slideTimingScale() const noexcept;
     double bendTimingScale() const noexcept;
@@ -376,6 +377,9 @@ private:
     double vibratoDelayScaledSeconds() const noexcept;
     double effectiveStrumSeconds(double baseSeconds, double velocity) const noexcept;
     void applyPalm() noexcept;
+    void setTouchDamper(int s, double metres, double resistance,
+                        double width = 0.0, double rampSeconds = 0.0) noexcept;
+    bool controlUpdateIdle() const noexcept;
     void controlUpdate() noexcept;
     // micOut, where given, takes the microphone over the strings, pascals.
     void renderRawJack(float* jackOut, int samples, bool includeRigFloor, float* micOut,
@@ -429,13 +433,30 @@ private:
         return current.fingerBendWheel || !guitar->allowsPullUp(current.circuit.guitar);
     }
     double sampleRate = 48000.0;
+    double wheelAlpha = 0.35;
+    double cachedTimingScale = 1.0;
+    double masterTuneCents = 0.0;
+    double cachedOutputDecibels = -9999.0;
     double outputGain = 1.0;
     double outputGainCurrent = 1.0;
     double outputGainAlpha = 1.0;
     StratAmp amp;
     protocodus::OutputStage<2> limiter;
     std::array<protocodus::dsp::control::SourceSwitch, 2> takeSwitch;
+    int switchFadeSamples = 0;
     void finishFrame(std::array<float, 2>& frame) noexcept;
+    struct TouchDamper
+    {
+        double metres = 0.0;
+        double resistance = 0.0;
+        double width = 0.0;
+    };
+    std::array<TouchDamper, StratEngine::stringCount> touchDamper {};
+    bool palmDamperActive = true;
+    double cachedPalmEngage = -1.0, cachedPalmFirm = -1.0, cachedPalmPressure = -1.0;
+    std::array<double, StratEngine::stringCount> palmRestCache {};
+    std::array<double, StratEngine::stringCount> palmPlainLogRatio {};
+    double rigHumSin = 0.0, rigHumCos = 1.0, rigHumStepSin = 0.0, rigHumStepCos = 1.0;
     Articulation latched = Articulation::sustain;
     Stroke strokes = Stroke::alternate;
     bool damping = false;
@@ -503,7 +524,7 @@ private:
     std::array<Pending, maxPending> pending {};
     int pendingCount = 0;
 
-    static constexpr int maxEvents = 64;
+    static constexpr int maxEvents = 128;
     std::array<Event, maxEvents> events {};
     int eventCount = 0;
 
