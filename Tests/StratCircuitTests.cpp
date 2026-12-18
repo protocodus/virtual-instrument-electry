@@ -866,6 +866,46 @@ void testContractiveBalanceAndLiveSweeps()
     }
 }
 
+void testPrePrepareAndTeleNoOp()
+{
+    StratCircuit cold;
+    StratCircuit::Controls ctrl;
+    ctrl.guitar = StratCircuit::Guitar::tele;
+    ctrl.position = Position::bridgeNeck;
+    cold.setControls(ctrl);
+    cold.prepare(48000.0);
+    const double y = cold.process(0.1, 0.0, -0.05);
+    check(std::isfinite(y), "pre-prepare setControls + prepare produces finite output");
+
+    StratCircuit a, b;
+    a.prepare(48000.0);
+    b.prepare(48000.0);
+    StratCircuit::Controls c1;
+    c1.guitar = StratCircuit::Guitar::tele;
+    c1.position = Position::bridge;
+    c1.toneMiddle = 0.9;
+    StratCircuit::Controls c2 = c1;
+    c2.toneMiddle = 0.1; // inactive on Telecaster
+    a.setControls(c1);
+    b.setControls(c1);
+    for (int i = 0; i < 16; ++i)
+    {
+        (void) a.process(0.05, 0.0, 0.1);
+        (void) b.process(0.05, 0.0, 0.1);
+    }
+    b.setControls(c2);
+    check(StratCircuit::sameEffectiveControls(c1, c2),
+          "Telecaster inactive toneMiddle difference preserves sameEffectiveControls");
+    bool same = true;
+    for (int i = 0; i < 64; ++i)
+    {
+        const double ya = a.process(0.03 * (i == 0 ? 1.0 : 0.0), 0.0, 0.02);
+        const double yb = b.process(0.03 * (i == 0 ? 1.0 : 0.0), 0.0, 0.02);
+        same = same && std::abs(ya - yb) < 1e-12;
+    }
+    check(same, "Telecaster toneMiddle change leaves signal path unchanged");
+}
+
 } // namespace
 
 int main()
@@ -881,6 +921,7 @@ int main()
     testSwitchMapping();
     testTeleVoicing();
     testContractiveBalanceAndLiveSweeps();
+    testPrePrepareAndTeleNoOp();
     if (failures == 0)
         std::printf("StratCircuit: all checks passed\n");
     return failures == 0 ? 0 : 1;

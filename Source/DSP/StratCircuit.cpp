@@ -88,7 +88,39 @@ Network::Configuration buildConfig(const StratCircuit::Controls& controls) noexc
     return config;
 }
 
+StratCircuit::Controls normalizeEffectiveControls(const StratCircuit::Controls& c) noexcept
+{
+    StratCircuit::Controls out = c;
+    if (out.guitar == StratCircuit::Guitar::tele)
+    {
+        using P = StratCircuit::Position;
+        switch (out.position)
+        {
+            case P::bridge:
+            case P::bridgeMiddle:
+                out.position = P::bridge;
+                break;
+            case P::middle:
+            case P::bridgeNeck:
+                out.position = P::bridgeNeck;
+                break;
+            case P::middleNeck:
+            case P::neck:
+            default:
+                out.position = P::neck;
+                break;
+        }
+        out.toneMiddle = 1.0;
+    }
+    return out;
+}
+
 } // namespace
+
+bool StratCircuit::sameEffectiveControls(const Controls& a, const Controls& b) noexcept
+{
+    return normalizeEffectiveControls(a) == normalizeEffectiveControls(b);
+}
 
 double StratCircuit::audioTaper(double rotation) noexcept
 {
@@ -98,6 +130,7 @@ double StratCircuit::audioTaper(double rotation) noexcept
 void StratCircuit::prepare(double rate) noexcept
 {
     sampleRate = sanitizeSampleRate(rate);
+    prepared = true;
     network.SetContractiveBalanced(true);
     network.Prepare(sampleRate, buildConfig(current));
 }
@@ -110,8 +143,10 @@ void StratCircuit::setControls(const Controls& controls) noexcept
     sanitized.toneMiddle = sanitizeClamped(controls.toneMiddle, 0.0, 1.0, 1.0);
     if (sanitized == current)
         return;
+    const bool effectiveChanged = !sameEffectiveControls(sanitized, current);
     current = sanitized;
-    updateCoefficients();
+    if (prepared && effectiveChanged)
+        updateCoefficients();
 }
 
 void StratCircuit::reset() noexcept

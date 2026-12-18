@@ -96,7 +96,7 @@ public:
     // A change of guitar fades the jack from the former guitar's coils and
     // circuit to the new one's over 4 ms, both reading the same strings.
     void setControls(const StratCircuit::Controls& controls) noexcept;
-    const StratCircuit::Controls& controls() const noexcept { return live.circuit.controls(); }
+    const StratCircuit::Controls& controls() const noexcept { return live().circuit.controls(); }
 
     // A fret change without glide stops the string there at once, so a pluck
     // in the same sample sounds the new note. A glide, the arm and finger
@@ -204,9 +204,13 @@ private:
         StratCircuit::Guitar guitar() const noexcept { return circuit.controls().guitar; }
         bool hasMiddle() const noexcept { return guitar() != StratCircuit::Guitar::tele; }
         // The coils' EMF through their filter and circuit: the jack's voltage
-        // at the same instant.
-        double jack(const float (&emf)[coilCount]) noexcept;
+        // at the same instant. Optionally writes post-coil voltages to `recordedEmf`.
+        double jack(const float (&emf)[coilCount], float* recordedEmf = nullptr) noexcept;
     };
+    Coils& live() noexcept { return coilBank[static_cast<size_t>(liveSlot)]; }
+    const Coils& live() const noexcept { return coilBank[static_cast<size_t>(liveSlot)]; }
+    Coils& former() noexcept { return coilBank[static_cast<size_t>(liveSlot ^ 1)]; }
+    const Coils& former() const noexcept { return coilBank[static_cast<size_t>(liveSlot ^ 1)]; }
     bool guitarFading() const noexcept { return !guitarFade.Settled(); }
     void placePickups(Coils& coils) noexcept;
     // The string's place over each coil at its fret and bend.
@@ -219,7 +223,8 @@ private:
     // the guitar fades, the former's.
     void stepStrings(float (&emf)[coilCount], float (&formerEmf)[coilCount]) noexcept;
     // The jack's voltage at the same instant.
-    double stepCircuit(const float (&emf)[coilCount], const float (&formerEmf)[coilCount]) noexcept;
+    double stepCircuit(const float (&emf)[coilCount], const float (&formerEmf)[coilCount],
+                       float* recordedEmf = nullptr) noexcept;
 
     std::array<StratString, stringCount> strings {};
     double masterTune = 1.0;
@@ -227,6 +232,7 @@ private:
     TeleBridge teleBridge = TeleBridge::diveOnly;
     StratBody body;
     std::array<Pending, stringCount> pending {};
+    std::array<bool, stringCount> geometryDirty {};
     std::array<int, stringCount> quietSamples {};
     std::array<int, stringCount> quietLimit {};
     std::array<bool, stringCount> resting {};
@@ -237,11 +243,15 @@ private:
     double hostSampleRate = 48000.0;
     double stringRate = 48000.0; // the strings', coils' and circuit's rate
     StratBridge tremolo;
+    bool prepared = false;
+    bool anyPending = false;
     bool bridgeMoved = false;
+    bool bodyAtRest = true;
     // The guitar playing, and the one it is changing from: the jack's weight
     // of the live guitar rises from 0 to 1 over guitarFadeSeconds.
     static constexpr double guitarFadeSeconds = 0.004;
-    Coils live, former;
+    std::array<Coils, 2> coilBank {};
+    int liveSlot = 0;
     protocodus::dsp::control::QuinticGlide guitarFade;
     bool jackSounded = false; // since the last reset
     int phase = 0;

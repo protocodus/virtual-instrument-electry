@@ -19,37 +19,30 @@ constexpr double youngsModulus = protocodus::dsp::filters::kSteelYoungsModulusPa
 constexpr double loadDiameter[count] = {0.0185 * inch, 0.01447 * inch, 0.01046 * inch,
                                         0.017 * inch,  0.013 * inch,   0.010 * inch};
 
-// The whole stretched run, tuner post to ball end: the 25.5 in speaking
-// length, about 55 mm from the saddle down through the block, and the
-// headstock run from the nut to a six-in-line post, about 50 mm for the low E
-// and 28 mm further for each string after it. Estimates from the layout.
-double runLength(int s) noexcept
-{
-    return StratString::scaleMetres + 0.055 + 0.050 + 0.028 * s;
-}
-
-// Plate geometry. The speaking strings cross the saddles about 11 mm above
-// the pivot edge. Fender's floating setting lifts the back of the plate
-// 1/8 in off the body; taking that edge 56 mm behind the pivot matches the
-// pull-up Sound On Sound reports for a 3/16 in float, a tone and a half on
-// the G ("Guitar Technology", soundonsound.com), at 3.3 semitones here.
-// Neither is measured on the '62; both are open to a better source.
 constexpr double saddleHeight = 0.011;
 constexpr double floatGap = inch / 8.0;
 constexpr double plateRear = 0.056;
 
 } // namespace
 
+// The whole stretched run, tuner post to ball end: the 25.5 in speaking
+// length, about 55 mm from the saddle down through the block, and the
+// headstock run from the nut to a six-in-line post, about 50 mm for the low E
+// and 28 mm further for each string after it. Estimates from the layout.
 double StratBridge::axialStiffness(int s) noexcept
 {
-    return protocodus::dsp::filters::AxialStiffness(loadDiameter[s], runLength(s), youngsModulus);
+    const int clamped = s < 0 ? 0 : (s >= count ? count - 1 : s);
+    return protocodus::dsp::filters::AxialStiffness(
+        loadDiameter[clamped], StratString::scaleMetres + 0.055 + 0.050 + 0.028 * clamped,
+        youngsModulus);
 }
 
 double StratBridge::restTension(int s) noexcept
 {
-    const auto& spec = StratString::construction(s);
+    const int clamped = s < 0 ? 0 : (s >= count ? count - 1 : s);
+    const auto& spec = StratString::construction(clamped);
     return protocodus::dsp::filters::RestTension(StratString::scaleMetres, spec.openHz,
-                                                 spec.kilogramsPerMetre);
+                                                spec.kilogramsPerMetre);
 }
 
 double StratBridge::saddleHeightMetres() noexcept { return saddleHeight; }
@@ -81,7 +74,7 @@ void StratBridge::setBend(int stringIndex, double pitchRatio) noexcept
     if (stringIndex < 0 || stringIndex >= count)
         return;
     bend[static_cast<size_t>(stringIndex)]
-        = isFinite(pitchRatio) && pitchRatio > 1.0 ? pitchRatio : 1.0;
+        = isFinite(pitchRatio) && pitchRatio > 1.0 ? (pitchRatio < 4.0 ? pitchRatio : 4.0) : 1.0;
     solveString(stringIndex);
 }
 
@@ -90,7 +83,7 @@ void StratBridge::setPress(int stringIndex, double metres) noexcept
     if (stringIndex < 0 || stringIndex >= count)
         return;
     press[static_cast<size_t>(stringIndex)]
-        = isFinite(metres) && metres > 0.0 ? metres : 0.0;
+        = isFinite(metres) && metres > 0.0 ? (metres < 0.05 ? metres : 0.05) : 0.0;
     solveString(stringIndex);
 }
 

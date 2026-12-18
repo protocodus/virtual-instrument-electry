@@ -9,6 +9,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 
 namespace
 {
@@ -326,6 +327,16 @@ void testPassive()
     check(given > 0.0 && least > -1e-9 * given, "the wood only takes energy from the strings");
     check(body.speed() < 1e-12f, "left alone the wood comes to rest");
 }
+
+void testBoundsAndNaNGuards()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    check(StratBody::shape(-1, 0.5, 0.0) == 0.0, "StratBody::shape rejects negative mode index");
+    check(StratBody::shape(StratBody::shapedCount, 0.5, 0.0) == 0.0,
+          "StratBody::shape rejects out-of-range mode index");
+    check(std::isfinite(StratBody::shape(0, nan, 0.0)) && std::isfinite(StratBody::shape(0, 0.5, nan)),
+          "StratBody::shape sanitizes NaN coordinates");
+}
 } // namespace
 
 int main()
@@ -336,6 +347,7 @@ int main()
     testTwoStrings();
     testPickupMounts();
     testPassive();
+    testBoundsAndNaNGuards();
     if (failures == 0)
         std::printf("StratBody: all checks passed\n");
     return failures == 0 ? 0 : 1;

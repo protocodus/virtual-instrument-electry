@@ -8,8 +8,10 @@
 #include "DSP/StratPerformer.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -554,6 +556,29 @@ void DcOffsetAndHeadroomCheck()
           "StratAmp handles setSettings/process/processDual before prepare safely");
 }
 
+void ColdPrepareAndContourCheck()
+{
+    electry::StratAmp amp;
+    check(amp.delaySamples() == 0, "unprepared StratAmp reports 0 delaySamples");
+    amp.prepare(48000.0);
+    electry::AmpSettings s;
+    s.on = true;
+    s.cabinetOn = true;
+    s.oversampling = 2;
+    s.controls.contour = 0.2f;
+    amp.setSettings(s);
+    std::vector<float> in(512, 0.0f), l(512, 0.0f), r(512, 0.0f);
+    for (size_t i = 0; i < in.size(); ++i)
+        in[i] = 0.2f * std::sin(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 48000.0f);
+    amp.process(in.data(), l.data(), r.data(), 512);
+    s.controls.contour = 0.9f;
+    check(!(amp.settings() == s),
+          "AmpSettings::operator== detects contour changes");
+    amp.setSettings(s);
+    check(std::abs(amp.settings().controls.contour - 0.9) < 1e-6,
+          "StratAmp updates contour when changed via setSettings");
+}
+
 } // namespace
 
 int main()
@@ -570,6 +595,7 @@ int main()
     IndependentAmpAndCabinet();
     AmpModelsMicsAndDelaySamples();
     DcOffsetAndHeadroomCheck();
+    ColdPrepareAndContourCheck();
     if (failures > 0)
     {
         std::printf("Electry.StratAmp: %d check(s) failed\n", failures);

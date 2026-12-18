@@ -60,7 +60,7 @@ public:
                      Sends sendL = {}, Sends sendR = {},
                      protocodus::dsp::rigs::AmpTaps taps = {}) noexcept;
     bool engaged() const noexcept { return prepared && stage && stage->Engaged(); }
-    int delaySamples() const noexcept { return stage ? stage->DelaySamples() : 0; }
+    int delaySamples() const noexcept { return (prepared && stage) ? stage->DelaySamples() : 0; }
     bool lowCpuAmpMode() const noexcept { return useLowCpuMode; }
 
     // The output's levels on Reason's meter (ElectryStratLevels, typical

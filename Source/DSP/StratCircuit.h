@@ -157,6 +157,8 @@ public:
     // carbon tracks approximate it in two or three linear segments.
     static double audioTaper(double rotation) noexcept;
 
+    static bool sameEffectiveControls(const Controls& a, const Controls& b) noexcept;
+
     void prepare(double sampleRate) noexcept;
     void setControls(const Controls& controls) noexcept;
     const Controls& controls() const noexcept { return current; }
@@ -183,6 +185,7 @@ private:
     void updateCoefficients() noexcept;
 
     double sampleRate = 48000.0;
+    bool prepared = false;
     Controls current;
     protocodus::dsp::circuits::SwitchBusPickupNetwork<inputCount, 2> network;
 };

@@ -271,8 +271,8 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
 {
     sampleRate = sanitizeSampleRate(rate);
     rampSamples = updateSamples < 1 ? 1 : updateSamples;
-    stringIdx = stringIndex;
-    spec = &construction(stringIndex);
+    stringIdx = math::Clamp(stringIndex, 0, stringCount - 1);
+    spec = &construction(stringIdx);
     // The two directions need not be held equally tightly at the
     // ends. A plain wire bends into a support over sqrt(EI/T), or
     // L sqrt(B)/pi. Keep the same fraction of that length as on the
@@ -339,6 +339,7 @@ void StratString::reset() noexcept
     // loss and dispersion hysteresis or its bend-dependent rail split.
     tunedTension = -1.0;
     designedLossShare = -1.0;
+    designedExcessScale = -1.0;
     designedStiffness = -1.0;
     fretTap = {};
     write = 0;
@@ -463,18 +464,20 @@ void StratString::designLoss(double share) noexcept
     // loss above it to its rate per second at the octave, as for friction
     // distributed along the wire. Rates add in inverse T60. This leaves
     // the filter passive and preserves the separately fitted wound strings.
+    double excessScale = 1.0;
     if (!spec->wound && fundamental > 2.0 * spec->openHz)
     {
         const double ratio = fundamental / spec->openHz;
-        const double scale = (2.0 - plainPerSecondShare)
+        excessScale = (2.0 - plainPerSecondShare)
             / (plainPerSecondShare + (1.0 - plainPerSecondShare) * ratio);
         const double base = 1.0 / spec->t60Fundamental;
-        const auto limitExcess = [base, scale](double t60) {
-            return 1.0 / (base + (1.0 / t60 - base) * scale);
+        const auto limitExcess = [base, excessScale](double t60) {
+            return 1.0 / (base + (1.0 / t60 - base) * excessScale);
         };
         targets.t60EighthHarmonic = limitExcess(spec->t60EighthHarmonic);
         targets.t60High = limitExcess(spec->t60High);
     }
+    designedExcessScale = excessScale;
     // The guitar fit reaches a ratio of 0.9994 on the low E at 192 kHz.
     // Clamp the ratio monotonically at 0.9999 to keep the pole inside
     // the unit circle without a discontinuity at unity.
@@ -499,8 +502,10 @@ double StratString::positionSamples(double metres) const noexcept
 
 void StratString::setIntonation(double openMetres, double saddleSetbackMetres) noexcept
 {
-    intonedOpen = openMetres;
-    saddleSetback = saddleSetbackMetres;
+    intonedOpen = sanitizeClamped(openMetres, 0.1, 2.0, scaleMetres);
+    const double maxBack = 0.05;
+    const double minBack = -(scaleMetres * 0.05);
+    saddleSetback = sanitizeClamped(saddleSetbackMetres, minBack, maxBack, 0.0);
     tunedTension = -1.0;
 }
 
@@ -593,7 +598,15 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     const double perSecond = spec->wound ? woundPerSecondShare : plainPerSecondShare;
     const double share = (perSecond * spec->openHz / fundamental + 1.0 - perSecond)
         * (fret > 0.0 ? fretFingerLoss : 1.0);
-    if (designedLossShare < 0.0 || math::Abs(share - designedLossShare) > 1e-3)
+    double targetExcessScale = 1.0;
+    if (!spec->wound && fundamental > 2.0 * spec->openHz)
+    {
+        const double ratio = fundamental / spec->openHz;
+        targetExcessScale = (2.0 - plainPerSecondShare)
+            / (plainPerSecondShare + (1.0 - plainPerSecondShare) * ratio);
+    }
+    if (designedLossShare < 0.0 || math::Abs(share - designedLossShare) > 1e-3
+        || math::Abs(targetExcessScale - designedExcessScale) > 1e-3)
         designLoss(share);
 
     // B grows as the speaking length squared shrinks and falls with tension.
@@ -635,6 +648,8 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
         = filters::WaveguideFret<dispersionSections, filters::WrapBypass::Hold>::PhaseDelay(
               w0, s0, c0, loss, allpassCoefficient)
         + neckDelay;
+    if (characteristicImpedance > 0.0)
+        stickDecay = math::Exp(-activeContactStiffness / (sampleRate * 2.0 * characteristicImpedance));
     baseLoopDelay = sampleRate / fundamental - filterDelay;
     double total = split.Bound(baseLoopDelay);
     damperDelay = 0.0;
@@ -707,7 +722,7 @@ void StratString::updateMicSpacing(double speakingMetres) noexcept
 
 double StratString::lastUsablePosition() const noexcept
 {
-    return split.LastTap();
+    return math::Max(1.0, split.LastTap());
 }
 
 void StratString::setTaps(const std::array<double, tapCount>& metresFromBridge) noexcept
@@ -863,7 +878,8 @@ void StratString::meetCrown(float fretMotion) noexcept
         {
             const double B = pOld - free;
             const double c = aq * pOld * pOld * pOld;
-            const double u = 0.5 * (B + math::Sqrt(B * B + 4.0 * c));
+            const double root = math::Sqrt(B * B + 4.0 * c);
+            const double u = B >= 0.0 ? 0.5 * (B + root) : (2.0 * c) / (root - B);
             pNew = pOld - u;
             slope = (k / 3.0) * pOld * pOld * pOld / u;
         }
@@ -1019,13 +1035,33 @@ void StratString::bakePickArrest() noexcept
     const float g = arrestGain;
     const int minL = -bridge.Length() - 4;
     const int maxL = math::Max(split.Left(), split.TargetLeft()) + 4;
-    const int maxR = static_cast<int>(math::Ceil(math::Max(split.Total(), split.TargetTotal()))) + 8;
+    const int minLeft = math::Min(split.Left(), split.TargetLeft());
+    const int maxTotal = static_cast<int>(math::Ceil(math::Max(split.Total(), split.TargetTotal())));
+    const int maxR = math::Max(0, maxTotal - minLeft) + 8;
+    const bool fullLeft = (maxL - minL + 1) >= railSize;
+    const bool fullRight = (maxR + 1) >= railSize;
     for (Plane* plane : {&poles, &top})
     {
-        for (int s = minL; s <= maxL; ++s)
-            plane->left[static_cast<size_t>((write + leftOffset + s) & railMask)] *= g;
-        for (int s = 0; s <= maxR; ++s)
-            plane->right[static_cast<size_t>((write - s) & railMask)] *= g;
+        if (fullLeft)
+        {
+            for (float& x : plane->left)
+                x *= g;
+        }
+        else
+        {
+            for (int s = minL; s <= maxL; ++s)
+                plane->left[static_cast<size_t>((write + leftOffset + s) & railMask)] *= g;
+        }
+        if (fullRight)
+        {
+            for (float& x : plane->right)
+                x *= g;
+        }
+        else
+        {
+            for (int s = 0; s <= maxR; ++s)
+                plane->right[static_cast<size_t>((write - s) & railMask)] *= g;
+        }
     }
     fretFilter.Scale(g);
     bridge.ScaleHistory(g);
@@ -1042,8 +1078,9 @@ bool StratString::validStroke(double force, double position, double seconds, dou
                               double held, double stiffness, double scrape) const noexcept
 {
     return isFinite(force) && isFinite(position) && isFinite(seconds)
-        && seconds * sampleRate <= std::numeric_limits<int>::max()
-        && isFinite(speed) && isFinite(held) && isFinite(stiffness) && isFinite(scrape);
+        && seconds >= 0.0 && seconds * sampleRate <= std::numeric_limits<int>::max()
+        && isFinite(speed) && isFinite(held) && isFinite(stiffness) && isFinite(scrape)
+        && math::Abs(force) <= 1000.0 && math::Abs(held) <= 10.0 && math::Abs(speed) <= 100.0;
 }
 
 void StratString::pluck(double forceNewtons, double metresFromBridge,
@@ -1062,9 +1099,11 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     if (arrestGain != 1.0f)
         bakePickArrest();
     activeContactStiffness = contactStiffnessNewtonsPerMetre > 0.0
-        ? contactStiffnessNewtonsPerMetre
+        ? math::Min(contactStiffnessNewtonsPerMetre, 1.0e8)
         : contactStiffness;
-    activeWrapScrape = wrapScrapeScale > 0.0 ? wrapScrapeScale : 0.0;
+    if (characteristicImpedance > 0.0)
+        stickDecay = math::Exp(-activeContactStiffness / (sampleRate * 2.0 * characteristicImpedance));
+    activeWrapScrape = wrapScrapeScale > 0.0 ? math::Min(wrapScrapeScale, 100.0) : 0.0;
     pickTransientDepth = sanitizeClamped(pickTransient, 0.0, 2.5, 0.0);
     const double jitter = sanitizeClamped(pickJitter, 0.0, 1.0, 0.0);
     pickHpX1 = 0.0f;
@@ -1152,7 +1191,7 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     pickArrestLength = pickArrestRemaining = 0;
     arrestGain = 1.0f;
     stickRemaining = 0;
-    pickMetres = metresFromBridge;
+    pickMetres = sanitizeClamped(metresFromBridge, 0.0, scaleMetres, 0.13);
     if (crown.position != 0)
     {
         const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
@@ -1194,6 +1233,8 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
 
 double StratString::restingDeflection(double forceNewtons, double atMetres) const noexcept
 {
+    if (!(samplesPerMetre > 0.0) || !isFinite(forceNewtons) || !isFinite(atMetres) || atMetres < 0.0)
+        return 0.0;
     // A taut string under a point force stands as two straight lines from
     // its ends, y(x) = F x (L - p) / (T L) on the bridge side of the force
     // at p and F p (L - x) / (T L) beyond it.
@@ -1202,6 +1243,42 @@ double StratString::restingDeflection(double forceNewtons, double atMetres) cons
     const double far = math::Min(math::Max(pickMetres, atMetres), speaking);
     const double tensionNow = characteristicImpedance / samplesPerMetre * sampleRate;
     return forceNewtons * near * (speaking - far) / (tensionNow * speaking);
+}
+
+void StratString::displacementAt(double metresFromBridge, double& polesDisplacement,
+                                 double& topDisplacement) const noexcept
+{
+    polesDisplacement = 0.0;
+    topDisplacement = 0.0;
+    if (!tuned || !(samplesPerMetre > 0.0) || !isFinite(metresFromBridge) || metresFromBridge <= 0.0)
+        return;
+    const int leftLen = split.Left();
+    if (leftLen <= 0)
+        return;
+    const double pos = math::Clamp(positionSamples(metresFromBridge), 0.0, static_cast<double>(leftLen));
+    const int whole = static_cast<int>(pos);
+    const double frac = pos - static_cast<double>(whole);
+    int r = (write - 1) & railMask;
+    int l = (write - 1 + leftOffset) & railMask;
+    double pSum = 0.0, tSum = 0.0;
+    for (int j = 0; j < whole; ++j)
+    {
+        pSum += static_cast<double>(poles.left[static_cast<size_t>(l)])
+              - static_cast<double>(poles.right[static_cast<size_t>(r)]);
+        tSum += static_cast<double>(top.left[static_cast<size_t>(l)])
+              - static_cast<double>(top.right[static_cast<size_t>(r)]);
+        r = (r - 1) & railMask;
+        l = (l + 1) & railMask;
+    }
+    if (frac > 0.0 && whole <= leftLen)
+    {
+        pSum += frac * (static_cast<double>(poles.left[static_cast<size_t>(l)])
+                      - static_cast<double>(poles.right[static_cast<size_t>(r)]));
+        tSum += frac * (static_cast<double>(top.left[static_cast<size_t>(l)])
+                      - static_cast<double>(top.right[static_cast<size_t>(r)]));
+    }
+    polesDisplacement = (static_cast<double>(arrestGain) * pSum) / sampleRate;
+    topDisplacement = (static_cast<double>(arrestGain) * tSum) / sampleRate;
 }
 
 void StratString::startRelease(double from, double to, double seconds) noexcept
@@ -1274,8 +1351,8 @@ void StratString::rub(double metresFromBridge, double speed, double newtons) noe
             fingerTap = Tap::Lagrange3(clamp(positionSamples(fingerMetres), 1.0, lastUsablePosition()));
         }
     }
-    rubTarget = static_cast<float>(math::Abs(speed));
-    rubNewtons = static_cast<float>(newtons);
+    rubTarget = static_cast<float>(math::Min(math::Abs(speed), 100.0));
+    rubNewtons = static_cast<float>(math::Clamp(newtons, -1000.0, 1000.0));
     rubRemaining = rampSamples;
     rubStep = (rubTarget - rubSpeed) / static_cast<float>(rampSamples);
     fingerActive = true;
@@ -1284,12 +1361,12 @@ void StratString::rub(double metresFromBridge, double speed, double newtons) noe
 void StratString::press(double depthMetres, double seconds, double landingScale) noexcept
 {
     if (!isFinite(depthMetres) || !isFinite(seconds) || !isFinite(landingScale)
-        || seconds * sampleRate > std::numeric_limits<int>::max())
+        || seconds < 0.0 || seconds * sampleRate > std::numeric_limits<int>::max())
         return;
-    pressDepth = depthMetres;
+    pressDepth = math::Clamp(depthMetres, -0.05, 0.05);
     // Up to twice the rigid stroke's speed the path still runs one way,
     // starting slower and landing faster: a finger driven into the fret.
-    pressLanding = math::Min(landingShare * landingScale, 2.0);
+    pressLanding = math::Min(math::Max(0.0, landingShare * landingScale), 2.0);
     pressPosition = 0;
     pressLength = seconds > 0.0 ? math::Max(1, static_cast<int>(math::Ceil(seconds * sampleRate))) : 1;
 }
@@ -1347,8 +1424,28 @@ ELECTRY_FORCE_INLINE void StratString::readPickupPair(const LoopTap& tap, float&
         // Share the indices across the two planes, including when a
         // four-point stencil straddles the end of the circular buffer.
         const auto sample = [&](const Tap& t) {
-            const int r = write - t.base;
-            const int l = write + leftOffset + t.base;
+            const int r = (write - t.base) & railMask;
+            const int l = (write + leftOffset + t.base) & railMask;
+            const Float2 w0 = Float2::Splat(t.weight[0]);
+            const Float2 w1 = Float2::Splat(t.weight[1]);
+            if (r >= 3 && l <= railMask - 3)
+            {
+                const float* const pr = poles.right.data() + r;
+                const float* const tr = top.right.data() + r;
+                const float* const pl = poles.left.data() + l;
+                const float* const tl = top.left.data() + l;
+                const auto right = [&](int i) { return Float2::Of(pr[-i], tr[-i]); };
+                const auto left = [&](int i) { return Float2::Of(pl[i], tl[i]); };
+                Float2 y = math::MulAdd(w1 * right(1), w0, right(0));
+                Float2 z = math::MulAdd(w1 * left(1), w0, left(0));
+                for (int i = 2; i < 4; ++i)
+                {
+                    const Float2 weight = Float2::Splat(t.weight[i]);
+                    y = math::MulAdd(y, weight, right(i));
+                    z = math::MulAdd(z, weight, left(i));
+                }
+                return y + z;
+            }
             const auto right = [&](int i) {
                 const size_t j = static_cast<size_t>((r - i) & railMask);
                 return Float2::Of(poles.right[j], top.right[j]);
@@ -1360,8 +1457,6 @@ ELECTRY_FORCE_INLINE void StratString::readPickupPair(const LoopTap& tap, float&
             // Match readRight/readLeft on arm64. Clang contracts the
             // first product into the rounded second one, then each
             // successive product into the running sum.
-            const Float2 w0 = Float2::Splat(t.weight[0]);
-            const Float2 w1 = Float2::Splat(t.weight[1]);
             Float2 y = math::MulAdd(w1 * right(1), w0, right(0));
             Float2 z = math::MulAdd(w1 * left(1), w0, left(0));
             for (int i = 2; i < 4; ++i)
@@ -1517,7 +1612,7 @@ float StratString::arrive() noexcept
         if (pickLossRemaining > 0.0)
         {
             const double extraLoss = pickLossPerSecond * pickLossRemaining / pickLossSeconds;
-            pickLossGain = static_cast<float>(1.0 - extraLoss / fundamental);
+            pickLossGain = static_cast<float>(clamp(1.0 - extraLoss / fundamental, 0.0, 1.0));
             pickLossRemaining -= controlPeriod / sampleRate;
         }
         else
@@ -1628,7 +1723,7 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         const double heldBack = forceHeld - blockCoefficient * blockedForce - stickBase;
         const double settled = twoZ * (stickSpeed - arriving) + heldBack;
         const double before = contact;
-        contact = settled + (contact - settled) * math::Exp(-g / twoZ);
+        contact = settled + (contact - settled) * stickDecay;
         const double minContact = -stickBase;
         if ((contact - minContact) * stickLimit < 0.0)
             contact = minContact; // the string is moving ahead of the pick
@@ -1726,8 +1821,12 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
         blockedForce = 0.0;
     if (scalarAbs(topBlockedForce) < 1e-9)
         topBlockedForce = 0.0;
-    const float v = static_cast<float>(blockedForce / (2.0 * characteristicImpedance));
-    const float topVelocity = static_cast<float>(topBlockedForce / (2.0 * characteristicImpedance));
+    const float v = blockedForce != 0.0
+        ? static_cast<float>(blockedForce / (2.0 * characteristicImpedance))
+        : 0.0f;
+    const float topVelocity = topBlockedForce != 0.0
+        ? static_cast<float>(topBlockedForce / (2.0 * characteristicImpedance))
+        : 0.0f;
     injected = {v, injected[0], injected[1]};
     // The stroke drives both planes as hard, the top in its own sense;
     // StratEngine weighs what the pickup hears of each.

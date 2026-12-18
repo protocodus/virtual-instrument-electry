@@ -22,65 +22,11 @@ bool sameControls(const rigs::AmpControls& a, const rigs::AmpControls& b) noexce
 {
     return a.channel == b.channel && a.gain == b.gain && a.bass == b.bass
         && a.middle == b.middle && a.treble == b.treble && a.presence == b.presence
-        && a.master == b.master;
-}
-} // namespace
-
-bool AmpSettings::operator==(const AmpSettings& o) const noexcept
-{
-    return on == o.on && cabinetOn == o.cabinetOn && amp == o.amp
-        && sameControls(controls, o.controls) && cabinet == o.cabinet
-        && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]) && room == o.room
-        && spring == o.spring && oversampling == o.oversampling && doubleMode == o.doubleMode
-        && ampBlend == o.ampBlend && cabBlend == o.cabBlend && ampDryInvert == o.ampDryInvert
-        && cabDryInvert == o.cabDryInvert && mixer == o.mixer && inputEq == o.inputEq && cabEq == o.cabEq;
+        && a.master == b.master && a.contour == b.contour;
 }
 
-StratAmp::StratAmp(bool allocateStage)
-    : stage(allocateStage ? std::make_unique<rigs::AmpStage>() : nullptr)
+rigs::AmpStageSettings toStageSettings(const AmpSettings& s) noexcept
 {
-}
-
-void StratAmp::prepare(double hostRate, bool lowCpuMode)
-{
-    if (!stage)
-        stage = std::make_unique<rigs::AmpStage>();
-    useLowCpuMode = lowCpuMode;
-    const rigs::AmpStageConfig config {
-        kAmpVoltsPerJackVolt,
-        kJackVoltsPerPascal,
-        true,
-        kWarmSeconds,
-        kFadeSeconds,
-        kControlSmoothSeconds,
-        kDirectOutPerSpeakerVolt,
-        kDirectCabinetVoltsPerInput,
-        useLowCpuMode,
-        useLowCpuMode,
-        useLowCpuMode,
-        true,
-        true,
-        true,
-        true,
-        false
-    };
-    stage->Prepare(hostRate, config);
-    prepared = true;
-    setSettings(current);
-    reset();
-}
-
-void StratAmp::reset() noexcept
-{
-    if (stage)
-        stage->Reset();
-}
-
-void StratAmp::setSettings(const AmpSettings& s) noexcept
-{
-    current = s;
-    if (!stage)
-        return;
     rigs::AmpStageSettings next;
     next.mixer = s.mixer;
     next.inputEq = s.inputEq;
@@ -104,7 +50,85 @@ void StratAmp::setSettings(const AmpSettings& s) noexcept
     next.cabBlend = s.cabBlend;
     next.ampDryInvert = s.ampDryInvert;
     next.cabDryInvert = s.cabDryInvert;
-    stage->SetSettings(next);
+    return next;
+}
+} // namespace
+
+bool AmpSettings::operator==(const AmpSettings& o) const noexcept
+{
+    return on == o.on && cabinetOn == o.cabinetOn && amp == o.amp
+        && sameControls(controls, o.controls) && cabinet == o.cabinet
+        && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]) && room == o.room
+        && spring == o.spring && oversampling == o.oversampling && doubleMode == o.doubleMode
+        && ampBlend == o.ampBlend && cabBlend == o.cabBlend && ampDryInvert == o.ampDryInvert
+        && cabDryInvert == o.cabDryInvert && mixer == o.mixer && inputEq == o.inputEq && cabEq == o.cabEq;
+}
+
+StratAmp::StratAmp(bool allocateStage)
+    : stage(allocateStage ? std::make_unique<rigs::AmpStage>() : nullptr)
+{
+}
+
+void StratAmp::prepare(double hostRate, bool lowCpuMode)
+{
+    if (!stage)
+        stage = std::make_unique<rigs::AmpStage>();
+    useLowCpuMode = lowCpuMode;
+    rigs::AmpStageConfig config {};
+    config.ampVoltsPerInput = kAmpVoltsPerJackVolt;
+    config.outputVoltsPerPascal = kJackVoltsPerPascal;
+    config.useCabinetNormalization = true;
+    config.warmSeconds = kWarmSeconds;
+    config.fadeSeconds = kFadeSeconds;
+    config.controlSmoothSeconds = kControlSmoothSeconds;
+    config.directOutPerSpeakerVolt = kDirectOutPerSpeakerVolt;
+    config.directCabinetVoltsPerInput = kDirectCabinetVoltsPerInput;
+    config.fastPowerAmp = useLowCpuMode;
+    config.hybridPowerAmpRate = useLowCpuMode;
+    config.adaptiveLeadPreamp = useLowCpuMode;
+    config.useCaptureRoom = true;
+    config.useSpringReverb = true;
+    config.enableDualMono = true;
+    config.monoSingleMic = true;
+    config.buildBassAmps = false;
+    config.bassEq = false;
+    if (!prepared)
+        stage->SetSettings(toStageSettings(current));
+    stage->Prepare(hostRate, config);
+    prepared = true;
+    const rigs::AmpStageSettings& sanitized = stage->Settings();
+    current.mixer = sanitized.mixer;
+    current.inputEq = sanitized.inputEq;
+    current.cabEq = sanitized.cabEq;
+    current.on = sanitized.on;
+    current.cabinetOn = sanitized.cabinetOn;
+    current.amp = sanitized.amp;
+    current.controls = sanitized.controls;
+    current.cabinet = sanitized.cabinet;
+    current.mics = sanitized.mics;
+    current.room = sanitized.room;
+    current.spring = sanitized.spring;
+    current.oversampling = sanitized.oversampling;
+    current.doubleMode = sanitized.doubleMode;
+    current.ampBlend = sanitized.ampBlend;
+    current.cabBlend = sanitized.cabBlend;
+    reset();
+}
+
+void StratAmp::reset() noexcept
+{
+    if (stage)
+        stage->Reset();
+}
+
+void StratAmp::setSettings(const AmpSettings& s) noexcept
+{
+    if (prepared && s == current)
+        return;
+    current = s;
+    if (!stage)
+        return;
+    stage->SetSettings(toStageSettings(s));
     const rigs::AmpStageSettings& sanitized = stage->Settings();
     current.mixer = sanitized.mixer;
     current.inputEq = sanitized.inputEq;

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -1799,6 +1800,79 @@ void testPickTransientAndSeedSafety()
     }
 }
 
+void testPhase21Hardenings()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    // 1. bakePickArrest under a 384 kHz dive stays finite and decays.
+    {
+        auto s = makeString(384000.0, 0, 1.0);
+        s->setTuning(0.0, 0.25, false);
+        for (int n = 0; n < 4; ++n)
+        {
+            s->pluck(2.0, 0.13, 0.002);
+            const auto seg = run(*s, 384000.0, 0.015, 0);
+            bool ok = !seg.empty();
+            for (float v : seg)
+                ok = ok && std::isfinite(v) && std::abs(v) < 50.0f;
+            check(ok, "384 kHz dive repeated plucks and bakePickArrest stay finite and bounded");
+        }
+    }
+
+    // 2. designedExcessScale updates across open <-> fret-18 <-> open transitions.
+    {
+        auto cycled = makeString(48000.0, 5, 0.0);
+        cycled->setTuning(18.0, 1.0, false);
+        cycled->setTuning(0.0, 1.0, false);
+        cycled->setTuning(18.0, 1.0, false);
+        auto fresh = makeString(48000.0, 5, 18.0);
+        cycled->pluck(0.5, 0.13, 0.0002);
+        fresh->pluck(0.5, 0.13, 0.0002);
+        const auto a = run(*cycled, 48000.0, 0.1, 0);
+        const auto b = run(*fresh, 48000.0, 0.1, 0);
+        double maxDiff = 0.0;
+        for (size_t i = 0; i < a.size(); ++i)
+            maxDiff = std::max(maxDiff, static_cast<double>(std::abs(a[i] - b[i])));
+        check(maxDiff < 1e-6, "plain-string open<->fret-18 transitions match fresh fret-18 loss");
+    }
+
+    // 3. displacementAt reports finite non-zero waveform displacement while ringing, and zero on invalid input.
+    {
+        StratString cold;
+        double py = 1.0, ty = 1.0;
+        cold.displacementAt(0.1, py, ty);
+        check(py == 0.0 && ty == 0.0, "unprepared displacementAt returns zero");
+
+        auto s = makeString(48000.0, 2, 3.0);
+        s->pluck(1.2, 0.13, 0.0002);
+        (void) run(*s, 48000.0, 0.01, 0);
+        s->displacementAt(neckMetres, py, ty);
+        check(std::isfinite(py) && std::isfinite(ty) && std::abs(py) > 0.0,
+              "prepared ringing string produces finite non-zero displacementAt");
+        s->displacementAt(nan, py, ty);
+        check(py == 0.0 && ty == 0.0, "displacementAt rejects NaN position cleanly");
+    }
+
+    // 4. Out-of-range/NaN clamps do not corrupt string state.
+    {
+        StratString s;
+        s.prepare(nan, 99);
+        s.setIntonation(nan, inf);
+        s.setRestPitch(nan);
+        s.setRestPitch(-2.0);
+        s.setTuning(nan, inf, false);
+        s.pluck(nan, 0.13, 0.0002);
+        s.rub(nan, 1.0, 1.0);
+        s.press(nan, 0.01, nan);
+        const auto seg = run(s, 44100.0, 0.005, 0);
+        bool ok = !seg.empty();
+        for (float v : seg)
+            ok = ok && std::isfinite(v);
+        check(ok, "out-of-range index and NaN control setters stay finite");
+    }
+}
+
 } // namespace
 
 int main()
@@ -1844,6 +1918,7 @@ int main()
     testFrettedReleaseNoClick();
     testPickContactArrestAndMonotonicStick();
     testPickTransientAndSeedSafety();
+    testPhase21Hardenings();
     if (failures == 0)
         std::printf("StratString: all checks passed\n");
     return failures == 0 ? 0 : 1;

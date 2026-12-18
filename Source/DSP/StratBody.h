@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DspCompatibility.h"
 #include "ProtocodusDSP/Modal/FretboardAdmittance.h"
 
 #include <array>
@@ -130,16 +131,18 @@ public:
     // force there at its peak. The broad mode has no shape: 0.
     static double shape(int mode, double along, double across) noexcept
     {
-        if (mode >= shapedCount)
+        if (mode < 0 || mode >= shapedCount)
             return 0.0;
         const Table& table = tables[static_cast<size_t>(mode)];
-        const double at = (along < 0.0 ? 0.0 : (along > 1.0 ? 1.0 : along)) * (tablePoints - 1);
+        const double safeAlong = sanitizeClamped(along, 0.0, 1.0, 0.0);
+        const double safeAcross = isFinite(across) ? across : 0.0;
+        const double at = safeAlong * (tablePoints - 1);
         const int i = at >= tablePoints - 1 ? tablePoints - 2 : static_cast<int>(at);
         const double t = at - i;
         const size_t k = static_cast<size_t>(i);
         const double bending = table.bending[k] + t * (table.bending[k + 1] - table.bending[k]);
         const double twist = table.twist[k] + t * (table.twist[k + 1] - table.twist[k]);
-        return table.scale * (bending + table.twistSign * twist * across);
+        return table.scale * (bending + table.twistSign * twist * safeAcross);
     }
 
     // A string's end on the wood: the shape of every mode under it.
@@ -170,7 +173,8 @@ public:
 
     void prepare(double sampleRate) noexcept
     {
-        admittance.Prepare(sampleRate, modes);
+        const std::array<Mode, shapedCount> shapedModes {{modes[0], modes[1], modes[2]}};
+        admittance.Prepare(sampleRate, shapedModes);
     }
 
     void reset() noexcept
@@ -190,7 +194,8 @@ public:
 
     void arrive(const Port& at, float impedance, float arriving) noexcept
     {
-        admittance.Arrive(at, impedance, arriving);
+        const AdmittancePort shaped {at[0], at[1], at[2]};
+        admittance.Arrive(shaped, impedance, arriving);
     }
 
     void move() noexcept
@@ -200,23 +205,26 @@ public:
 
     float velocityAt(const Port& at) const noexcept
     {
-        return admittance.VelocityAt(at);
+        const AdmittancePort shaped {at[0], at[1], at[2]};
+        return admittance.VelocityAt(shaped);
     }
 
     // Each mode's velocity after move(): times shape(), the wood's own at
     // any point.
     float modeVelocity(int mode) const noexcept
     {
-        return admittance.ModeVelocity(static_cast<std::size_t>(mode));
+        if (mode < 0 || mode >= shapedCount)
+            return 0.0f;
+        return static_cast<float>(admittance.ModeVelocity(static_cast<std::size_t>(mode)));
     }
 
     // No fret moves faster than this, m/s.
     float speed() const noexcept
     {
         float sum = 0.0f;
-        for (std::size_t k = 0; k < modeCount; ++k)
+        for (std::size_t k = 0; k < shapedCount; ++k)
         {
-            const float v = admittance.ModeVelocity(k);
+            const float v = static_cast<float>(admittance.ModeVelocity(k));
             sum += v < 0.0f ? -v : v;
         }
         return static_cast<float>(largestShape) * sum;
@@ -253,7 +261,9 @@ private:
     // Above every shape under a string: 1.304e-3 (124.5 + 20.5) is 0.19.
     static constexpr double largestShape = 0.2;
 
-    protocodus::dsp::modal::FretboardAdmittance<modeCount, stringCount> admittance;
+    using Admittance = protocodus::dsp::modal::FretboardAdmittance<shapedCount, stringCount>;
+    using AdmittancePort = Admittance::PortVector;
+    Admittance admittance;
 };
 
 } // namespace electry

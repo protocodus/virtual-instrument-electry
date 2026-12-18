@@ -1459,6 +1459,90 @@ void testGuitarSwitchContinuityAndNaNGuards()
     }
 }
 
+void testPhase21Regressions()
+{
+    using G = StratCircuit::Guitar;
+
+    // 1. Pre-prepare setOversampling / setControls / setFret / setBend safety.
+    {
+        auto engine = std::make_unique<StratEngine>();
+        engine->setOversampling(2);
+        StratCircuit::Controls ctrl;
+        ctrl.position = Position::neck;
+        engine->setControls(ctrl);
+        engine->setFret(0, 5.0);
+        engine->setBend(0, 1.06);
+        engine->prepare(rate);
+        check(engine->oversamplingFactor() == 2,
+              "pre-prepare setOversampling persists into prepare");
+        engine->pluck(0, 1.0, 0.13, 0.0002);
+        const auto out = render(*engine, 0.02);
+        double sq = 0.0;
+        bool ok = !out.empty();
+        for (float v : out)
+        {
+            ok = ok && std::isfinite(v);
+            sq += static_cast<double>(v) * v;
+        }
+        check(ok && sq > 0.0, "pre-prepare setters keep post-prepare audio valid");
+    }
+
+    // 2. Tele -> Strat switch onto Position::middle at 1x/2x/4x (middle coil seeded cleanly).
+    for (const int factor : {1, 2, 4})
+    {
+        auto engine = makeEngine(Position::middle, G::tele);
+        engine->setOversampling(factor);
+        engine->pluck(2, 1.8, 0.13, 0.0002);
+        (void) render(*engine, 0.06);
+        auto c = engine->controls();
+        c.guitar = G::strat;
+        engine->setControls(c);
+        const auto post = render(*engine, 0.05);
+        float peak = 0.0f;
+        bool ok = true;
+        for (float v : post)
+        {
+            ok = ok && std::isfinite(v);
+            peak = std::max(peak, std::abs(v));
+        }
+        check(ok && peak > 1e-3f && peak < 20.0f,
+              "Tele->Strat middle-coil switch stays continuous and non-silent across oversampling modes");
+    }
+
+    // 3. Silent-string liftFromFret + setFret(0.0) clears press tension cleanly.
+    {
+        auto engine = makeEngine(Position::neck);
+        const double openHz = engine->fundamentalHz(0);
+        engine->setFret(0, 7.0);
+        engine->setExtraFretPress(0, 0.005);
+        engine->liftFromFret(0, 0.12);
+        engine->setFret(0, 0.0);
+        check(std::abs(engine->fundamentalHz(0) - openHz) < 1e-4,
+              "silent-string liftFromFret + setFret(0) restores open frequency without stuck press");
+    }
+
+    // 4. Telecaster CoilBuffers middle tap is nullptr-safe and neck tap shows cover attenuation vs Strat.
+    {
+        auto tele = makeEngine(Position::bridgeNeck, G::tele);
+        auto strat = makeEngine(Position::bridge, G::strat);
+        tele->pluck(5, 1.0, 0.13, 0.0002);
+        strat->pluck(5, 1.0, 0.13, 0.0002);
+        constexpr int n = 4800;
+        std::vector<float> tj(n), tn(n), tb(n), sj(n), sn(n), sb(n);
+        tele->process(tj.data(), nullptr, n, {tn.data(), nullptr, tb.data()});
+        strat->process(sj.data(), nullptr, n, {sn.data(), nullptr, sb.data()});
+        double tnSq = 0.0, snSq = 0.0, tbSq = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            tnSq += static_cast<double>(tn[static_cast<size_t>(i)]) * tn[static_cast<size_t>(i)];
+            snSq += static_cast<double>(sn[static_cast<size_t>(i)]) * sn[static_cast<size_t>(i)];
+            tbSq += static_cast<double>(tb[static_cast<size_t>(i)]) * tb[static_cast<size_t>(i)];
+        }
+        check(tnSq > 0.0 && tbSq > 0.0 && tnSq < snSq,
+              "Telecaster CoilBuffers capture attenuated Tele neck and non-zero bridge taps");
+    }
+}
+
 } // namespace
 
 int main()
@@ -1494,6 +1578,7 @@ int main()
     testStickSlipRoughnessClockAndLossPassivity();
     testOversamplingModes();
     testGuitarSwitchContinuityAndNaNGuards();
+    testPhase21Regressions();
     if (failures == 0)
         std::printf("StratEngine: all checks passed\n");
     return failures == 0 ? 0 : 1;

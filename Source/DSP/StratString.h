@@ -100,7 +100,7 @@ public:
     // it. A string already sounding follows at the next setTuning.
     void setRestPitch(double ratio) noexcept
     {
-        restPitch = ratio;
+        restPitch = sanitizeClamped(ratio, 0.01, 16.0, 1.0);
         tunedTension = -1.0;
     }
     // From the saddle to where `fret` stops the string, the nut at fret 0 and
@@ -307,6 +307,8 @@ public:
     // length aside at a point (metres from the bridge), at rest: the
     // deflected rest that a pluck's held force leaves out of the rails.
     double restingDeflection(double forceNewtons, double atMetres) const noexcept;
+    void displacementAt(double metresFromBridge, double& polesDisplacement,
+                        double& topDisplacement) const noexcept;
 
     // The dispersion section count and its coefficient for the current
     // stiffness, exposed for the tuning check.
@@ -430,6 +432,7 @@ private:
     // per-second share scaled to the current trip's time.
     void designLoss(double share) noexcept;
     double designedLossShare = -1.0;
+    double designedExcessScale = -1.0;
     protocodus::dsp::filters::WaveguideLoss loss {};
     protocodus::dsp::filters::WaveguideFret<dispersionSections, protocodus::dsp::filters::WrapBypass::Hold> fretFilter {};
     float pickLossGain = 1.0f;
@@ -501,6 +504,7 @@ private:
     double stickBase = 0.0;
     double stickRelease = 0.0;
     double activeContactStiffness = contactStiffness;
+    double stickDecay = 1.0;
     double activeWrapScrape = 1.0;
     std::uint32_t pickBaseNoiseState = 0u;
     std::uint32_t pickStrokeNoiseState = 0u;
