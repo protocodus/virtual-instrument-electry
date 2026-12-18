@@ -803,7 +803,7 @@ void ElectryMicView::paint (juce::Graphics& g)
         const float leftBaffleX = bounds.getX() + 92.0f;
         const float rightBaffleX = bounds.getRight() - 92.0f;
         const float midX = bounds.getCentreX();
-        const float span = juce::jmax (20.0f, (midX - leftBaffleX) - 24.0f);
+        const float span = juce::jmax (20.0f, (midX - leftBaffleX) - 14.0f);
         const auto xForDual = [&] (int sideIdx, float cm)
         {
             const float norm = static_cast<float> (std::log10 (juce::jlimit (1.0f, 100.0f, cm)) * 0.5);
@@ -812,21 +812,18 @@ void ElectryMicView::paint (juce::Graphics& g)
         };
 
         g.setFont (juce::FontOptions (9.0f));
-        for (const float cm : { 10.0f, 30.0f, 100.0f })
+        for (const float cm : { 10.0f, 30.0f })
         {
             for (int sideIdx = 0; sideIdx < 2; ++sideIdx)
             {
                 const float gx = xForDual (sideIdx, cm);
                 g.setColour (colours::panelOutline.withAlpha (0.28f));
                 g.drawVerticalLine (juce::roundToInt (gx), bounds.getY() + 8.0f, bounds.getBottom() - 18.0f);
-                if (cm < 100.0f)
-                {
-                    g.setColour (colours::dimText.withAlpha (0.65f));
-                    g.drawText (juce::String (juce::roundToInt (cm)),
-                                juce::Rectangle<int> (juce::roundToInt (gx - 18.0f),
-                                                      juce::roundToInt (bounds.getBottom() - 16.0f), 36, 13),
-                                juce::Justification::centred);
-                }
+                g.setColour (colours::dimText.withAlpha (0.65f));
+                g.drawText (juce::String (juce::roundToInt (cm)),
+                            juce::Rectangle<int> (juce::roundToInt (gx - 18.0f),
+                                                  juce::roundToInt (bounds.getBottom() - 16.0f), 36, 13),
+                            juce::Justification::centred);
             }
         }
         g.setColour (colours::dimText.withAlpha (0.65f));
@@ -972,6 +969,10 @@ void ElectryFretboardDisplay::updateAccessibilityTitle()
     for (const auto& row : rows)
         if (row.state.sounding)
             ++active;
+    if (active == lastA11yActive && teleModel == lastA11yTele)
+        return;
+    lastA11yActive = active;
+    lastA11yTele = teleModel;
     setDescription (juce::String (active) + " strings active on " + (teleModel ? "T-Style" : "S-Style"));
 }
 
@@ -1141,8 +1142,18 @@ void ElectryFretboardDisplay::paint (juce::Graphics& graphics)
             + (static_cast<float> (visualRow) + 0.5f) * (neckArea.getHeight() / 6.0f);
         const auto& row = rows[static_cast<std::size_t> (s)];
         const bool soloed = ((soloMask >> s) & 1u) != 0;
+        const bool selected = s == selectedString;
 
-        graphics.setColour (soloed ? colours::soloKeys : colours::dimText);
+        if (selected)
+        {
+            const auto tag = juce::Rectangle<float> (5.0f, rowY - 7.5f, 32.0f, 15.0f);
+            graphics.setColour (colours::accentDark.withAlpha (0.65f));
+            graphics.fillRoundedRectangle (tag, 3.0f);
+            graphics.setColour (colours::binding.withAlpha (0.85f));
+            graphics.drawRoundedRectangle (tag, 3.0f, 1.0f);
+        }
+        graphics.setColour (soloed ? colours::soloKeys
+                                   : (selected ? colours::text : colours::dimText));
         graphics.setFont (juce::FontOptions (9.5f, juce::Font::bold));
         graphics.drawText (stringLabels[static_cast<std::size_t> (s)],
                            4, static_cast<int> (rowY - 7), 34, 14, juce::Justification::centred);
@@ -1221,18 +1232,32 @@ ElectryKeyboardComponent::ElectryKeyboardComponent (juce::MidiKeyboardState& sta
 
 void ElectryKeyboardComponent::setStateDisplay (int strokeIdx, int articulationIdx,
                                                 bool dampDown, bool fingerPluck,
-                                                std::uint8_t soloMask)
+                                                std::uint8_t soloMask,
+                                                std::uint64_t midiNotesLo,
+                                                std::uint64_t midiNotesHi)
 {
     if (selectedStroke == strokeIdx && selectedArticulation == articulationIdx
         && dampActive == dampDown && fingersActive == fingerPluck
-        && activeSoloMask == soloMask)
+        && activeSoloMask == soloMask
+        && externalNotesLo == midiNotesLo
+        && externalNotesHi == midiNotesHi)
         return;
     selectedStroke = strokeIdx;
     selectedArticulation = articulationIdx;
     dampActive = dampDown;
     fingersActive = fingerPluck;
     activeSoloMask = soloMask;
+    externalNotesLo = midiNotesLo;
+    externalNotesHi = midiNotesHi;
     repaint();
+}
+
+bool ElectryKeyboardComponent::isExternalNoteDown (int midiNoteNumber) const noexcept
+{
+    if (midiNoteNumber < 0 || midiNoteNumber > 127)
+        return false;
+    const auto word = midiNoteNumber < 64 ? externalNotesLo : externalNotesHi;
+    return ((word >> (midiNoteNumber & 63)) & 1ull) != 0ull;
 }
 
 void ElectryKeyboardComponent::drawWhiteNote (int midiNoteNumber, juce::Graphics& graphics,
@@ -1240,13 +1265,14 @@ void ElectryKeyboardComponent::drawWhiteNote (int midiNoteNumber, juce::Graphics
                                               bool isDown, bool isOver,
                                               juce::Colour lineColour, juce::Colour textColour)
 {
+    const bool down = isDown || isExternalNoteDown (midiNoteNumber);
     KeyFunctionBadge badge;
     if (badgeForMidiNote (midiNoteNumber, selectedStroke, selectedArticulation,
                           dampActive, fingersActive, activeSoloMask, badge))
     {
         auto c = badge.selected ? badge.colour.interpolatedWith (colours::warmBone, 0.25f)
                                 : colours::rosewood.interpolatedWith (badge.colour, 0.16f);
-        if (isDown) c = badge.colour;
+        if (down) c = badge.colour;
         else if (isOver) c = c.brighter (0.12f);
         graphics.setColour (c);
         graphics.fillRect (area);
@@ -1266,7 +1292,7 @@ void ElectryKeyboardComponent::drawWhiteNote (int midiNoteNumber, juce::Graphics
     }
 
     juce::MidiKeyboardComponent::drawWhiteNote (midiNoteNumber, graphics, area,
-                                                isDown, isOver, lineColour, textColour);
+                                                down, isOver, lineColour, textColour);
 }
 
 void ElectryKeyboardComponent::drawBlackNote (int midiNoteNumber, juce::Graphics& graphics,
@@ -1274,13 +1300,14 @@ void ElectryKeyboardComponent::drawBlackNote (int midiNoteNumber, juce::Graphics
                                               bool isDown, bool isOver,
                                               juce::Colour noteFillColour)
 {
+    const bool down = isDown || isExternalNoteDown (midiNoteNumber);
     KeyFunctionBadge badge;
     if (badgeForMidiNote (midiNoteNumber, selectedStroke, selectedArticulation,
                           dampActive, fingersActive, activeSoloMask, badge))
     {
         auto c = badge.selected ? badge.colour.interpolatedWith (colours::ebony, 0.35f)
                                 : colours::keyswitchBlack;
-        if (isDown) c = badge.colour;
+        if (down) c = badge.colour;
         else if (isOver) c = c.brighter (0.14f);
         graphics.setColour (c);
         graphics.fillRect (area);
@@ -1298,7 +1325,7 @@ void ElectryKeyboardComponent::drawBlackNote (int midiNoteNumber, juce::Graphics
     }
 
     juce::MidiKeyboardComponent::drawBlackNote (midiNoteNumber, graphics, area,
-                                                isDown, isOver, noteFillColour);
+                                                down, isOver, noteFillColour);
 }
 
 juce::String ElectryKeyboardComponent::getWhiteNoteText (int midiNoteNumber)
@@ -1318,6 +1345,29 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
       electryProcessor (processor),
       keyboard (processor.keyboardState)
 {
+    uiParams.guitar           = processor.parameters.getRawParameterValue (electry::parameters::guitar);
+    uiParams.pickupSelector   = processor.parameters.getRawParameterValue (electry::parameters::pickupSelector);
+    uiParams.telePickup       = processor.parameters.getRawParameterValue (electry::parameters::telePickup);
+    uiParams.toneMiddle       = processor.parameters.getRawParameterValue (electry::parameters::toneMiddle);
+    uiParams.timingSync       = processor.parameters.getRawParameterValue (electry::parameters::timingSync);
+    uiParams.ampEnabled       = processor.parameters.getRawParameterValue (electry::parameters::ampEnabled);
+    uiParams.cabinetEnabled   = processor.parameters.getRawParameterValue (electry::parameters::cabinetEnabled);
+    uiParams.ampModel         = processor.parameters.getRawParameterValue (electry::parameters::ampModel);
+    uiParams.ampChannel       = processor.parameters.getRawParameterValue (electry::parameters::ampChannel);
+    uiParams.cabinet          = processor.parameters.getRawParameterValue (electry::parameters::cabinet);
+    uiParams.ampMix           = processor.parameters.getRawParameterValue (electry::parameters::ampMix);
+    uiParams.cabinetMix       = processor.parameters.getRawParameterValue (electry::parameters::cabinetMix);
+    uiParams.micLeftEnabled   = processor.parameters.getRawParameterValue (electry::parameters::micLeftEnabled);
+    uiParams.micLeftPosition  = processor.parameters.getRawParameterValue (electry::parameters::micLeftPosition);
+    uiParams.micLeftDistance  = processor.parameters.getRawParameterValue (electry::parameters::micLeftDistance);
+    uiParams.micLeftAngle     = processor.parameters.getRawParameterValue (electry::parameters::micLeftAngle);
+    uiParams.micRightEnabled  = processor.parameters.getRawParameterValue (electry::parameters::micRightEnabled);
+    uiParams.micRightPosition = processor.parameters.getRawParameterValue (electry::parameters::micRightPosition);
+    uiParams.micRightDistance = processor.parameters.getRawParameterValue (electry::parameters::micRightDistance);
+    uiParams.micRightAngle    = processor.parameters.getRawParameterValue (electry::parameters::micRightAngle);
+    uiParams.stringMicMix     = processor.parameters.getRawParameterValue (electry::parameters::stringMicMix);
+    uiParams.doubleMode       = processor.parameters.getRawParameterValue (electry::parameters::doubleMode);
+
     setLookAndFeel (&lookAndFeel);
 
     logoLabel.setText ("ELECTRY", juce::dontSendNotification);
@@ -1338,7 +1388,7 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
     factoryProgramSelector.onChange = [this]
     {
         const int idx = factoryProgramSelector.getSelectedItemIndex();
-        if (idx >= 0 && idx != electryProcessor.getCurrentProgram())
+        if (idx >= 0)
             electryProcessor.setCurrentProgram (idx);
     };
     addAndMakeVisible (factoryProgramSelector);
@@ -1404,10 +1454,14 @@ ElectryAudioProcessorEditor::ElectryAudioProcessorEditor (ElectryAudioProcessor&
 
     fretboardDisplay.onStringTrigger = [this] (int s)
     {
+        if (s < 0 || s >= ElectryAudioProcessor::stringCount)
+            return;
         static constexpr std::array<int, 6> openNotes { 40, 45, 50, 55, 59, 64 };
         const int note = openNotes[static_cast<std::size_t> (s)];
+        if (fretboardAutoReleaseTicks[static_cast<std::size_t> (s)] > 0)
+            electryProcessor.triggerKeyswitch (note, false);
         electryProcessor.triggerKeyswitch (note, true);
-        electryProcessor.triggerKeyswitch (note, false);
+        fretboardAutoReleaseTicks[static_cast<std::size_t> (s)] = 8;
     };
     addAndMakeVisible (fretboardDisplay);
     addAndMakeVisible (micView);
@@ -1751,6 +1805,13 @@ void ElectryAudioProcessorEditor::updateTabVisibility()
 ElectryAudioProcessorEditor::~ElectryAudioProcessorEditor()
 {
     stopTimer();
+    static constexpr std::array<int, 6> openNotes { 40, 45, 50, 55, 59, 64 };
+    for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)
+        if (fretboardAutoReleaseTicks[static_cast<std::size_t> (s)] > 0)
+        {
+            fretboardAutoReleaseTicks[static_cast<std::size_t> (s)] = 0;
+            electryProcessor.triggerKeyswitch (openNotes[static_cast<std::size_t> (s)], false);
+        }
     setLookAndFeel (nullptr);
 }
 
@@ -1774,25 +1835,38 @@ void ElectryAudioProcessorEditor::attachSlider (ElectryKnob& knob, const char* p
 
 void ElectryAudioProcessorEditor::syncUiState()
 {
+    const auto loadParam = [] (const std::atomic<float>* ptr) noexcept
+    {
+        return ptr != nullptr ? ptr->load (std::memory_order_relaxed) : 0.0f;
+    };
+
     const int prog = electryProcessor.getCurrentProgram();
     if (factoryProgramSelector.getSelectedItemIndex() != prog)
         factoryProgramSelector.setSelectedItemIndex (prog, juce::dontSendNotification);
 
-    const bool isTele = electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::guitar)->load (std::memory_order_relaxed) >= 0.5f;
+    const bool isTele = loadParam (uiParams.guitar) >= 0.5f;
     stratPickupStrip.setEnabledState (! isTele);
     telePickupStrip.setEnabledState (isTele);
-    toneNeckKnob.setLabelText (isTele ? "TONE" : "TONE NECK");
     toneMiddleKnob.setEnabled (! isTele);
+    if (static_cast<int> (isTele) != lastTeleState)
+    {
+        lastTeleState = static_cast<int> (isTele);
+        toneNeckKnob.setLabelText (isTele ? "TONE" : "TONE NECK");
+        const juce::String tip = juce::String (isTele ? "Tone" : "Tone Neck")
+            + ": adjust setting. Double-click to reset to its default.";
+        toneNeckKnob.slider.setTooltip (tip);
+        toneNeckKnob.slider.setHelpText (tip);
+    }
 
-    const bool ampOn = electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::ampEnabled)->load (std::memory_order_relaxed) >= 0.5f;
-    const bool cabOn = electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::cabinetEnabled)->load (std::memory_order_relaxed) >= 0.5f;
-    const bool syncOn = electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::timingSync)->load (std::memory_order_relaxed) >= 0.5f;
-    timingSyncButton.setButtonText (syncOn ? "SYNC ON" : "FREE");
-    articulationTimingKnob.slider.updateText();
+    const bool ampOn = loadParam (uiParams.ampEnabled) >= 0.5f;
+    const bool cabOn = loadParam (uiParams.cabinetEnabled) >= 0.5f;
+    const bool syncOn = loadParam (uiParams.timingSync) >= 0.5f;
+    if (static_cast<int> (syncOn) != lastSyncOn)
+    {
+        lastSyncOn = static_cast<int> (syncOn);
+        timingSyncButton.setButtonText (syncOn ? "SYNC ON" : "FREE");
+        articulationTimingKnob.slider.updateText();
+    }
 
     ampEnableButton.setButtonText (ampOn ? "AMP ON" : "AMP OFF");
     cabinetEnableButton.setButtonText (cabOn ? "CAB ON" : "CAB OFF");
@@ -1804,17 +1878,11 @@ void ElectryAudioProcessorEditor::syncUiState()
         k->setEnabled (ampOn);
     cabinetMixKnob.setEnabled (cabOn);
     // At 100 % mix nothing passes the section, so its Ø would do nothing.
-    const auto mixBelowFull = [this] (const char* id)
-    {
-        return electryProcessor.parameters.getRawParameterValue (id)->load (std::memory_order_relaxed) < 1.0f;
-    };
-    ampDryPhaseButton.setEnabled (ampOn && mixBelowFull (electry::parameters::ampMix));
-    cabinetDryPhaseButton.setEnabled (cabOn && mixBelowFull (electry::parameters::cabinetMix));
+    ampDryPhaseButton.setEnabled (ampOn && loadParam (uiParams.ampMix) < 1.0f);
+    cabinetDryPhaseButton.setEnabled (cabOn && loadParam (uiParams.cabinetMix) < 1.0f);
 
-    const bool leftOn = cabOn && (electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::micLeftEnabled)->load (std::memory_order_relaxed) >= 0.5f);
-    const bool rightOn = cabOn && (electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::micRightEnabled)->load (std::memory_order_relaxed) >= 0.5f);
+    const bool leftOn = cabOn && (loadParam (uiParams.micLeftEnabled) >= 0.5f);
+    const bool rightOn = cabOn && (loadParam (uiParams.micRightEnabled) >= 0.5f);
 
     micLeftButton.setEnabled (cabOn);
     micLeftPhaseButton.setEnabled (leftOn);
@@ -1833,27 +1901,24 @@ void ElectryAudioProcessorEditor::syncUiState()
     roomKnob.setEnabled (cabOn);
     springKnob.setEnabled (ampOn || cabOn);
     // At 0 % the microphone is not heard, so its Ø would do nothing.
-    stringMicPhaseButton.setEnabled (electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::stringMicMix)->load (std::memory_order_relaxed) > 0.0f);
+    stringMicPhaseButton.setEnabled (loadParam (uiParams.stringMicMix) > 0.0f);
 
-    const int cabIdx = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::cabinet)->load (std::memory_order_relaxed));
-    const bool isDouble = electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::doubleMode)->load (std::memory_order_relaxed) >= 0.5f;
+    const int cabIdx = juce::roundToInt (loadParam (uiParams.cabinet));
+    const bool isDouble = loadParam (uiParams.doubleMode) >= 0.5f;
     micView.updateState (
         cabIdx, cabOn, isDouble,
         { leftOn, rightOn },
         {
-            electryProcessor.parameters.getRawParameterValue (electry::parameters::micLeftPosition)->load (std::memory_order_relaxed),
-            electryProcessor.parameters.getRawParameterValue (electry::parameters::micRightPosition)->load (std::memory_order_relaxed)
+            loadParam (uiParams.micLeftPosition),
+            loadParam (uiParams.micRightPosition)
         },
         {
-            electryProcessor.parameters.getRawParameterValue (electry::parameters::micLeftDistance)->load (std::memory_order_relaxed),
-            electryProcessor.parameters.getRawParameterValue (electry::parameters::micRightDistance)->load (std::memory_order_relaxed)
+            loadParam (uiParams.micLeftDistance),
+            loadParam (uiParams.micRightDistance)
         },
         {
-            electryProcessor.parameters.getRawParameterValue (electry::parameters::micLeftAngle)->load (std::memory_order_relaxed),
-            electryProcessor.parameters.getRawParameterValue (electry::parameters::micRightAngle)->load (std::memory_order_relaxed)
+            loadParam (uiParams.micLeftAngle),
+            loadParam (uiParams.micRightAngle)
         });
 
     const int strokeIdx = electryProcessor.getCurrentStrokeIndex();
@@ -1870,14 +1935,10 @@ void ElectryAudioProcessorEditor::syncUiState()
             ((solo >> s) & 1u) != 0, juce::dontSendNotification);
 
     const int pickupRaw = isTele
-        ? (juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
-              electry::parameters::telePickup)->load (std::memory_order_relaxed)))
-        : juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
-              electry::parameters::pickupSelector)->load (std::memory_order_relaxed));
-    const int ampModelRaw = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::ampModel)->load (std::memory_order_relaxed));
-    const int chanRaw = juce::roundToInt (electryProcessor.parameters.getRawParameterValue (
-        electry::parameters::ampChannel)->load (std::memory_order_relaxed));
+        ? juce::roundToInt (loadParam (uiParams.telePickup))
+        : juce::roundToInt (loadParam (uiParams.pickupSelector));
+    const int ampModelRaw = juce::roundToInt (loadParam (uiParams.ampModel));
+    const int chanRaw = juce::roundToInt (loadParam (uiParams.ampChannel));
 
     fretboardDisplay.setGuitarModel (
         isTele,
@@ -1891,11 +1952,18 @@ void ElectryAudioProcessorEditor::syncUiState()
                              electryProcessor.getCurrentSampleRateForDisplay(),
                              electryProcessor.getMidiMutePressureForDisplay());
 
-    keyboard.setStateDisplay (strokeIdx, artIdx, damp, fingers, solo);
+    keyboard.setStateDisplay (strokeIdx, artIdx, damp, fingers, solo,
+                              electryProcessor.getActiveMidiNotesLo(),
+                              electryProcessor.getActiveMidiNotesHi());
 }
 
 void ElectryAudioProcessorEditor::timerCallback()
 {
+    static constexpr std::array<int, 6> openNotes { 40, 45, 50, 55, 59, 64 };
+    for (int s = 0; s < ElectryAudioProcessor::stringCount; ++s)
+        if (fretboardAutoReleaseTicks[static_cast<std::size_t> (s)] > 0
+            && --fretboardAutoReleaseTicks[static_cast<std::size_t> (s)] == 0)
+            electryProcessor.triggerKeyswitch (openNotes[static_cast<std::size_t> (s)], false);
     if (fretboardDisplay.refresh (electryProcessor, 1.0f / static_cast<float> (timerHz)))
         fretboardDisplay.repaint();
     syncUiState();
@@ -1921,7 +1989,7 @@ void ElectryAudioProcessorEditor::paint (juce::Graphics& graphics)
     }
 
     const int legendY = juce::jmax (56, keyboard.getY() - 22);
-    auto legend = juce::Rectangle<int> (16, legendY, editorWidth - 32, 20);
+    auto legend = juce::Rectangle<int> (16, legendY, getWidth() - 32, 20);
     const auto item = [&] (const char* label, const char* range, juce::Colour c)
     {
         graphics.setColour (c);
@@ -1939,7 +2007,7 @@ void ElectryAudioProcessorEditor::paint (juce::Graphics& graphics)
     item ("DAMP", "A#1", colours::gestureKeys);
     graphics.setColour (colours::dimText);
     graphics.setFont (juce::FontOptions (10.0f));
-    graphics.drawText ("PLAYABLE  E2-C#6 (40-85)", legend, juce::Justification::centredRight);
+    graphics.drawText ("PLAYABLE  E2-C#6 (40-85, +86-87 BEND/HARM)", legend, juce::Justification::centredRight);
 }
 
 void ElectryAudioProcessorEditor::resized()

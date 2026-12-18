@@ -62,6 +62,19 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.5 — 2026-12-18 — Lower CPU, MPE/state/UI polish, and DSP hardening
+
+- **CPU and hot-path optimizations:**
+  - `StringMic` batches up to 8 points (`activeBlock` scaled by rate) with shared staging scratch cleared across the full designed span, single-entry delay scatter with carry, batched wood scatter, non-wrapping tail-fold skip, and SIMD `Float4` velocity strides (`stride == 4` and `8`), cutting Init + String Mic core load on this benchmark machine from `11.24% / 25.12% / 59.70%` (`48 kHz` `1x/2x/4x`) and `166.98%` (`96 kHz` `4x`) down to `8.36% / 18.55% / 43.69%` and `119.76%` (`-25.6%` to `-28.3%`).
+  - `StratPerformer` coalesces idle `controlPeriod` splits when modulation/glides/bends are settled, skips idle `Player Feel` noise generation (preserving live automation response) via coupled 60 Hz hum oscillators, skips redundant right-channel amp/cabinet processing when identical mono mics feed mono room, and caches palm damping and output dB tables.
+  - Upstream `ProtocodusDSP` caches continuous LU factorizations in `FretboardAdmittance`, hoists reciprocal waveguide length, takes non-wrapping fast paths in `DelayLine`, guards `MagneticPickup::ProcessTrusted`, and skips inactive idle nonlinear state-space branches via `SetIdleIgnored`.
+- **DSP correctness & guitar-switching continuity:**
+  - `StratEngine` seeds the Stratocaster middle coil from the string's live displacement when switching from Telecaster during a ringing note, swaps double-buffered coil banks cleanly without copying `74 KB` structs, skips rest body excitation and settled coil-geometry work, and guards post-decimation outputs.
+  - `StratPerformer` retires duplicate same-pitch notes oldest-first, isolates MPE member pitch bends from `fingerBend` wheel smoothing while updating non-32-sample block boundaries cleanly, handles `86..87` double-stop bends/half-bends, drains lookahead queues timestamp-by-timestamp cleanly when disabled, keeps `micRoom` active when `micInvert` is engaged, and makes palm wheel glide time sample-rate-independent.
+- **Plug-in host & UI improvements:**
+  - `ElectryAudioProcessor` preserves the global `Oversampling` setting across factory program loads, implements `processBlockBypassed`, orders `CC 120`/`CC 123` resets before co-located sample-0 conditioning/notes, honours RPN 0 master pitch bend range and per-channel MPE pressure release, normalizes fractional `AudioParameterChoice` state restores, and caches mic volume dB-to-linear gains.
+  - `ElectryAudioProcessorEditor` adds ~266 ms auto-release on fretboard open-string triggers, keyboard selection highlight on the fretboard, dynamic `"Tone"` tooltip on T-Style, live DAW MIDI note highlighting on the keyboard, cleaner Double-mode mic distance grid lines, and cached parameter pointers in the 30 Hz UI timer.
+
 ### 3.12.4 — 2026-12-16 — No thump when changing guitar under a bright note
 
 - Changing guitar while a note sounds now fades between the two guitars
@@ -1167,10 +1180,11 @@ the displayed values before a preset is applied.
   measurement and listening against a '58 Telecaster DI library, while bridge
   winding capacitance and steel bridge-plate eddy losses remain estimates.
 - **Changing guitar onto the middle coil.** The Telecaster has no middle
-  coil, so after a change from it a Stratocaster's middle coil starts with
-  no memory of where the string stands over it: for about 50 ms a note
-  through it reads up to 1.3 dB louder than on a Strat that played it
-  throughout.
+  coil, so on a live switch to Stratocaster the exposed middle coil's
+  flux integrator is seeded directly from the current string displacement
+  profile (`StratString::displacementAt`) rather than starting from zero;
+  prior derivative history before the switch still reflects the instantaneous
+  handoff.
 - **Two-plane partial beating.** The plain strings now have different
   effective lengths for the two planes based on wire stiffness. The
   fastest beating is closer to the recorded Strat. Its depth and rate
@@ -1209,9 +1223,12 @@ the displayed values before a preset is applied.
   gives the microphone about 25 dB less than the same chord in open position,
   where it reads as loud as the jack. The broad 130 Hz mode, which would fill
   this in, has no measured shape and does not radiate.
-- **String mic CPU** with the Init patch at 48 kHz on an M1 Max averaged
-  9.7% of one core at 1×, 24.3% at 2× and 61.5% at 4×. At 96 kHz and 4×
-  it exceeds one core. Level 0 skips the microphone by default.
+- **String mic CPU** in an earlier 3.6.0 Init measurement on an M1 Max
+  averaged 9.7% at 1×, 24.3% at 2×, and 61.5% at 4× (`48 kHz`); after 3.12.5
+  vectorization and single-entry scatter optimizations (`8.36%` at `1×`,
+  `18.55%` at `2×`, `43.69%` at `4×` at `48 kHz` in our 1.25 s benchmark),
+  `96 kHz` at `4×` still exceeds one real-time core (`119.76%`), so Level 0
+  skips the string microphone by default.
   See [measurements and limitations](Docs/validation/string-contact-2026-12-13.md#string-microphone-cpu).
 - **String mic aliasing and droop:** At 44.1 and 48 kHz every rail sample is a
   point, so the high E's line also carries its 21.4 kHz grating lobe; the

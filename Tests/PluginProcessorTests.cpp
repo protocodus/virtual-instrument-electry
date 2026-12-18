@@ -549,8 +549,9 @@ void testEditorRenderingAndSnapshot()
     for (auto* k : knobs)
         if (k->getComponentID() == electry::parameters::toneNeck)
             toneNeck = k;
-    expect (toneNeck != nullptr && toneNeck->getLabelText() == "TONE",
-            "T-Style preset should label neck tone knob as TONE");
+    expect (toneNeck != nullptr && toneNeck->getLabelText() == "TONE"
+                && toneNeck->slider.getTooltip().startsWith ("Tone:"),
+            "T-Style preset should label neck tone knob as TONE with matching tooltip");
     if (ampTab != nullptr)
     {
         // triggerClick() only posts the click, which this loop-less test never
@@ -730,6 +731,6 @@ int main()
         std::cerr << failureCount << " Electry processor contract test(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "All Electry 3.12.0 processor contract tests passed\n";
+    std::cout << "All Electry 3.12.5 processor contract tests passed\n";
     return EXIT_SUCCESS;
 }

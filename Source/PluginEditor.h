@@ -49,7 +49,8 @@ public:
     explicit ElectryKeyboardComponent (juce::MidiKeyboardState&);
 
     void setStateDisplay (int strokeIdx, int articulationIdx,
-                          bool dampDown, bool fingerPluck, std::uint8_t soloMask);
+                          bool dampDown, bool fingerPluck, std::uint8_t soloMask,
+                          std::uint64_t midiNotesLo, std::uint64_t midiNotesHi);
 
     void drawWhiteNote (int midiNoteNumber, juce::Graphics&,
                         juce::Rectangle<float> area, bool isDown, bool isOver,
@@ -60,11 +61,15 @@ public:
     juce::String getWhiteNoteText (int midiNoteNumber) override;
 
 private:
+    bool isExternalNoteDown (int midiNoteNumber) const noexcept;
+
     int selectedStroke = 2;
     int selectedArticulation = 0;
     bool dampActive = false;
     bool fingersActive = false;
     std::uint8_t activeSoloMask = 0;
+    std::uint64_t externalNotesLo = 0;
+    std::uint64_t externalNotesHi = 0;
 };
 
 class ElectryChoiceStrip final : public juce::Component
@@ -188,6 +193,8 @@ private:
     std::uint8_t soloMask = 0;
     bool teleModel = false;
     int pickupPos = 4;
+    int lastA11yActive = -1;
+    bool lastA11yTele = false;
 
     void updateAccessibilityTitle();
     void triggerString (int stringIndex);
@@ -346,6 +353,34 @@ private:
 
     juce::Rectangle<int> articulationBounds, guitarBounds, ampBounds, micViewBounds, micLeftBounds, micRightBounds, roomBounds,
                           stringMicBounds;
+    std::array<int, ElectryAudioProcessor::stringCount> fretboardAutoReleaseTicks {};
+    int lastSyncOn = -1;
+    int lastTeleState = -1;
+    struct UiParamPointers
+    {
+        std::atomic<float>* guitar = nullptr;
+        std::atomic<float>* pickupSelector = nullptr;
+        std::atomic<float>* telePickup = nullptr;
+        std::atomic<float>* toneMiddle = nullptr;
+        std::atomic<float>* timingSync = nullptr;
+        std::atomic<float>* ampEnabled = nullptr;
+        std::atomic<float>* cabinetEnabled = nullptr;
+        std::atomic<float>* ampModel = nullptr;
+        std::atomic<float>* ampChannel = nullptr;
+        std::atomic<float>* cabinet = nullptr;
+        std::atomic<float>* ampMix = nullptr;
+        std::atomic<float>* cabinetMix = nullptr;
+        std::atomic<float>* micLeftEnabled = nullptr;
+        std::atomic<float>* micLeftPosition = nullptr;
+        std::atomic<float>* micLeftDistance = nullptr;
+        std::atomic<float>* micLeftAngle = nullptr;
+        std::atomic<float>* micRightEnabled = nullptr;
+        std::atomic<float>* micRightPosition = nullptr;
+        std::atomic<float>* micRightDistance = nullptr;
+        std::atomic<float>* micRightAngle = nullptr;
+        std::atomic<float>* stringMicMix = nullptr;
+        std::atomic<float>* doubleMode = nullptr;
+    } uiParams;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ElectryAudioProcessorEditor)
 };

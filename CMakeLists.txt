@@ -23,7 +23,7 @@ endif()
 # C is required in addition to C++: JUCE's macOS plug-in wrappers (AU, Standalone)
 # compile C/Objective-C sources. Restricting this to CXX breaks non-Xcode
 # generators (Ninja/Makefiles) with a missing CMAKE_C_COMPILE_OBJECT error.
-project(Electry VERSION 3.12.4 LANGUAGES C CXX)
+project(Electry VERSION 3.12.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -402,10 +402,17 @@ if(BUILD_TESTING)
         set_tests_properties(Electry.MoreDemos PROPERTIES LABELS audio TIMEOUT 600)
         # U7: the rig demos timed on one thread against the budget in
         # Tools/RenderPresetDemos.cpp. Timing means nothing instrumented.
-        if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT ELECTRY_ENABLE_SANITIZERS AND NOT ELECTRY_BUILD_FUZZER)
-            add_test(NAME Electry.CpuBudget
-                     COMMAND RenderElectryPresetDemos --cpu --json "${CMAKE_BINARY_DIR}/cpu.json"
-                             "${CMAKE_CURRENT_SOURCE_DIR}/Docs/audio/midi")
+        if((CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Release") AND NOT ELECTRY_ENABLE_SANITIZERS AND NOT ELECTRY_BUILD_FUZZER)
+            if(CMAKE_CONFIGURATION_TYPES)
+                add_test(NAME Electry.CpuBudget
+                         CONFIGURATIONS Release
+                         COMMAND RenderElectryPresetDemos --cpu --json "${CMAKE_BINARY_DIR}/cpu.json"
+                                 "${CMAKE_CURRENT_SOURCE_DIR}/Docs/audio/midi")
+            else()
+                add_test(NAME Electry.CpuBudget
+                         COMMAND RenderElectryPresetDemos --cpu --json "${CMAKE_BINARY_DIR}/cpu.json"
+                                 "${CMAKE_CURRENT_SOURCE_DIR}/Docs/audio/midi")
+            endif()
             set_tests_properties(Electry.CpuBudget PROPERTIES LABELS perf RUN_SERIAL TRUE TIMEOUT 1800)
         endif()
 
