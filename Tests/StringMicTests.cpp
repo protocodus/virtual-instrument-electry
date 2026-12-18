@@ -463,6 +463,109 @@ void checkBoundsAndLowRates()
             check(std::isfinite(p), "low sample-rate StringMic stays finite");
         }
     }
+
+    // Verify shared `staged` scratch buffer does not bleed across strings when a
+    // previously long string runs shortened (high fret) while another string runs full length.
+    {
+        auto micMulti = std::make_unique<electry::StringMic>();
+        auto micSingle = std::make_unique<electry::StringMic>();
+        micMulti->prepare(48000.0);
+        micSingle->prepare(48000.0);
+        constexpr int maxPts = 400;
+        float z1[maxPts] {}, y1[maxPts] {};
+        float z0[120] {}, y0[120] {};
+        // First step string 0 at full length so designedPoints == 400, then shorten to 120.
+        float zInit[maxPts] {}, yInit[maxPts] {};
+        for (int n = 0; n < 8; ++n)
+        {
+            micMulti->add(0, zInit, yInit, 400, 0.001);
+            micSingle->add(0, zInit, yInit, 400, 0.001);
+            micMulti->next();
+            micSingle->next();
+        }
+        // Shorten string 0 on block 1 to flush previousPoints to 120, then excite string 1 at length 400.
+        for (int p = 0; p < maxPts; ++p)
+            z1[p] = p >= 120 ? 0.01f * std::sin(0.1f * p) : 0.0f;
+        for (int n = 0; n < 16; ++n)
+        {
+            micMulti->add(0, z0, y0, 120, 0.004);
+            micMulti->add(1, z1, y1, 400, 0.001);
+            micMulti->next();
+            micSingle->add(0, z0, y0, 120, 0.004);
+            micSingle->next();
+        }
+        // On subsequent silent string-0 blocks (without calling string 1), outputs must match
+        // except for string 1's own causal delay tail that already landed while string 1 ran;
+        // after string 1 finishes draining, running string 0 alone must yield zero crosstalk.
+        for (int n = 0; n < 512; ++n)
+        {
+            micMulti->add(0, z0, y0, 120, 0.004);
+            micMulti->next();
+            micSingle->add(0, z0, y0, 120, 0.004);
+            micSingle->next();
+        }
+        // Now excite string 1 for one block ONLY at p >= 120 and check whether silent string 0 emits anything later?
+        // Better: compare micMulti after overwriting staged via silent dummy? Wait: once string 1 settles to zero at points >= 120
+        // if string 0 sits on 120 points, a fresh nonzero excitation on string 1 on block k leaves staged nonzero on block k+1!
+        micMulti->reset();
+        micSingle->reset();
+        for (int n = 0; n < 8; ++n)
+        {
+            micMulti->add(0, zInit, yInit, 400, 0.001);
+            micSingle->add(0, zInit, yInit, 400, 0.001);
+            micMulti->next();
+            micSingle->next();
+        }
+        // Establish previousPoints == 120 on block n < 16 with zero excitation.
+        for (int n = 0; n < 16; ++n)
+        {
+            micMulti->add(0, z0, y0, 120, 0.004);
+            micSingle->add(0, z0, y0, 120, 0.004);
+            micMulti->next();
+            micSingle->next();
+        }
+        // String 1 deposits into shared `staged[120..399]` at a remote slot beyond string 0's shortened fret?
+        // Actually `scatter(1, ...)` writes string 1 into `staged[120..399]`; then next call `scatter(0, ...)`
+        // at fret ~19 must NOT read stale `staged[120..399]`. Check energy during string 0's call matches zero after tail clears.
+        // Specifically: add string 1 with z1=0 on p<120 and z1!=0 on p>=120; measure micMulti against micRef where string 0 didn't call scatter(0) at length 120.
+        micMulti->add(1, z1, y1, 400, 0.001);
+        const double s1Sample = micMulti->next();
+        // Zero out all ring history on a third mic with only string 1 wouldn't match ring, so check that staged for string 0 doesn't inject NEW energy when string 0 has z0==0:
+        // Wait: even simpler! After string 1 populates staged[120..399] on block B, reset ONLY string 1 contribution? No: let string 1 drain via 600 silent samples ONLY calling string 1?
+        // Calling string 1 overwrites staged[120..399] with zeros too! Instead, feed string 1 at rate 48000 with points=399 -> wait for tail? No: check micMulti vs micS1Only:
+        auto micS1Only = std::make_unique<electry::StringMic>();
+        micS1Only->prepare(48000.0);
+        // Same prep on micS1Only + z1 burst once on string 1, then call add(0, z0=0, y0=0, 120) vs NOT calling add(0).
+        // Calling add(0) with zero z0/y0 must produce BIT-EXACT output to NOT calling add(0) if no residual staged bleeds!
+        micMulti->reset();
+        micS1Only->reset();
+        for (int n = 0; n < 8; ++n)
+        {
+            micMulti->add(0, zInit, yInit, 400, 0.001);
+            micMulti->next();
+            micS1Only->next();
+        }
+        for (int n = 0; n < 16; ++n)
+        {
+            micMulti->add(0, z0, y0, 120, 0.004);
+            micMulti->next();
+            micS1Only->next();
+        }
+        bool noCrosstalk = true;
+        for (int n = 0; n < 32; ++n)
+        {
+            if (n == 0)
+            {
+                micMulti->add(1, z1, y1, 400, 0.001);
+                micS1Only->add(1, z1, y1, 400, 0.001);
+            }
+            if (n >= 1)
+                micMulti->add(0, z0, y0, 120, 0.004);
+            if (micMulti->next() != micS1Only->next())
+                noCrosstalk = false;
+        }
+        check(noCrosstalk, "silent shortened string 0 does not scatter residual staged data from string 1");
+    }
 }
 } // namespace
 

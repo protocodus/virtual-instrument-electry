@@ -561,13 +561,19 @@ inline void StringMic::stage(Line& line) noexcept
         }
         for (int pZero = points; pZero < line.previousPoints; ++pZero)
         {
+            lastZ[pZero] = 0.0f;
+            lastY[pZero] = 0.0f;
+        }
+        // Clear the full designed span in shared scratch so residual samples from
+        // another string cannot bleed into entries at p >= points whose delay
+        // slot falls within the active [firstSlot, lastSlot] span.
+        for (int pZero = points; pZero < designed; ++pZero)
+        {
             for (int l = 0; l < activeBlock; ++l)
             {
                 stagedPtr[pZero * maxBlock + l] = 0.0f;
                 stagedPtr[(maxPoints + pZero) * maxBlock + l] = 0.0f;
             }
-            lastZ[pZero] = 0.0f;
-            lastY[pZero] = 0.0f;
         }
         line.previousPoints = points;
         return;

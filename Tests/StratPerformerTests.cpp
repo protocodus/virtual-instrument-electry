@@ -5083,6 +5083,83 @@ void testPhase23PerformerFixes()
         check(normSq > 0.0 && dot < -0.95 * normSq,
               "micInvert snapped on wake inverts mic output immediately without flip fade");
     }
+
+    // 8. MPE member pitchBend takes effect even when `now % 32 != 0` and vibrato cancel restores unity.
+    {
+        auto p = makePerformer();
+        p->noteOn(2, 67, 100);
+        // Advance 1000 samples so `now % 32 == 8` (never landing on multiple of 32 with 512-sample blocks).
+        std::vector<float> dummyL(1000), dummyR(1000);
+        p->render(dummyL.data(), dummyR.data(), 1000);
+        p->pitchBend(2, 0.5);
+        std::vector<float> bL(512), bR(512);
+        p->render(bL.data(), bR.data(), 512);
+        int s = -1;
+        for (int i = 0; i < electry::StratEngine::stringCount; ++i)
+            if (p->stringNote(i) == 67)
+                s = i;
+        check(s >= 0 && std::abs(p->engine().bridge().bendRatio(s) - std::pow(2.0, 4.0 / 12.0)) < 1e-3,
+              "MPE bend updates on non-multiple-of-32 block boundaries");
+
+        // Latched vibrato cancelled back to sustain while `now % 32 != 0` must restore unity pitch.
+        auto pVib = makePerformer();
+        pVib->noteOn(0, 67, 100);
+        pVib->noteOn(0, 29, 100); // Vibrato keyswitch (F0)
+        pVib->noteOff(0, 29);
+        pVib->render(dummyL.data(), dummyR.data(), 1000);
+        pVib->noteOn(0, 24, 100); // Sustain keyswitch (C0)
+        pVib->noteOff(0, 24);
+        pVib->render(bL.data(), bR.data(), 512);
+        pVib->render(bL.data(), bR.data(), 512);
+        int sv = -1;
+        for (int i = 0; i < electry::StratEngine::stringCount; ++i)
+            if (pVib->stringNote(i) == 67)
+                sv = i;
+        check(sv >= 0 && std::abs(pVib->engine().bridge().bendRatio(sv) - 1.0) < 0.01,
+              "cancelling latched vibrato restores zero bend across power-of-2 blocks");
+    }
+
+    // 9. micInvert == true still sends signal to micRoom when micRoom > 0.
+    {
+        auto pNorm = makePerformer();
+        auto pInv = makePerformer();
+        auto cn = pNorm->controls();
+        cn.micAmp = 0.0;
+        cn.micCab = 0.0;
+        cn.micLevel = 0.0;
+        cn.micRoom = 1.0;
+        pNorm->setControls(cn);
+        auto ci = cn;
+        ci.micInvert = true;
+        pInv->setControls(ci);
+        pNorm->noteOn(0, 40, 100, 0);
+        pInv->noteOn(0, 40, 100, 0);
+        const auto yN = render(*pNorm, 0.12);
+        const auto yI = render(*pInv, 0.12);
+        check(energy(yI, 0.01, 0.10) > 0.5 * energy(yN, 0.01, 0.10),
+              "micInvert still drives micRoom on settled fast path");
+    }
+
+    // 10. Pre-prepare modWheel does not emit NaN/divide-by-zero; disabling lookahead releases prepared state.
+    {
+        auto unprepped = std::make_unique<StratPerformer>();
+        unprepped->modWheel(0.8);
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = true;
+        c.doubleMode = true;
+        p->setControls(c);
+        p->noteOn(0, 52, 95);
+        render(*p, 0.002); // allow prepareNotes to fret ahead of due
+        c.lookahead = false;
+        p->setControls(c);
+        const auto y = render(*p, 0.06);
+        bool finite = true;
+        for (float v : y)
+            if (!std::isfinite(v))
+                finite = false;
+        check(finite, "turning lookahead off cleanly handles prepared state");
+    }
 }
 
 int main()

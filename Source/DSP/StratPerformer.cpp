@@ -843,6 +843,13 @@ void StratPerformer::setControls(const StratControls& controls) noexcept
         if (pendingCount > 0)
             startStroke();
     }
+    if (!controls.lookahead && latency > 0)
+    {
+        for (StringState& st : strings)
+            if (st.prepared >= 0 && st.note < 0)
+                st.preparedDue = now;
+        unprepare();
+    }
     latency = controls.lookahead ? static_cast<int>(math::Lround(lookaheadSeconds * sampleRate)) : 0;
     const bool prevDouble = current.doubleMode;
     const bool wasFingerWheel = fingerWheel();
@@ -1127,6 +1134,8 @@ void StratPerformer::applyPalm() noexcept
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
         const double rest = palmRestCache[static_cast<size_t>(s)];
+        if (!(rest > 0.0))
+            continue;
         const bool wound = StratString::construction(s).wound;
         double resistance = rest;
         if (pressure > 0.0)
@@ -3085,14 +3094,22 @@ bool StratPerformer::controlUpdateIdle() const noexcept
         {
             if (st.bendSemitones > 0.0 || st.vibratoFrom > 0.0)
                 return false;
-            if (st.channel == 0 && (fingerWheel() || st.wheelPull > 0.0 || st.wheelMotion > 0.0))
+            double expectedPull = 0.0;
+            if (st.channel != 0)
             {
-                const double pull = (fingerWheel() && lastPickedString == s)
+                expectedPull = channelBend[static_cast<size_t>(st.channel)];
+            }
+            else if (fingerWheel() || st.wheelPull > 0.0 || st.wheelMotion > 0.0)
+            {
+                expectedPull = (fingerWheel() && lastPickedString == s)
                     ? 2.0 * math::Max(mainWheelPosition, 0.0)
                     : 0.0;
-                if (st.wheelPull != pull || st.wheelMotion != pull)
+                if (st.wheelPull != expectedPull || st.wheelMotion != expectedPull)
                     return false;
             }
+            const double expectedRatio = expectedPull == 0.0 ? 1.0 : math::Pow(2.0, expectedPull / 12.0);
+            if (expectedRatio != st.bend)
+                return false;
         }
     }
     return true;
@@ -3536,7 +3553,7 @@ void StratPerformer::routeMic(const float* micLeft, const float* micRight, int s
         const double cabVolts = volts * micCabNow;
         const double levelVolts = volts * micLevelNow;
         const double roomVolts = volts * micRoomNow;
-        const bool roomOn = roomVolts > 0.0 || micRoom.Active();
+        const bool roomOn = micRoomNow > 0.0 || micRoom.Active();
         for (int i = 0; i < samples; ++i)
         {
             const float inL = micLeft[i];
