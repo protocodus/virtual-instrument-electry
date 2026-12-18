@@ -3088,29 +3088,9 @@ bool StratPerformer::controlUpdateIdle() const noexcept
     for (int s = 0; s < StratEngine::stringCount; ++s)
     {
         const StringState& st = strings[static_cast<size_t>(s)];
-        if (st.slide || st.extraPressMetres > 0.0 || st.shifting || st.releasing)
+        if (st.slide || st.extraPressMetres > 0.0 || st.shifting || st.releasing
+            || (st.note >= 0 && st.fretted))
             return false;
-        if (st.note >= 0 && st.fretted)
-        {
-            if (st.bendSemitones > 0.0 || st.vibratoFrom > 0.0)
-                return false;
-            double expectedPull = 0.0;
-            if (st.channel != 0)
-            {
-                expectedPull = channelBend[static_cast<size_t>(st.channel)];
-            }
-            else if (fingerWheel() || st.wheelPull > 0.0 || st.wheelMotion > 0.0)
-            {
-                expectedPull = (fingerWheel() && lastPickedString == s)
-                    ? 2.0 * math::Max(mainWheelPosition, 0.0)
-                    : 0.0;
-                if (st.wheelPull != expectedPull || st.wheelMotion != expectedPull)
-                    return false;
-            }
-            const double expectedRatio = expectedPull == 0.0 ? 1.0 : math::Pow(2.0, expectedPull / 12.0);
-            if (expectedRatio != st.bend)
-                return false;
-        }
     }
     return true;
 }
@@ -3133,12 +3113,9 @@ void StratPerformer::controlUpdate() noexcept
     }
     // Each cycle starts on the note, so a new cycle's rate and depth join
     // the last without a step.
-    const double vibActive = latched == Articulation::vibrato && vibratoDepth < latchedVibratoSemitones
-        ? latchedVibratoSemitones
-        : vibratoDepth;
     if (vibratoHold > 0)
         vibratoHold -= StratEngine::controlPeriod;
-    else if (vibActive > 0.0)
+    else
     {
         vibratoPhase += 2.0 * pi * vibratoCycleHz * StratEngine::controlPeriod / sampleRate;
         if (vibratoPhase > 2.0 * pi)

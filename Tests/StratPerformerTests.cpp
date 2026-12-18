@@ -5160,6 +5160,36 @@ void testPhase23PerformerFixes()
                 finite = false;
         check(finite, "turning lookahead off cleanly handles prepared state");
     }
+
+    // 11. vibratoPhase continues advancing on held fretted notes so immediate aftertouch vibrato applies at trigger.
+    {
+        auto renderAftertouchCase = [&](bool withPressure) {
+            auto p = makePerformer();
+            p->noteOn(0, 48, 100);
+            std::vector<float> a(static_cast<size_t>(45 * 64)), aR(static_cast<size_t>(45 * 64));
+            p->render(a.data(), aR.data(), 45 * 64);
+            if (withPressure)
+                p->channelPressure(1.0);
+            std::vector<float> one(1), oneR(1);
+            p->render(one.data(), oneR.data(), 1);
+            p->noteOff(0, 48);
+            std::vector<float> b(static_cast<size_t>(90 * 64)), bR(static_cast<size_t>(90 * 64));
+            p->render(b.data(), bR.data(), 90 * 64);
+            a.push_back(one[0]);
+            a.insert(a.end(), b.begin(), b.end());
+            return a;
+        };
+        const auto base = renderAftertouchCase(false);
+        const auto wet = renderAftertouchCase(true);
+        double sum = 0.0;
+        for (size_t i = 0; i < base.size(); ++i)
+        {
+            const double d = static_cast<double>(base[i]) - static_cast<double>(wet[i]);
+            sum += d * d;
+        }
+        const double rms = std::sqrt(sum / static_cast<double>(base.size()));
+        check(rms > 1e-4, "channelPressure applied right before noteOff modulates held fretted string");
+    }
 }
 
 int main()
