@@ -1506,10 +1506,11 @@ void testPalmContact()
         y.insert(y.end(), rest.begin(), rest.end());
         return y;
     };
-    const auto band = [](const std::vector<float>& y, double t, int low, int high) {
+    const auto band = [](const std::vector<float>& y, double t, double dur, int low, int high) {
         double power = 0.0;
-        for (int freq = low; freq <= high; freq += 50)
-            power += std::pow(10.0, level(y, t, 0.030, freq) / 10.0);
+        const double step = std::max(25.0, 1.0 / dur);
+        for (double freq = low; freq <= high; freq += step)
+            power += std::pow(10.0, level(y, t, dur, freq) / 10.0);
         return 10.0 * std::log10(power + 1e-30);
     };
     double baseline = 0.0;
@@ -1519,18 +1520,23 @@ void testPalmContact()
         const auto soft = stroke(60, 0.95, false, factor, 64);
         const auto finger = stroke(112, 0.95, true, factor, 64);
         const auto light = stroke(112, 0.35, false, factor, 64);
-        const double rub = band(hard, 0.035, 2400, 5900);
-        const double body = band(hard, 0.035, 50, 500);
-        const double quiet = band(soft, 0.035, 2400, 5900);
-        const double skin = band(finger, 0.035, 2400, 5900);
-        const double tail = band(hard, 0.230, 2400, 5900);
-        const double drop = band(light, 0.090, 50, 500) - band(hard, 0.090, 50, 500);
-        std::printf("Palm %dx body %.1f hard %.1f rel %.1f vs soft %.1f vs finger %.1f tail %.1f drop %.1f\n",
-                    factor, body, rub, rub - body, rub - quiet, rub - skin, tail - rub, drop);
-        check(rub - body > -28.0 && rub - body < -12.0, "an accent has texture below the pitched body");
-        check(rub - quiet > 15.0 && rub - skin > 18.0, "velocity and plectrum control the scrape");
+        // Probe the 20-45 ms early slip texture (2000-5200 Hz) after the initial
+        // pluck transient while keeping the settled body (45-95 ms) free of
+        // 1-2.5 kHz comb resonance.
+        const double rub = band(hard, 0.020, 0.025, 2000, 5200);
+        const double body = band(hard, 0.020, 0.025, 50, 500);
+        const double quiet = band(soft, 0.020, 0.025, 2000, 5200);
+        const double skin = band(finger, 0.020, 0.025, 2000, 5200);
+        const double tail = band(hard, 0.230, 0.030, 2000, 5200);
+        const double drop = band(light, 0.090, 0.030, 50, 500) - band(hard, 0.090, 0.030, 50, 500);
+        const double lateComb = band(hard, 0.045, 0.050, 1000, 2500) - band(hard, 0.045, 0.050, 50, 250);
+        std::printf("Palm %dx body %.1f hard %.1f rel %.1f vs soft %.1f vs finger %.1f tail %.1f drop %.1f lateComb %.1f\n",
+                    factor, body, rub, rub - body, rub - quiet, rub - skin, tail - rub, drop, lateComb);
+        check(rub - body > -24.0 && rub - body < -4.0, "an accent has early palm texture below the pitched body");
+        check(rub - quiet > 12.0 && rub - skin > 14.0, "velocity and plectrum control the scrape");
         check(tail < rub - 50.0, "the rough contact cannot leave a sustained noise floor");
         check(drop > 3.0, "firm contact shortens the low string more than a light palm");
+        check(lateComb <= -15.0, "settled palm body stays free of 1-2.5 kHz comb resonance");
         if (factor == 1)
             baseline = rub - body;
         else
@@ -4912,6 +4918,103 @@ void testDoubleLateGuitar()
     check(late < 1.0e-3, "Double: a very short note lets go of both guitars");
 }
 
+void testChugAttackAndLowEnd()
+{
+    namespace rigs = protocodus::dsp::rigs;
+    const auto bandDb = [](const std::vector<float>& x, double t0, double dur, int fLo, int fHi) {
+        double pwr = 0.0;
+        const double step = std::max(20.0, 1.0 / dur);
+        for (double f = fLo; f <= fHi; f += step)
+            pwr += std::pow(10.0, level(x, t0, dur, f) / 10.0);
+        return 10.0 * std::log10(pwr + 1e-30);
+    };
+
+    // 1. Heavy dry E2 palm chug: low-end body dominates settled 1000-2200 Hz comb band.
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.circuit.position = electry::StratCircuit::Position::bridge;
+        c.pickMetres = 0.056;
+        c.pick = 0.94;
+        c.oversampling = 2;
+        p->setControls(c);
+        p->modWheel(0.95);
+        p->noteOn(0, 31, 100);
+        p->noteOff(0, 31);
+        p->noteOn(0, 40, 118);
+        const auto dry = render(*p, 0.12, 64);
+        const double lo = bandDb(dry, 0.015, 0.080, 60, 240);
+        const double mid = bandDb(dry, 0.015, 0.080, 1000, 2200);
+        std::printf("Dry E2 chug (15-95ms): 60-240=%.1f dB, 1-2.2k=%.1f dB (diff %.1f dB)\n",
+                    lo, mid, mid - lo);
+        check(mid - lo <= -15.0, "dry E2 palm chug suppresses 1-2.2 kHz comb buzz");
+    }
+
+    // 2. Distorted CaliforniaLead + Modern412 E2 chug: crisp attack, deep low-end, clean body.
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.circuit.position = electry::StratCircuit::Position::bridge;
+        c.pickMetres = 0.056;
+        c.pick = 0.94;
+        c.oversampling = 2;
+        c.amp.on = true;
+        c.amp.cabinetOn = true;
+        c.amp.amp = rigs::Amp::CaliforniaLead;
+        c.amp.cabinet = rigs::Cabinet::Modern412;
+        c.amp.controls = {2, 0.71, 0.62, 0.30, 0.62, 0.60, 0.66, 0.5};
+        c.amp.mics[0] = {true, 5, 0.045, 0.03, 0.30, 0.90, -0.95, false};
+        c.amp.mics[1] = {false, 6, 0.0, 0.03, 0.0, 1.0, 0.0, false};
+        c.amp.room = 0.0;
+        c.amp.oversampling = 2;
+        p->setControls(c);
+        p->reset();
+        p->modWheel(0.95);
+        render(*p, 0.10, 64);
+        p->noteOn(0, 31, 100);
+        p->noteOff(0, 31);
+        p->noteOn(0, 40, 118);
+        const auto ampOut = render(*p, 0.12, 64);
+        const double atkHi = bandDb(ampOut, 0.0, 0.012, 2000, 6500);
+        const double atkTot = bandDb(ampOut, 0.0, 0.012, 50, 8000);
+        const double fundLo = bandDb(ampOut, 0.015, 0.080, 60, 120);
+        const double bodyLo = bandDb(ampOut, 0.015, 0.080, 60, 240);
+        const double bodyMid = bandDb(ampOut, 0.015, 0.080, 1000, 2200);
+        const double bodyTot = bandDb(ampOut, 0.015, 0.080, 50, 8000);
+        std::printf("Amp E2 chug: atk2-6.5k=%+.1f dB | 60-120=%+.1f dB 1-2.2k-vs-lo=%+.1f dB\n",
+                    atkHi - atkTot, fundLo - bodyTot, bodyMid - bodyLo);
+        check(atkHi - atkTot > -12.0, "distorted E2 chug attack carries clear 2-6.5 kHz plectrum snap");
+        check(fundLo - bodyTot >= -19.0, "distorted E2 chug preserves 60-120 Hz low-end weight");
+        check(bodyMid - bodyLo <= -14.0, "distorted E2 chug keeps 1-2.2 kHz body clean below low end");
+    }
+
+    // 3. Monotonic pick-position clearance under palm mute + preserved open-wheel stroke.
+    {
+        auto renderPos = [](double wheel, double pickMetres) {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.circuit.position = electry::StratCircuit::Position::bridge;
+            c.pickMetres = pickMetres;
+            p->setControls(c);
+            p->modWheel(wheel);
+            p->noteOn(0, 40, 110);
+            return render(*p, 0.06, 64);
+        };
+        const auto nearBridge = renderPos(0.95, 0.035);
+        const auto midBridge = renderPos(0.95, 0.075);
+        const auto farBridge = renderPos(0.95, 0.120);
+        const double eNear = bandDb(nearBridge, 0.005, 0.045, 80, 200);
+        const double eMid = bandDb(midBridge, 0.005, 0.045, 80, 200);
+        const double eFar = bandDb(farBridge, 0.005, 0.045, 80, 200);
+        std::printf("Palm pickMetres low-band (35/75/120 mm): %.2f / %.2f / %.2f dB\n", eNear, eMid, eFar);
+        check(eNear < eMid && eMid < eFar, "pickMetres stays strictly monotonic under palm mute");
+
+        const auto openA = renderPos(0.0, 0.109);
+        const auto openB = renderPos(0.0, 0.109);
+        check(openA == openB && energy(openA, 0.0, 0.06) > 1e-4, "unmuted wheel=0 stroke remains deterministic and full");
+    }
+}
+
 void testPhase23PerformerFixes()
 {
     // 1. Oldest-order duplicate noteOff releases the earlier note first.
@@ -5277,6 +5380,7 @@ int main()
     testDoubleLateGuitar();
     testVibratoResetDoubleToggleAndSilenceReentry();
     testPhase23PerformerFixes();
+    testChugAttackAndLowEnd();
     if (failures == 0)
         std::printf("StratPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

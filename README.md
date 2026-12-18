@@ -62,6 +62,14 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.6 — 2026-12-18 — Sharper, heavier, more organic palm-muted chugs
+
+- **`StratPerformer` & `StratString` (palm-mute contact & attack physics):**
+  - Widened firm wound-string palm-heel contact (`20 → 25 mm`, width `15 → 23 mm`) toward string impedance (`~1.85 kg/s`) so upper-mid comb harmonics are absorbed cleanly instead of reflecting `1–2 kHz` fizz while preserving `82 Hz` fundamental weight and fret-21 tuning accuracy.
+  - Added smooth monotonic pick-to-palm clearance on bridge-near picks and kept firm wound-string chug strokes crisp in grip stiffness, wrap-ridge edge bite, and release speed; tightened attack-coupled palm friction (`48 ms`, `1350 Hz`) to eliminate sustained mid-band ring-modulation buzz.
+- **`ProtocodusDSP` (`AmpRig` high-gain chug & oversized 4×12 voicing):**
+  - Lowered pre-amp tight high-pass corners on `CaliforniaLead` ch 2 (`160 → 95 Hz`) and `BritishCrunch` ch 2 (`180 → 130 Hz`), deepened channel-2 tail recovery (`19 → 23 dB` max depth), and gave `Modern412` oversized `0.048 m³` closed-box compliance with `115 Hz` low-end enclosure resonance.
+
 ### 3.12.5 — 2026-12-18 — Lower CPU, MPE/state/UI polish, and DSP hardening
 
 - **CPU and hot-path optimizations:**

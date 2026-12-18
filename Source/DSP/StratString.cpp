@@ -90,7 +90,7 @@ constexpr double ridgeSpeed = 0.1;
 constexpr float roughness = 0.018f;
 constexpr double pickClockRate = 48000.0;
 constexpr double palmTextureRate = 24000.0;
-constexpr double palmContactSeconds = 0.090;
+constexpr double palmContactSeconds = 0.048;
 // A pressing finger meets its fret at this share of the speed a rigid
 // quarter-cosine stroke would: fitted in StratPerformer so the ticks sit at
 // the recordings' level.
@@ -300,7 +300,7 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
     rubLp2.Set(2000.0, sampleRate);
     pickHpPole = static_cast<float>(math::Exp(-2.0 * pi * 5000.0 / pickClockRate));
     pickTopCap.Set(9500.0, pickClockRate);
-    palm.texture = filters::Design(filters::Shape::BandPass, 1650.0, 0.88, 0.0, palmTextureRate);
+    palm.texture = filters::Design(filters::Shape::BandPass, 1350.0, 0.80, 0.0, palmTextureRate);
 
     tuned = false;
     openDispersionHz = -1.0;
@@ -1171,7 +1171,7 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         // The winding slips less as the heel bears down. Scale the
         // contact variation only, leaving the pick edge intact.
         palm.depth = static_cast<float>(slip * clamp(
-            0.49 * pickTransientDepth + 0.13 * strokeMetresPerSecond, 0.0, 1.0)
+            0.34 * pickTransientDepth + 0.08 * strokeMetresPerSecond, 0.0, 0.70)
             / (1.0 + 0.105 * dampers[0].resistance));
         palm.remaining = static_cast<int>(sampleRate * palmContactSeconds / speed);
     }
@@ -1497,8 +1497,8 @@ float StratString::palmLoss(float mean) noexcept
     // follows the remaining rail velocity even during this short window.
     const float remaining = static_cast<float>(--palm.remaining) * palm.step;
     constexpr float duration = static_cast<float>(palmContactSeconds * palmTextureRate);
-    constexpr float rise = static_cast<float>(0.016 * palmTextureRate);
-    constexpr float fall = static_cast<float>(0.050 * palmTextureRate);
+    constexpr float rise = static_cast<float>(0.004 * palmTextureRate);
+    constexpr float fall = static_cast<float>(0.032 * palmTextureRate);
     const float fade = math::Clamp(math::Min(remaining / fall, (duration - remaining) / rise), 0.0f, 1.0f);
     // Keep every instantaneous absorption passive, including a partial ramp.
     return mean + mean * (1.0f - mean) * palm.depth * fade * math::Clamp(noise * 1.6f, -1.0f, 1.0f);
