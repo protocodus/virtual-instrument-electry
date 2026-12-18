@@ -76,7 +76,10 @@ public:
     // spacing: at the open string's speed it is kept at or above 28 kHz,
     // past the 2x and 4x decimators. At 44.1 or 48 kHz every rail sample is a
     // point, and the high E's 21.4 kHz is in the band (README, Known gaps).
-    int pointStride(int string) const noexcept { return stride[static_cast<size_t>(string)]; }
+    int pointStride(int string) const noexcept
+    {
+        return (string >= 0 && string < stringCount) ? stride[static_cast<size_t>(string)] : 1;
+    }
 
     // One sample of one string's points, after its leave(): `points` of each
     // plane's velocity (m/s, toward the poles and along the top), every
@@ -86,8 +89,18 @@ public:
              double metresPerSample) noexcept;
     // The same, with the velocities written in place beforehand, to
     // towardPolesSlot(string) and alongTopSlot(string), maxPoints each.
-    float* towardPolesSlot(int string) noexcept { return lines[static_cast<size_t>(string)].heldZ[static_cast<size_t>(lane)].data(); }
-    float* alongTopSlot(int string) noexcept { return lines[static_cast<size_t>(string)].heldY[static_cast<size_t>(lane)].data(); }
+    float* towardPolesSlot(int string) noexcept
+    {
+        if (string < 0 || string >= stringCount)
+            return nullptr;
+        return lines[static_cast<size_t>(string)].heldZ[static_cast<size_t>(lane)].data();
+    }
+    float* alongTopSlot(int string) noexcept
+    {
+        if (string < 0 || string >= stringCount)
+            return nullptr;
+        return lines[static_cast<size_t>(string)].heldY[static_cast<size_t>(lane)].data();
+    }
     void add(int string, int points, double metresPerSample) noexcept;
     // One sample of the wood: StratBody's shaped modes' velocities
     // (StratBody::modeVelocity), after its move(); before next().
@@ -105,51 +118,49 @@ public:
     static constexpr double heightMetres = 0.08;
 
 private:
-    // Four samples' sources go to the air together, each entry a four-lane
-    // multiply-add. A source reaches the microphone 8 cm away at the
-    // earliest, 10 samples at 44.1 kHz, so a block is in the ring before
-    // the first of its samples is due (design() holds every delay to a
-    // block at rates under 17 kHz, where 8 cm is less).
-    static constexpr int block = 4;
+    // Up to eight samples' sources go to the air together, each entry two
+    // four-lane multiply-adds. At 44.1+ kHz the closest source (8 cm) is
+    // 10+ samples away; at lower rates activeBlock drops to 4 or 1 so every
+    // block enters the ring before its first sample is due.
+    static constexpr int maxBlock = 8;
     static constexpr int ringSize = 2048; // over 0.8 m at 384 kHz
     static constexpr int ringMask = ringSize - 1;
     static constexpr int images = 2;      // the string and its image in the top
     static constexpr int sources = images * maxPoints;
-    // Each source reaches the two samples either side of its delay.
-    static constexpr int entries = 2 * sources;
+    // One entry per source holds both interpolation weights for adjacent bins.
+    static constexpr int entries = sources;
 
     void design(int string, double metresPerPoint, int points) noexcept;
     void designWood() noexcept;
     // Sends a string's staged samples to the air, `head` being the ring's
     // place for the block's first sample.
     void scatter(int string, int head) noexcept;
+    void scatterWood(int head) noexcept;
+    void foldRingTail() noexcept;
     struct Line;
     // Makes the block's sources from the velocities add() kept, lane by
-    // lane in the order they came, as add() would have made them a sample
-    // at a time: done four samples at once, each source's four lanes are
-    // one vector.
-    void stage(Line& line) const noexcept;
+    // lane in the order they came, transposed to block-contiguous vectors in
+    // the shared `staged` workspace.
+    void stage(Line& line) noexcept;
 
     // One string's sources: each point and its image. A source's sample is
     // its velocities and their derivatives weighted (n near, f far; z toward
-    // the poles, y along the top); the air takes it at its delay, split
-    // between two samples. Entries are kept in the order of the samples
-    // they reach: each of a run of samples (`bins` of them from firstSlot)
-    // sums its own.
+    // the poles, y along the top); the air splits it across two adjacent
+    // samples with weights w0 = 1 - split and w1 = split. Entries are
+    // bucketed by their first bin.
     struct Entry
     {
         std::uint32_t staged = 0; // the source's first lane in `staged`
-        float weight = 0.0f;
+        float w0 = 0.0f;
+        float w1 = 0.0f;
     };
     struct Line
     {
         std::array<float, sources> nz {}, ny {}, fz {}, fy {};
-        // A block's samples of each source, its four lanes together.
-        std::array<float, sources * block> staged {};
         // A block's velocities of each point as add() was given them, lane
         // by lane, and how many points each lane had.
-        std::array<std::array<float, maxPoints>, block> heldZ {}, heldY {};
-        std::array<int, block> held {};
+        std::array<std::array<float, maxPoints>, maxBlock> heldZ {}, heldY {};
+        std::array<int, maxBlock> held {};
         std::array<Entry, entries> entry {};
         static_assert(entries <= 65535 && ringSize <= 65535);
         std::array<std::uint16_t, ringSize + 1> binStart {};
@@ -158,20 +169,22 @@ private:
         int bins = 0;
         std::array<float, maxPoints> lastZ {}, lastY {};
         double designedMetres = 0.0; // metres a point the weights were made for
-        int previousPoints = 0;     // potentially nonzero prefix of the last staged block
+        int previousPoints = 0;      // potentially nonzero prefix of the last staged block
         int designedPoints = 0;
         unsigned staging = 0;        // the block's lanes add() has held
         bool primed = false;         // lastZ and lastY hold the previous sample
     };
 
     std::array<Line, stringCount> lines {};
-    // design()'s working space, kept here rather than on the audio thread's stack.
+    // Shared scratch for stage() + design() (kept off the audio stack and out of each Line).
+    std::array<float, sources * maxBlock> staged {};
     std::array<int, sources> slot {};
     std::array<float, sources> split {};
     std::array<int, ringSize> fill {};
-    // The air: block - 1 more slots past the end take a block's last lanes
-    // where it runs over, and are folded back onto the start.
-    std::array<float, ringSize + block - 1> ring {};
+    // The air: maxBlock - 1 extra slots past the end absorb block tail writes
+    // when crossing ringSize and are folded back onto the start when wrapped.
+    std::array<float, ringSize + maxBlock - 1> ring {};
+    int activeBlock = 4;
     int head = 0;
     int lane = 0; // the sample within the block
     double rate = 48000.0;
@@ -182,19 +195,19 @@ private:
     // The wood, saddle to nut, a point every eightieth of the scale (8 mm).
     static constexpr int woodPoints = 81;
     static constexpr int woodModes = StratBody::shapedCount;
-    // Mode by mode, a lane a point, rounded up to whole Float4s (the
-    // points past the nut have no shape and no weight).
-    static constexpr int woodLanes = (woodPoints + 3) / 4 * 4;
-    std::array<std::array<float, woodLanes>, woodModes> woodShape {};
-    std::array<float, woodLanes> woodNear {}, woodFar {}, woodLast {}, woodSource {};
+    std::array<std::array<float, woodPoints>, woodModes> woodShape {};
+    std::array<float, woodPoints> woodNear {}, woodFar {}, woodLast {};
     std::array<float, woodPoints> woodSplit {};
     std::array<int, woodPoints> woodSlot {};
+    std::array<std::array<float, woodModes>, maxBlock> woodHeld {};
+    unsigned woodStaged = 0;
     bool woodPrimed = false;
 };
 
 inline void StringMic::prepare(double stringRate) noexcept
 {
     rate = sanitizeSampleRate(stringRate);
+    activeBlock = rate >= 35000.0 ? 8 : (rate >= 18000.0 ? 4 : 1);
     constexpr double c = 343.2; // air at 20 C, m/s (spec)
     for (int s = 0; s < stringCount; ++s)
     {
@@ -226,22 +239,12 @@ inline void StringMic::designWood() noexcept
         double halfWidth, halfDepth, below;
         if (x < joint)
         {
-            // The body: 1-3/4 in thick (spec); about 28 cm across under the
-            // strings between the saddles and the neck pocket (estimate,
-            // between the waist and the horns of a Stratocaster's outline);
-            // its middle 9 mm to the guard (StringMic::design), the guard
-            // 2.3 mm (estimate) and half the body under the strings.
             halfWidth = 0.14;
             halfDepth = 0.5 * 1.75 * inch;
             below = 0.009 + 0.0023 + halfDepth;
         }
         else
         {
-            // The neck: 1.650 in wide at the nut and about 2.2 in at the
-            // 21st fret (spec, Fender's American Standard), 22 mm deep with
-            // its fingerboard (estimate, a "C" profile's 0.82 to 0.90 in),
-            // its middle 3 mm (an ordinary action over the frets, estimate)
-            // and half its depth under the strings.
             const double toNut = (scale - x) / (scale - fret21);
             halfWidth = 0.5 * (1.650 * inch + (2.2 - 1.650) * inch * toNut);
             halfDepth = 0.011;
@@ -255,7 +258,7 @@ inline void StringMic::designWood() noexcept
         // microphone, as the strings' (StratString::leave's neck velocity).
         const double cosZ = -dz / r;
         double delay = r / c * rate;
-        delay = delay < 1.0 ? 1.0 : delay;
+        delay = delay < activeBlock ? activeBlock : delay;
         const int whole = static_cast<int>(delay);
         const size_t q = static_cast<size_t>(p);
         woodSlot[q] = whole;
@@ -267,32 +270,105 @@ inline void StringMic::designWood() noexcept
     }
 }
 
+inline void StringMic::foldRingTail() noexcept
+{
+    for (int j = 0; j < activeBlock - 1; ++j)
+    {
+        ring[static_cast<size_t>(j)] += ring[static_cast<size_t>(ringSize + j)];
+        ring[static_cast<size_t>(ringSize + j)] = 0.0f;
+    }
+}
+
 inline void StringMic::addWood(const float* modeVelocity) noexcept
 {
+    if (!modeVelocity)
+        return;
+    for (int m = 0; m < woodModes; ++m)
+        woodHeld[static_cast<size_t>(lane)][static_cast<size_t>(m)]
+            = isFinite(modeVelocity[m]) ? modeVelocity[m] : 0.0f;
+    woodStaged |= 1u << lane;
+}
+
+inline void StringMic::scatterWood(int at) noexcept
+{
+    if (woodStaged == 0)
+        return;
     using protocodus::dsp::math::Float4;
     using protocodus::dsp::math::MulAdd;
-    // Four points at a time, each lane the scalar sum's arithmetic in its
-    // order (MulAdd, so a compiler contracting `v += s * m` contracts these
-    // alike).
-    const Float4 perSecond = Float4::Splat(static_cast<float>(rate));
-    for (int p = 0; p < woodLanes; p += 4)
+    const float perSecond = static_cast<float>(rate);
+    const unsigned stagedMask = woodStaged;
+    woodStaged = 0;
+    const bool fullBlock = (stagedMask == (1u << activeBlock) - 1);
+    float* air = ring.data();
+    bool wrappedTail = false;
+
+    if (activeBlock == 8 && fullBlock)
     {
-        Float4 v = Float4::Splat(0.0f);
-        for (int m = 0; m < woodModes; ++m)
-            v = MulAdd(v, Float4::Load(woodShape[static_cast<size_t>(m)].data() + p), Float4::Splat(modeVelocity[m]));
-        const Float4 a = woodPrimed ? (v - Float4::Load(woodLast.data() + p)) * perSecond : Float4::Splat(0.0f);
-        v.Store(woodLast.data() + p);
-        MulAdd(Float4::Load(woodNear.data() + p) * v, Float4::Load(woodFar.data() + p), a).Store(woodSource.data() + p);
+        const Float4 m0Lo = Float4::Of(woodHeld[0][0], woodHeld[1][0], woodHeld[2][0], woodHeld[3][0]);
+        const Float4 m0Hi = Float4::Of(woodHeld[4][0], woodHeld[5][0], woodHeld[6][0], woodHeld[7][0]);
+        const Float4 m1Lo = Float4::Of(woodHeld[0][1], woodHeld[1][1], woodHeld[2][1], woodHeld[3][1]);
+        const Float4 m1Hi = Float4::Of(woodHeld[4][1], woodHeld[5][1], woodHeld[6][1], woodHeld[7][1]);
+        const Float4 m2Lo = Float4::Of(woodHeld[0][2], woodHeld[1][2], woodHeld[2][2], woodHeld[3][2]);
+        const Float4 m2Hi = Float4::Of(woodHeld[4][2], woodHeld[5][2], woodHeld[6][2], woodHeld[7][2]);
+        const Float4 perLane = Float4::Splat(perSecond);
+        for (int p = 0; p < woodPoints; ++p)
+        {
+            const size_t q = static_cast<size_t>(p);
+            const Float4 s0 = Float4::Splat(woodShape[0][q]);
+            const Float4 s1 = Float4::Splat(woodShape[1][q]);
+            const Float4 s2 = Float4::Splat(woodShape[2][q]);
+            const Float4 vLo = MulAdd(MulAdd(s0 * m0Lo, s1, m1Lo), s2, m2Lo);
+            const Float4 vHi = MulAdd(MulAdd(s0 * m0Hi, s1, m1Hi), s2, m2Hi);
+            const Float4 prevLo = Float4::Of(woodLast[q], vLo[0], vLo[1], vLo[2]);
+            const Float4 prevHi = Float4::Of(vLo[3], vHi[0], vHi[1], vHi[2]);
+            Float4 aLo = (vLo - prevLo) * perLane;
+            const Float4 aHi = (vHi - prevHi) * perLane;
+            if (!woodPrimed)
+                aLo = Float4::Of(0.0f, aLo[1], aLo[2], aLo[3]);
+            woodLast[q] = vHi[3];
+            const Float4 near = Float4::Splat(woodNear[q]);
+            const Float4 far = Float4::Splat(woodFar[q]);
+            const Float4 srcLo = MulAdd(near * vLo, far, aLo);
+            const Float4 srcHi = MulAdd(near * vHi, far, aHi);
+            const Float4 w1 = Float4::Splat(woodSplit[q]);
+            const Float4 w0 = Float4::Splat(1.0f - woodSplit[q]);
+            const int b0 = (at + woodSlot[q]) & ringMask;
+            const int b1 = (b0 + 1) & ringMask;
+            if (b0 > ringSize - 8 || b1 > ringSize - 8)
+                wrappedTail = true;
+            (Float4::Load(air + b0) + w0 * srcLo).Store(air + b0);
+            (Float4::Load(air + b0 + 4) + w0 * srcHi).Store(air + b0 + 4);
+            (Float4::Load(air + b1) + w1 * srcLo).Store(air + b1);
+            (Float4::Load(air + b1 + 4) + w1 * srcHi).Store(air + b1 + 4);
+        }
+        woodPrimed = true;
     }
-    for (int p = 0; p < woodPoints; ++p)
+    else
     {
-        const size_t q = static_cast<size_t>(p);
-        const float source = woodSource[q];
-        // next() reads `head` this sample: a delay of d samples lands d on.
-        ring[static_cast<size_t>((head + woodSlot[q]) & ringMask)] += (1.0f - woodSplit[q]) * source;
-        ring[static_cast<size_t>((head + woodSlot[q] + 1) & ringMask)] += woodSplit[q] * source;
+        for (int l = 0; l < activeBlock; ++l)
+        {
+            if ((stagedMask & (1u << l)) == 0)
+                continue;
+            const auto& mv = woodHeld[static_cast<size_t>(l)];
+            for (int p = 0; p < woodPoints; ++p)
+            {
+                const size_t q = static_cast<size_t>(p);
+                float v = 0.0f;
+                for (int m = 0; m < woodModes; ++m)
+                    v += woodShape[static_cast<size_t>(m)][q] * mv[static_cast<size_t>(m)];
+                const float a = woodPrimed ? (v - woodLast[q]) * perSecond : 0.0f;
+                woodLast[q] = v;
+                const float src = woodNear[q] * v + woodFar[q] * a;
+                const int b0 = (at + l + woodSlot[q]) & ringMask;
+                const int b1 = (b0 + 1) & ringMask;
+                air[b0] += (1.0f - woodSplit[q]) * src;
+                air[b1] += woodSplit[q] * src;
+            }
+            woodPrimed = true;
+        }
     }
-    woodPrimed = true;
+    if (wrappedTail)
+        foldRingTail();
 }
 
 inline void StringMic::reset() noexcept
@@ -303,6 +379,7 @@ inline void StringMic::reset() noexcept
     lastRing = 0.0;
     primedOut = false;
     woodLast.fill(0.0f);
+    woodStaged = 0;
     woodPrimed = false;
     for (Line& line : lines)
     {
@@ -353,7 +430,7 @@ inline void StringMic::design(int string, double metresPerPoint, int points) noe
             const double cosZ = i == 0 ? -dz / r : dz / r;
             const double cosY = dy / r;
             double delay = r / c * rate;
-            delay = delay < block ? block : delay;
+            delay = delay < activeBlock ? activeBlock : delay;
             const int whole = static_cast<int>(delay);
             const size_t q = static_cast<size_t>(i * maxPoints + p);
             slot[q] = whole;
@@ -375,7 +452,7 @@ inline void StringMic::design(int string, double metresPerPoint, int points) noe
     // like the tail cleared in stage() for a fixed design.
     for (int p = points; p < line.designedPoints; ++p)
         line.lastZ[static_cast<size_t>(p)] = line.lastY[static_cast<size_t>(p)] = 0.0f;
-    // Every source's two entries, bin by bin.
+    // One entry per source, bucketed at its primary delay bin.
     line.firstSlot = lowest;
     line.bins = highest - lowest + 1;
     for (int b = 0; b <= line.bins; ++b)
@@ -385,7 +462,6 @@ inline void StringMic::design(int string, double metresPerPoint, int points) noe
         {
             const int b = slot[static_cast<size_t>(i * maxPoints + p)] - lowest;
             ++line.binStart[static_cast<size_t>(b + 1)];
-            ++line.binStart[static_cast<size_t>(b + 2)];
         }
     for (int b = 0; b < line.bins; ++b)
         line.binStart[static_cast<size_t>(b + 1)] += line.binStart[static_cast<size_t>(b)];
@@ -396,17 +472,16 @@ inline void StringMic::design(int string, double metresPerPoint, int points) noe
         {
             const size_t q = static_cast<size_t>(i * maxPoints + p);
             const int b = slot[q] - lowest;
-            Entry& now = line.entry[static_cast<size_t>(fill[static_cast<size_t>(b)]++)];
-            Entry& later = line.entry[static_cast<size_t>(fill[static_cast<size_t>(b + 1)]++)];
-            now = {static_cast<std::uint32_t>(q * block), 1.0f - split[q]};
-            later = {static_cast<std::uint32_t>(q * block), split[q]};
+            const float w1 = split[q];
+            line.entry[static_cast<size_t>(fill[static_cast<size_t>(b)]++)]
+                = {static_cast<std::uint32_t>(q * maxBlock), 1.0f - w1, w1};
         }
     line.designedMetres = metresPerPoint;
     line.designedPoints = points;
     line.previousPoints = points;
 }
 
-inline void StringMic::stage(Line& line) const noexcept
+inline void StringMic::stage(Line& line) noexcept
 {
     using protocodus::dsp::math::Float4;
     using protocodus::dsp::math::MulAdd;
@@ -418,23 +493,23 @@ inline void StringMic::stage(Line& line) const noexcept
     const float* fy = line.fy.data();
     float* lastZ = line.lastZ.data();
     float* lastY = line.lastY.data();
-    float* staged = line.staged.data();
+    float* stagedPtr = staged.data();
     const int points = line.held[0];
-    if (line.staging == (1u << block) - 1 && line.held[1] == points && line.held[2] == points
-        && line.held[3] == points)
+    bool uniformBlock = (line.staging == (1u << activeBlock) - 1);
+    for (int l = 1; uniformBlock && l < activeBlock; ++l)
+        uniformBlock = (line.held[static_cast<size_t>(l)] == points);
+
+    if (uniformBlock && activeBlock >= 4)
     {
-        // Every lane held, each with the same points: each lane's derivative
-        // is taken from the lane before, the first's from the last block.
-        // MulAdd, so that a compiler contracting the scalar loop's
-        // multiply-adds contracts these alike.
-        // Four points at a time the lanes are the points, a row each sample,
-        // and the sources are made a sample at a time as add() would; the
-        // two rows of sources are then turned to a source's four samples.
-        const float* z[block] = {line.heldZ[0].data(), line.heldZ[1].data(), line.heldZ[2].data(),
-                                 line.heldZ[3].data()};
-        const float* y[block] = {line.heldY[0].data(), line.heldY[1].data(), line.heldY[2].data(),
-                                 line.heldY[3].data()};
+        const float* z[maxBlock] {};
+        const float* y[maxBlock] {};
+        for (int l = 0; l < activeBlock; ++l)
+        {
+            z[l] = line.heldZ[static_cast<size_t>(l)].data();
+            y[l] = line.heldY[static_cast<size_t>(l)].data();
+        }
         const Float4 perLane = Float4::Splat(perSecond);
+        const int halves = activeBlock / 4;
         int p = 0;
         for (; p + 4 <= points; p += 4)
         {
@@ -444,70 +519,69 @@ inline void StringMic::stage(Line& line) const noexcept
             const Float4 nzq = Float4::Load(nz + q), nyq = Float4::Load(ny + q);
             const Float4 fzq = Float4::Load(fz + q), fyq = Float4::Load(fy + q);
             Float4 beforeZ = Float4::Load(lastZ + p), beforeY = Float4::Load(lastY + p);
-            Float4 near[block], image[block];
-            for (int l = 0; l < block; ++l)
+            for (int h = 0; h < halves; ++h)
             {
-                const Float4 vz = Float4::Load(z[l] + p), vy = Float4::Load(y[l] + p);
-                const Float4 az = (vz - beforeZ) * perLane;
-                const Float4 ay = (vy - beforeY) * perLane;
-                near[l] = MulAdd(MulAdd(MulAdd(nzp * vz, nyp, vy), fzp, az), fyp, ay);
-                image[l] = MulAdd(MulAdd(MulAdd(nzq * vz, nyq, vy), fzq, az), fyq, ay);
-                beforeZ = vz;
-                beforeY = vy;
+                const int base = h * 4;
+                Float4 near[4], image[4];
+                for (int l = 0; l < 4; ++l)
+                {
+                    const Float4 vz = Float4::Load(z[base + l] + p);
+                    const Float4 vy = Float4::Load(y[base + l] + p);
+                    const Float4 az = (vz - beforeZ) * perLane;
+                    const Float4 ay = (vy - beforeY) * perLane;
+                    near[l] = MulAdd(MulAdd(MulAdd(nzp * vz, nyp, vy), fzp, az), fyp, ay);
+                    image[l] = MulAdd(MulAdd(MulAdd(nzq * vz, nyq, vy), fzq, az), fyq, ay);
+                    beforeZ = vz;
+                    beforeY = vy;
+                }
+                protocodus::dsp::math::Transpose4x4(near[0], near[1], near[2], near[3]);
+                protocodus::dsp::math::Transpose4x4(image[0], image[1], image[2], image[3]);
+                for (int j = 0; j < 4; ++j)
+                {
+                    near[j].Store(stagedPtr + (p + j) * maxBlock + base);
+                    image[j].Store(stagedPtr + (q + j) * maxBlock + base);
+                }
             }
             beforeZ.Store(lastZ + p);
             beforeY.Store(lastY + p);
-            protocodus::dsp::math::Transpose4x4(near[0], near[1], near[2], near[3]);
-            protocodus::dsp::math::Transpose4x4(image[0], image[1], image[2], image[3]);
-            for (int j = 0; j < 4; ++j)
-            {
-                near[j].Store(staged + (p + j) * block);
-                image[j].Store(staged + (q + j) * block);
-            }
         }
         for (; p < points; ++p)
         {
             const int q = maxPoints + p;
-            for (int l = 0; l < block; ++l)
+            for (int l = 0; l < activeBlock; ++l)
             {
                 const float vz = z[l][p], vy = y[l][p];
                 const float az = (vz - lastZ[p]) * perSecond;
                 const float ay = (vy - lastY[p]) * perSecond;
-                staged[p * block + l] = nz[p] * vz + ny[p] * vy + fz[p] * az + fy[p] * ay;
-                staged[q * block + l] = nz[q] * vz + ny[q] * vy + fz[q] * az + fy[q] * ay;
+                stagedPtr[p * maxBlock + l] = nz[p] * vz + ny[p] * vy + fz[p] * az + fy[p] * ay;
+                stagedPtr[q * maxBlock + l] = nz[q] * vz + ny[q] * vy + fz[q] * az + fy[q] * ay;
                 lastZ[p] = vz;
                 lastY[p] = vy;
             }
         }
-        // Outside the previous block's span both the staged sources and
-        // their derivative histories are already zero.
-        for (int p = points; p < line.previousPoints; ++p)
+        for (int pZero = points; pZero < line.previousPoints; ++pZero)
         {
-            for (int l = 0; l < block; ++l)
+            for (int l = 0; l < activeBlock; ++l)
             {
-                staged[p * block + l] = 0.0f;
-                staged[(maxPoints + p) * block + l] = 0.0f;
+                stagedPtr[pZero * maxBlock + l] = 0.0f;
+                stagedPtr[(maxPoints + pZero) * maxBlock + l] = 0.0f;
             }
-            lastZ[p] = 0.0f;
-            lastY[p] = 0.0f;
+            lastZ[pZero] = 0.0f;
+            lastY[pZero] = 0.0f;
         }
         line.previousPoints = points;
         return;
     }
+
     line.previousPoints = designed;
-    // Otherwise a sample at a time, as add() came. A lane add() did not
-    // hold (the string came to rest within the block, or the block was sent
-    // early) is silent and leaves the last velocities as they were. Past a
-    // lane's points the string is still (past a fret): silent, and its
-    // points start again from rest.
-    for (int l = 0; l < block; ++l)
+    for (int l = 0; l < activeBlock; ++l)
     {
         if ((line.staging & (1u << l)) == 0)
         {
             for (int p = 0; p < designed; ++p)
             {
-                staged[p * block + l] = 0.0f;
-                staged[(maxPoints + p) * block + l] = 0.0f;
+                stagedPtr[p * maxBlock + l] = 0.0f;
+                stagedPtr[(maxPoints + p) * maxBlock + l] = 0.0f;
             }
             continue;
         }
@@ -520,15 +594,15 @@ inline void StringMic::stage(Line& line) const noexcept
             const float az = (vz - lastZ[p]) * perSecond;
             const float ay = (vy - lastY[p]) * perSecond;
             const int q = maxPoints + p;
-            staged[p * block + l] = nz[p] * vz + ny[p] * vy + fz[p] * az + fy[p] * ay;
-            staged[q * block + l] = nz[q] * vz + ny[q] * vy + fz[q] * az + fy[q] * ay;
+            stagedPtr[p * maxBlock + l] = nz[p] * vz + ny[p] * vy + fz[p] * az + fy[p] * ay;
+            stagedPtr[q * maxBlock + l] = nz[q] * vz + ny[q] * vy + fz[q] * az + fy[q] * ay;
             lastZ[p] = vz;
             lastY[p] = vy;
         }
         for (int p = count; p < designed; ++p)
         {
-            staged[p * block + l] = 0.0f;
-            staged[(maxPoints + p) * block + l] = 0.0f;
+            stagedPtr[p * maxBlock + l] = 0.0f;
+            stagedPtr[(maxPoints + p) * maxBlock + l] = 0.0f;
             lastZ[p] = 0.0f;
             lastY[p] = 0.0f;
         }
@@ -538,51 +612,129 @@ inline void StringMic::stage(Line& line) const noexcept
 inline void StringMic::scatter(int string, int at) noexcept
 {
     using protocodus::dsp::math::Float4;
+    using protocodus::dsp::math::MulAdd;
     Line& line = lines[static_cast<size_t>(string)];
     if (line.staging == 0)
         return;
     stage(line);
+    if (line.previousPoints <= 0)
+    {
+        line.staging = 0;
+        return;
+    }
     const int last = line.lastSlot[static_cast<size_t>(line.previousPoints - 1)];
     const int bins = last + 1 - line.firstSlot;
     line.staging = 0;
-    const float* staged = line.staged.data();
+    const float* stagedPtr = staged.data();
     const Entry* entry = line.entry.data();
     const auto* start = line.binStart.data();
     float* air = ring.data();
-    // Adjacent bins overlap by three samples. Carry those lanes in a
-    // register instead of reloading a four-float window immediately after
-    // a shifted store. Finish the window at wrap before restarting at 0,
-    // preserving the ring extension and each sample's summation order.
+    bool wrappedTail = false;
     int b = 0;
-    while (b < bins)
+    if (activeBlock == 8)
     {
-        const int offset = (at + line.firstSlot + b) & ringMask;
-        const int end = protocodus::dsp::math::Min(bins, b + ringSize - offset);
-        float* to = air + offset;
-        Float4 window = Float4::Load(to);
-        for (;;)
+        Float4 carryLo = Float4::Splat(0.0f);
+        Float4 carryHi = Float4::Splat(0.0f);
+        while (b < bins)
         {
-            Float4 sum = Float4::Splat(0.0f);
-            for (int e = start[b]; e < start[b + 1]; ++e)
-                sum += Float4::Splat(entry[e].weight) * Float4::Load(staged + entry[e].staged);
-            window += sum;
-            if (++b == end)
-                break;
-            *to++ = window[0];
-            window = Float4::Of(window[1], window[2], window[3], to[3]);
+            const int offset = (at + line.firstSlot + b) & ringMask;
+            const int end = protocodus::dsp::math::Min(bins, b + ringSize - offset);
+            if (offset + (end - b - 1) > ringSize - 8)
+                wrappedTail = true;
+            float* to = air + offset;
+            Float4 winLo = Float4::Load(to);
+            Float4 winHi = Float4::Load(to + 4);
+            for (;;)
+            {
+                Float4 sum0Lo = carryLo;
+                Float4 sum0Hi = carryHi;
+                Float4 sum1Lo = Float4::Splat(0.0f);
+                Float4 sum1Hi = Float4::Splat(0.0f);
+                for (int e = start[b]; e < start[b + 1]; ++e)
+                {
+                    const float* sptr = stagedPtr + entry[e].staged;
+                    const Float4 vLo = Float4::Load(sptr);
+                    const Float4 vHi = Float4::Load(sptr + 4);
+                    const Float4 w0 = Float4::Splat(entry[e].w0);
+                    const Float4 w1 = Float4::Splat(entry[e].w1);
+                    sum0Lo = MulAdd(sum0Lo, w0, vLo);
+                    sum0Hi = MulAdd(sum0Hi, w0, vHi);
+                    sum1Lo = MulAdd(sum1Lo, w1, vLo);
+                    sum1Hi = MulAdd(sum1Hi, w1, vHi);
+                }
+                winLo += sum0Lo;
+                winHi += sum0Hi;
+                carryLo = sum1Lo;
+                carryHi = sum1Hi;
+                if (++b == end)
+                    break;
+                *to++ = winLo[0];
+                winLo = Float4::Of(winLo[1], winLo[2], winLo[3], winHi[0]);
+                winHi = Float4::Of(winHi[1], winHi[2], winHi[3], to[7]);
+            }
+            winLo.Store(to);
+            winHi.Store(to + 4);
         }
-        window.Store(to);
     }
-    for (int j = 0; j < block - 1; ++j)
+    else if (activeBlock == 4)
     {
-        ring[static_cast<size_t>(j)] += ring[static_cast<size_t>(ringSize + j)];
-        ring[static_cast<size_t>(ringSize + j)] = 0.0f;
+        Float4 carry = Float4::Splat(0.0f);
+        while (b < bins)
+        {
+            const int offset = (at + line.firstSlot + b) & ringMask;
+            const int end = protocodus::dsp::math::Min(bins, b + ringSize - offset);
+            if (offset + (end - b - 1) > ringSize - 4)
+                wrappedTail = true;
+            float* to = air + offset;
+            Float4 window = Float4::Load(to);
+            for (;;)
+            {
+                Float4 sum0 = carry;
+                Float4 sum1 = Float4::Splat(0.0f);
+                for (int e = start[b]; e < start[b + 1]; ++e)
+                {
+                    const Float4 v = Float4::Load(stagedPtr + entry[e].staged);
+                    sum0 = MulAdd(sum0, Float4::Splat(entry[e].w0), v);
+                    sum1 = MulAdd(sum1, Float4::Splat(entry[e].w1), v);
+                }
+                window += sum0;
+                carry = sum1;
+                if (++b == end)
+                    break;
+                *to++ = window[0];
+                window = Float4::Of(window[1], window[2], window[3], to[3]);
+            }
+            window.Store(to);
+        }
     }
+    else
+    {
+        float carry = 0.0f;
+        while (b < bins)
+        {
+            const int offset = (at + line.firstSlot + b) & ringMask;
+            float sum0 = carry;
+            float sum1 = 0.0f;
+            for (int e = start[b]; e < start[b + 1]; ++e)
+            {
+                const float v = stagedPtr[entry[e].staged];
+                sum0 += entry[e].w0 * v;
+                sum1 += entry[e].w1 * v;
+            }
+            air[offset] += sum0;
+            carry = sum1;
+            ++b;
+        }
+    }
+    if (wrappedTail)
+        foldRingTail();
 }
 
 inline void StringMic::add(int string, const float* towardPoles, const float* alongTop, int points,
                            double metresPerSample) noexcept
 {
+    if (string < 0 || string >= stringCount || !towardPoles || !alongTop || points <= 0)
+        return;
     points = points < maxPoints ? points : maxPoints;
     float* heldZ = towardPolesSlot(string);
     float* heldY = alongTopSlot(string);
@@ -596,6 +748,8 @@ inline void StringMic::add(int string, const float* towardPoles, const float* al
 
 inline void StringMic::add(int string, int points, double metresPerSample) noexcept
 {
+    if (string < 0 || string >= stringCount)
+        return;
     Line& line = lines[static_cast<size_t>(string)];
     const double metresPerPoint = metresPerSample * stride[static_cast<size_t>(string)];
     if (points <= 0 || !(metresPerPoint > 0.0) || !isFinite(metresPerPoint))
@@ -639,10 +793,11 @@ inline double StringMic::next() noexcept
     const double arrived = ring[static_cast<size_t>(head)];
     ring[static_cast<size_t>(head)] = 0.0f;
     head = (head + 1) & ringMask;
-    if (++lane == block)
+    if (++lane == activeBlock)
     {
         lane = 0;
-        const int at = (head - block) & ringMask;
+        const int at = (head - activeBlock) & ringMask;
+        scatterWood(at);
         for (int s = 0; s < stringCount; ++s)
             scatter(s, at);
     }

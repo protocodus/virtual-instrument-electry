@@ -290,6 +290,30 @@ public:
                     take(tr - 2 * j, tl + 2 * j).Store(alongTop + i + j);
                 }
             }
+            else if (stride == 4)
+            {
+                const auto take = [&](const float* right, const float* left) {
+                    return scale * (Float4::Of(right[0], right[-4], right[-8], right[-12])
+                                    + Float4::Of(left[0], left[4], left[8], left[12]));
+                };
+                for (; j + 4 <= run; j += 4)
+                {
+                    take(pr - 4 * j, pl + 4 * j).Store(towardPoles + i + j);
+                    take(tr - 4 * j, tl + 4 * j).Store(alongTop + i + j);
+                }
+            }
+            else if (stride == 8)
+            {
+                const auto take = [&](const float* right, const float* left) {
+                    return scale * (Float4::Of(right[0], right[-8], right[-16], right[-24])
+                                    + Float4::Of(left[0], left[8], left[16], left[24]));
+                };
+                for (; j + 4 <= run; j += 4)
+                {
+                    take(pr - 8 * j, pl + 8 * j).Store(towardPoles + i + j);
+                    take(tr - 8 * j, tl + 8 * j).Store(alongTop + i + j);
+                }
+            }
             for (; j < run; ++j)
             {
                 towardPoles[i + j] = gain * (pr[-j * stride] + pl[j * stride]);

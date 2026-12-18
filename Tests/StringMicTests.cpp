@@ -429,6 +429,41 @@ void checkShortenedGrid()
         }
     check(same, "a shortened microphone grid matches a silent tail sample for sample");
 }
+
+void checkBoundsAndLowRates()
+{
+    static_assert(alignof(electry::StringMic) <= 8,
+                  "StringMic must stay within 8-byte alignment for phdsp64 targets");
+    auto mic = std::make_unique<electry::StringMic>();
+    mic->prepare(48000.0);
+    check(mic->pointStride(-1) == 1 && mic->pointStride(99) == 1,
+          "out-of-range pointStride returns safe fallback");
+    check(mic->towardPolesSlot(-1) == nullptr && mic->towardPolesSlot(99) == nullptr,
+          "out-of-range towardPolesSlot returns nullptr");
+    check(mic->alongTopSlot(-1) == nullptr && mic->alongTopSlot(99) == nullptr,
+          "out-of-range alongTopSlot returns nullptr");
+    mic->add(-1, nullptr, nullptr, 16, 0.002);
+    mic->add(99, 16, 0.002);
+    mic->addWood(nullptr);
+    float dummy[4] {0.0f, 0.0f, 0.0f, 0.0f};
+    mic->add(0, nullptr, dummy, 4, 0.002);
+    mic->add(0, dummy, nullptr, 4, 0.002);
+    check(std::isfinite(mic->next()), "invalid StringMic calls leave output finite");
+
+    for (const double sr : {8000.0, 16000.0})
+    {
+        mic->prepare(sr);
+        float z[64] {}, y[64] {}, wood[electry::StratBody::shapedCount] {0.001f, -0.0005f, 0.0002f};
+        for (int n = 0; n < 128; ++n)
+        {
+            z[0] = n == 0 ? 0.01f : 0.0f;
+            mic->addWood(wood);
+            mic->add(0, z, y, 64, 0.01);
+            const double p = mic->next();
+            check(std::isfinite(p), "low sample-rate StringMic stays finite");
+        }
+    }
+}
 } // namespace
 
 int main()
@@ -454,6 +489,7 @@ int main()
     runWood(1, 235.0, 48000.0);
     runWood(2, 432.0, 48000.0);
     runWood(2, 2000.0, 96000.0);
+    checkBoundsAndLowRates();
     if (failures == 0)
         std::printf("PASS: the microphone hears the exact retarded integral\n");
     return failures == 0 ? 0 : 1;
