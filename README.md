@@ -62,6 +62,17 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.10 — 2026-12-19 — Fretting and picking
+
+- Quick descending pull-offs and slides can start on a fretted unison
+  so both notes stay on one string. Explicit string choices take priority.
+- Chords can use a partial barre above the index finger. Picked chords
+  favour contiguous strings, and economy strokes follow adjacent strings.
+- Player Noise links the pick angle and accent across a strum. The new
+  variation disappears at zero and leaves the Strum timing unchanged.
+- The fingering search looks up fret distances and natural harmonic intervals.
+
+
 ### 3.12.9 — 2026-12-19 — Intonation across the fretboard
 
 The pick still raises pitch on the attack. As the note settles, each
@@ -1203,6 +1214,12 @@ the displayed values before a preset is applied.
 | Output stage | `ProtocodusDSP/Dynamics/OutputStage.h` shared look-ahead limiter | 2 ms look-ahead peak ceiling at `-0.5 dBFS` (`LimiterSettings::ceiling` at 10 V nominal full scale; `0.1x` DAW scaling in the JUCE plug-in) | Clean transient peak protection below full scale without soft-clip saturation |
 
 ## Known gaps
+
+- **Playing technique.** The 50 ms preview can anticipate a single
+  connected descent of up to three frets on the same MIDI channel.
+  Barre contacts, skipped-string costs and the 300 ms economy window
+  approximate one player's reach. The extra pick travel of up to 2.5 mm
+  and single-note load variation of up to 3% are voicing estimates.
 
 - **Telecaster specimen measurements:** The Telecaster shares its string decay
   and neck behavior with the Stratocaster; its bridge inductance (`2.68 H`),

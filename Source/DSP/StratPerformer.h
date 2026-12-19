@@ -336,8 +336,10 @@ private:
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
     // style: the articulation the notes are played with.
+    bool descendingOrnament(const Pending& lead, Articulation initial, int start) const noexcept;
     void assign(const Pending* notes, int count, const std::array<bool, 6>& held,
-                std::uint8_t soloMask, Articulation style, std::array<int, 6>& stringFor) const noexcept;
+                std::uint8_t soloMask, Articulation style, std::array<int, 6>& stringFor,
+                std::uint8_t reserved, int afterLead = 0) const noexcept;
     void schedule(const Event& e) noexcept;
     void cancelEvents(int stringIndex, EventKind kind) noexcept;
     bool strikeQueued(int stringIndex) const noexcept;

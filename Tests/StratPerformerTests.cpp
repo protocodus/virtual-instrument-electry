@@ -3834,6 +3834,78 @@ void testFrettedReleaseClean()
     }
 }
 
+void testHandContinuity()
+{
+    using Player = StratPerformer;
+    // A downward ornament that starts on an open-string pitch needs
+    // both notes on the neighbouring string, under the same finger span.
+    constexpr int lead = 64, lower = 4;
+    for (const int articulation : {2, 3})
+        for (const int block : {31, 512})
+        {
+            auto p = makePerformer();
+            auto controls = p->controls();
+            controls.lookahead = true;
+            p->setControls(controls);
+            p->noteOn(0, lead, 96);
+            render(*p, 0.028, block);
+            p->noteOn(0, Player::firstArticulationKey + articulation, 90);
+            render(*p, 0.007, block);
+            p->noteOn(0, lead - 2, 90);
+            render(*p, 0.028, block);
+            check(p->stringNote(lower) == lead && p->stringFret(lower) == 5,
+                  "lookahead starts a descending ornament on a stopped unison");
+            render(*p, 0.18, block);
+            check(p->stringNote(lower) == lead - 2 && p->stringFret(lower) == 3
+                      && p->stringNote(lower + 1) != lead,
+                  "a descending slide or pull stays on one string");
+        }
+    for (const int mode : {0, 1, 2, 3, 4})
+    {
+        auto p = makePerformer();
+        auto controls = p->controls();
+        controls.lookahead = true;
+        p->setControls(controls);
+        p->noteOn(0, lead, 96, mode == 0 ? lower + 1 : -1);
+        render(*p, 0.025);
+        if (mode == 4)
+        {
+            p->noteOff(0, lead);
+            render(*p, 0.005);
+        }
+        if (mode != 1)
+            p->noteOn(0, Player::firstArticulationKey + 2, 90);
+        p->noteOn(0, lead - 2, 90);
+        if (mode == 2)
+            p->noteOn(0, lead + 4, 90);
+        if (mode == 3)
+            p->noteOff(0, lead - 2);
+        render(*p, 0.035);
+        check(p->stringNote(lower + 1) == lead,
+              "an explicit string, plain second attack, chord, gap or cancelled note keeps the open lead");
+    }
+    {
+        auto p = makePerformer();
+        for (int k : {41, 48, 54, 59, 63})
+            p->noteOn(0, k, 95);
+        render(*p, 0.06);
+        // F, C, F#, B, D#: the pinky can stop the top three together.
+        check(p->stringFret(0) == 1 && p->stringFret(1) == 3 && p->stringFret(2) == 4
+                  && p->stringFret(3) == 4 && p->stringFret(4) == 4,
+              "a partial barre above the index replaces a seven-fret reach");
+    }
+    for (bool skip : {false, true})
+    {
+        auto p = makePerformer();
+        p->noteOn(0, Player::firstStrokeKey + 2, 100);
+        p->noteOn(0, 40, 100, 0);
+        render(*p, skip ? 0.08 : 0.42);
+        p->noteOn(0, skip ? 50 : 45, 100, skip ? 2 : 1);
+        render(*p, 0.03);
+        check(p->lastStrokeWasUp(), "a skipped string or a long gap breaks an economy sweep");
+    }
+}
+
 void testBiomechanicalHandAndErgonomics()
 {
     // 1. High-position closed continuity & narrow fret-width 5-fret reach at fret 12..16.
@@ -5536,6 +5608,7 @@ void testCloseChugAndMuteVariety()
 
 int main()
 {
+    testHandContinuity();
     testFingerWheel();
     testTeleWheel();
     testFloatingWheel();

@@ -484,11 +484,22 @@ double fingerMetres(const StratEngine& guitar, int s, double fret, double place 
     return at + (guitar.fretMetres(s, f - 1.0) - at) * place;
 }
 
-// Physical distance along the scale from the nut to `fret`, capturing
-// narrower fret spacing at high positions for left-hand span ergonomics.
+// Distances from the nut in equal temperament. The assignment search
+// visits the same frets many times per chord, including during lookahead.
+constexpr auto fretDistances = [] {
+    std::array<double, StratPerformer::frets + 1> metres {};
+    double remaining = scale;
+    for (int i = 1; i <= StratPerformer::frets; ++i)
+    {
+        remaining *= 0.9438743126816935; // 2^(-1/12)
+        metres[static_cast<size_t>(i)] = scale - remaining;
+    }
+    return metres;
+}();
+
 double fretPosMetres(int fret) noexcept
 {
-    return fret <= 0 ? 0.0 : scale * (1.0 - math::Pow(2.0, -static_cast<double>(fret) / 12.0));
+    return fretDistances[static_cast<size_t>(math::Clamp(fret, 0, StratPerformer::frets))];
 }
 
 double clamp(double value, double low, double high) noexcept
@@ -1982,10 +1993,14 @@ bool StratPerformer::prepareHarmonic(const Pending& p, double force, Event& e) n
     // octave harmonic over a fretted note, touched at half its length.
     // The lowest partial of string s that gives the note, 0 none.
     const auto partialOn = [&](int s) {
-        for (int k = 2; k <= 6; ++k)
-            if (!strings[static_cast<size_t>(s)].keyDown
-                && math::Abs(openNote[s] + 12.0 * math::Log2(static_cast<double>(k)) - p.note) < 0.3)
-                return k;
+        // Nearest MIDI offsets of partials 2..6, rounded from
+        // 12 log2(k). All are within the former 0.3 semitone tolerance.
+        // This lookup selects a string only. The actual node sets pitch.
+        constexpr int interval[] = {12, 19, 24, 28, 31};
+        if (!strings[static_cast<size_t>(s)].keyDown)
+            for (int k = 2; k <= 6; ++k)
+                if (openNote[s] + interval[k - 2] == p.note)
+                    return k;
         return 0;
     };
     int string = -1, partial = 0;
@@ -2070,9 +2085,60 @@ bool StratPerformer::prepareHarmonic(const Pending& p, double force, Event& e) n
     return true;
 }
 
+// A short descending pull-off or slide cannot start on an open string.
+// At strike time the existing lookahead queue can reveal that continuation.
+// Read only the next gesture, never consume it or add delay. Bound the work
+// to 32 messages even under dense controller automation.
+bool StratPerformer::descendingOrnament(const Pending& lead, Articulation initial, int start) const noexcept
+{
+    if (!current.lookahead || lead.string >= 0)
+        return false;
+    bool connected = initial == Articulation::legato || initial == Articulation::slide;
+    if (!connected && initial != Articulation::sustain)
+        return false;
+    bool openCandidate = false;
+    for (int pitch : openNote)
+        openCandidate = openCandidate || lead.note == pitch;
+    if (!openCandidate)
+        return false;
+    std::int64_t next = -1, lift = -1;
+    int target = -1;
+    for (int i = start; i < delayedCount; ++i)
+    {
+        const auto& m = delayed[static_cast<size_t>((delayedHead + i) % maxMidi)];
+        if (next >= 0 && m.time > next)
+            break;
+        if (i - start >= 32)
+            return false;
+        if (m.kind == MidiKind::noteOff && m.note == lead.note && m.channel == lead.channel)
+            lift = m.time;
+        if (m.kind == MidiKind::noteOff && target >= 0 && m.note == target && m.channel == lead.channel)
+            return false;
+        if (m.kind != MidiKind::noteOn)
+            continue;
+        if (m.note == dampKey || (m.note >= firstSoloKey && m.note < soloKeyEnd)
+            || (m.note >= firstGestureKey && m.note < firstGestureKey + gestureCount))
+            return false;
+        if (m.note >= firstArticulationKey && m.note < firstArticulationKey + articulationCount)
+        {
+            const auto style = static_cast<Articulation>(m.note - firstArticulationKey);
+            connected = style == Articulation::legato || style == Articulation::slide;
+        }
+        else if (m.note >= lowestNote)
+        {
+            if (next >= 0 || m.channel != lead.channel || m.string >= 0 || m.note == lead.note)
+                return false; // another line, a chord or explicit tablature
+            next = m.time;
+            target = m.note;
+        }
+    }
+    // Only anticipate a move within one low-position hand span.
+    return connected && (lift < 0 || lift >= next) && target >= lowestNote && target < lead.note && lead.note - target <= 3;
+}
+
 void StratPerformer::assign(const Pending* notes, int count, const std::array<bool, 6>& held,
                             std::uint8_t soloMask, Articulation style,
-                            std::array<int, 6>& stringFor) const noexcept
+                            std::array<int, 6>& stringFor, std::uint8_t reserved, int afterLead) const noexcept
 {
     // A solo outweighs every preference of the hand's below (their sum over
     // six notes stays under 350), so a note leaves the soloed strings only
@@ -2104,11 +2170,15 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
     const int placed = count < StratEngine::stringCount ? count : StratEngine::stringCount;
     double best = 1e300;
     bool used[StratEngine::stringCount] {};
+    for (int s = 0; s < StratEngine::stringCount; ++s)
+        used[s] = ((reserved >> s) & 1u) != 0;
     const double handPosMetres = fretPosMetres(static_cast<int>(math::Lround(hand)));
     const double shiftDt = lastHandMoveAt > -900000
         ? clamp(static_cast<double>(now - lastHandMoveAt) / math::Max(sampleRate, 1.0), 0.025, 0.40)
         : 0.40;
     const double shiftSpeedScale = 0.40 / math::Max(shiftDt, 0.08);
+    const bool stopOpen = placed == 1 && soloMask == 0 && !damping
+        && descendingOrnament(notes[0], style, afterLead);
     const auto noteCost = [&](int s, int fret, const Pending& p) {
         const int note = p.note;
         double c = held[static_cast<size_t>(s)] ? 20.0 : 0.0;
@@ -2126,6 +2196,10 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
         // for one a stretch away, C3 at the low E's 8th fret).
         if (preparedElsewhere(s, note))
             c += preparedBonus;
+        // A fretted unison within reach beats the open string for a
+        // descending ornament. Keep it cheaper to leave a held string alone.
+        if (stopOpen && fret == 0)
+            c += 9.0;
         // Vibrato needs a finger on the string: a single note goes to a
         // fret wherever one reaches it, as bends and slides do (startStroke).
         // A chord keeps its open strings.
@@ -2190,35 +2264,43 @@ void StratPerformer::assign(const Pending* notes, int count, const std::array<bo
                 if (spanMetres > 0.105)
                     extra += 160.0 * (spanMetres - 0.105);
             }
-            // Enforce 4-finger ergonomics: shapes with 5-6 fretted notes must
-            // form a valid index barre at `lowest` without choking an inner open string.
+            // Count separate finger contacts, including short barres
+            // above the index. A higher fret can sound over a barre,
+            // but an open string or lower stop must break it.
             if (frettedCount > 4)
             {
-                int lowBarre = StratEngine::stringCount, highBarre = -1;
-                int barreCount = 0, extraFingers = 0;
-                bool blockedOpen = false;
+                int contacts = 0;
                 for (int s = 0; s < StratEngine::stringCount; ++s)
                 {
                     const int f = shapeFret[static_cast<size_t>(s)];
-                    if (f == lowest)
+                    if (f <= 0)
+                        continue;
+                    ++contacts;
+                    for (int k = s - 1; k >= 0; --k)
                     {
-                        lowBarre = math::Min(lowBarre, s);
-                        highBarre = math::Max(highBarre, s);
-                        ++barreCount;
+                        const int other = shapeFret[static_cast<size_t>(k)];
+                        if (other < 0 || other > f)
+                            continue;
+                        if (other == f)
+                            --contacts;
+                        break;
                     }
-                    else if (f > lowest)
-                        ++extraFingers;
                 }
-                for (int s = lowBarre + 1; s < highBarre; ++s)
-                    if (shapeFret[static_cast<size_t>(s)] == 0)
-                        blockedOpen = true;
-                if (blockedOpen)
-                    extra += 35.0;
-                const int fingersNeeded = (barreCount >= 2 && !blockedOpen)
-                    ? (1 + extraFingers)
-                    : frettedCount;
-                if (fingersNeeded > 4)
-                    extra += 40.0 * (fingersNeeded - 4);
+                if (contacts > 4)
+                    extra += 40.0 * (contacts - 4);
+            }
+            // A pick needs to mute each missed course inside a chord.
+            // A small tie-breaker, never a reason to drop a pitch.
+            if (placed >= 3 && !fingers)
+            {
+                int prior = -1;
+                for (int s = 0; s < StratEngine::stringCount; ++s)
+                    if (shapeFret[static_cast<size_t>(s)] >= 0)
+                    {
+                        if (prior >= 0)
+                            extra += 0.65 * (s - prior - 1);
+                        prior = s;
+                    }
             }
             if (cost + extra < best)
             {
@@ -2345,6 +2427,11 @@ void StratPerformer::startStroke() noexcept
     const double feel = current.playerNoise;
     const double feel2 = feel * feel;
     const double position = nextScatter();
+    // Use the existing hand draw for the whole sweep. Bound wrist
+    // rotation to a 2.5 mm tip drift either side of centre and let a
+    // deeper catch load the pick slightly. Estimates at full Player Noise.
+    const double roll = !steadyStroke && !fingers && !damping && latched != Articulation::deadNote
+        ? feel * clamp(position * 0.5, -1.0, 1.0) : 0.0;
     strokePick = pickScatterMetres * position;
     if (!fingers && feel > 0.0)
     {
@@ -2464,24 +2551,32 @@ void StratPerformer::startStroke() noexcept
     std::array<bool, 6> held {};
     for (int s = 0; s < StratEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
+    // A natural harmonic already owns its touched string. A lower
+    // ordinary note in the same stroke must not cancel that touch.
+    std::uint8_t reserved = 0;
+    for (int i = 0; i < harmonicCount; ++i)
+        reserved |= static_cast<std::uint8_t>(1u << harmonics[i].string);
     if (count > 0)
-        assign(notes, count, held, solo, latched, stringFor);
+        assign(notes, count, held, solo, latched, stringFor, reserved);
     // Single-note alternate picking with biomechanical economy sweep across
-    // string crossings: continuing toward a higher string after a downstroke
+    // adjacent crossings: moving up one string after a downstroke
     // stays on a downstroke, continuing toward a lower string after an upstroke
-    // stays on an upstroke, while same-string or opposite crossings strictly
+    // stays on an upstroke, while skips, repeats and opposite crossings strictly
     // alternate. Multi-string chords always strictly alternate.
+    // A continuous sweep is plausible within about an eighth note at
+    // 120 BPM plus 50 ms margin. A slower change gets a new stroke.
+    const bool sweepWindow = now - lastStroke < static_cast<std::int64_t>(0.30 * sampleRate);
     bool economySweep = false;
     if (harmonicCount == 0 && count == 1 && !fingers && strokes == Stroke::alternate && alternate
-        && lastStrokeCount == 1 && lastStrokeString >= 0 && stringFor[0] >= 0)
+        && sweepWindow && lastStrokeCount == 1 && lastStrokeString >= 0 && stringFor[0] >= 0)
     {
         const int nextString = stringFor[0];
-        if (priorNextStrokeUp && nextString > lastStrokeString)
+        if (priorNextStrokeUp && nextString == lastStrokeString + 1)
         {
             strokeUp = false;
             economySweep = true;
         }
-        else if (!priorNextStrokeUp && nextString < lastStrokeString)
+        else if (!priorNextStrokeUp && nextString == lastStrokeString - 1)
         {
             strokeUp = true;
             economySweep = true;
@@ -2559,9 +2654,15 @@ void StratPerformer::startStroke() noexcept
                 singleContour = (strokeUp ? 0.975 : 1.020) * (economySweep ? 0.985 : 1.0);
             if (feel > 0.0)
                 singleContour *= 1.0 + (0.14 * feel + 0.08 * feel2) * (2.0 * uniformDraw(playerHand) - 1.0);
+            singleContour *= 1.0 + 0.030 * roll; // at most 3% more or less load
         }
+        // Share part of the existing 14% chord variation across the
+        // wrist instead of drawing each string's accent independently.
+        const double sweep = 2.0 * static_cast<double>(crossed) / span - 1.0;
+        const double wrist = count >= 2 && !fingers && !dead && !damping ? roll : 0.0;
         const double chordDynamic = (count >= 2 && !steadyStroke && feel > 0.0)
-            ? (1.0 + 0.14 * feel * (2.0 * uniformDraw(playerHand) - 1.0))
+            ? 1.0 + (fingers || dead || damping ? 0.14 : 0.09) * feel * (2.0 * uniformDraw(playerHand) - 1.0)
+                + wrist * (0.035 - 0.015 * sweep)
             : 1.0;
         Event e;
         // All strings in this strike share the same wrist motion.
@@ -2591,7 +2692,7 @@ void StratPerformer::startStroke() noexcept
         e.mutePressure = !steadyStroke ? mutePressureOffset : 0.0;
         e.muteShift = !steadyStroke ? muteShiftOffset : 0.0;
         e.pinch = latched == Articulation::pinch;
-        e.pickOffset = strokePick;
+        e.pickOffset = strokePick + 0.0025 * wrist * sweep;
         e.fingerStroke = fingers;
         e.slideFrets = latched == Articulation::slideIn || shiftSlide ? rise : 0.0;
         e.bendSemitones
@@ -2707,9 +2808,10 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
     freeAt.fill(-1);
     for (int s = 0; s < StratEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
-    for (int i = 0; i < delayedCount; ++i)
+    int afterLead = 0;
+    for (; afterLead < delayedCount; ++afterLead)
     {
-        Midi& m = delayed[static_cast<size_t>((delayedHead + i) % maxMidi)];
+        Midi& m = delayed[static_cast<size_t>((delayedHead + afterLead) % maxMidi)];
         if (m.time > due)
             break;
         if (m.kind == MidiKind::noteOn)
@@ -2781,7 +2883,7 @@ void StratPerformer::prepareNotes(std::int64_t due) noexcept
         }
 
     std::array<int, 6> stringFor {};
-    assign(notes, count, held, soloMask, style, stringFor);
+    assign(notes, count, held, soloMask, style, stringFor, 0, afterLead);
     const auto fullPress = static_cast<std::int64_t>(pressSeconds * sampleRate);
     const auto minPress = static_cast<std::int64_t>(0.015 * sampleRate);
     const auto minShift = static_cast<std::int64_t>(0.008 * sampleRate);
