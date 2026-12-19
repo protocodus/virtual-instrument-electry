@@ -62,6 +62,12 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.12 — 2026-12-19 — Preamp effects loop
+
+- The shared amp stage accepts a pedal return from the first sample.
+  The return also feeds the temporary bypass while the amp warms up.
+  DI and the send keep the original instrument signal.
+
 ### 3.12.11 — 2026-12-19 — Harmonics and palm mutes
 
 - Natural harmonics and pinches now tune the sounding partial to its
