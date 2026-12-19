@@ -636,7 +636,8 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
 // Full palm attack offsets relative to the settled pitch in twentieths
 // of a cent. Rows run from the low string to the high string. Columns
 // start at the nut. Measured from 8 ms after onset over at least 80 ms.
-StrokeTuning strokeTuning(int s, double fret, int partial, double pressure, bool tele, double force) noexcept
+StrokeTuning strokeTuning(int s, double fret, int partial, double pressure,
+                          StratCircuit::Position pickup, double force) noexcept
 {
     static constexpr short palm[][22] = {
         {  15,   18,   14,    4,   12,   14,    2,    2,    3,    2,    3,   -3,   -2,   -4,   -5,  -11,  -12,  -16,  -20,  -25,  -29,  -27},
@@ -675,10 +676,27 @@ StrokeTuning strokeTuning(int s, double fret, int partial, double pressure, bool
     if (s < 3)
         cents += clamp((force - ordinaryForce) * 0.25, -0.35, 0.60)
             * clamp((10.0 - fret) / 6.0, 0.0, 1.0) * (1.0 - light);
-    // The Tele pickup reads the two planes of A4 differently on
-    // plain strings. This matters while the note decays rapidly.
-    if (tele && s >= 3 && openNote[s] + position == 69)
-        cents += 2.85;
+    // Near the 432 Hz neck mode the muted B string's A4 reads
+    // flatter at the bridge than at the neck. Use the same pressure
+    // curve as the other palm offsets. These are cents at full contact.
+    if (s >= 3 && openNote[s] + position == 69)
+    {
+        double pull = s == 3 ? 1.0 : 0.55;
+        if (s == 4)
+        {
+            using Position = StratCircuit::Position;
+            switch (pickup)
+            {
+            case Position::bridge: pull = 1.8; break;
+            case Position::bridgeMiddle: pull = 1.3; break;
+            case Position::middle: pull = 1.1; break;
+            case Position::middleNeck: pull = 0.55; break;
+            case Position::neck: pull = 0.0; break;
+            case Position::bridgeNeck: pull = 0.7; break;
+            }
+        }
+        cents += pull * (1.0 - light);
+    }
     // The hand is in contact at wheel 0.1. From there the wheel
     // controls resistance, without restoring the free attack stretch.
     return {math::Min(10.0 * pressure, 1.0), cents};
@@ -3321,7 +3339,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
                   stickSpeed, nextTiltOpposed(), heldShare,
                   contactStiffness, wrapScrapeScale, strokeSeed, pickTransient, pickJitter, e.edge,
                   strokeTuning(s, e.fret, partial, deadOrDamp ? 0.0 : wheelTarget,
-                               current.circuit.guitar == StratCircuit::Guitar::tele, force));
+                               current.circuit.position, force));
     if (e.slideFrets != 0.0 && !damping)
     {
         st.slide = true;

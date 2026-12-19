@@ -1041,6 +1041,7 @@ void StratString::placeDampers(double lastUsable) noexcept
         // As the speaking length shortens, roll the palm back toward
         // the bridge. Beyond 6% the contact chokes the upper frets
         // before there are enough cycles for a stable pitch.
+        const double resistance = d.resistance;
         const double heel = d.metres;
         const double width = d.width;
         if (&d == &dampers[0] && intonated && d.resistance > 0.0 && d.metres > 0.0)
@@ -1049,9 +1050,17 @@ void StratString::placeDampers(double lastUsable) noexcept
             const double scale = math::Min(1.0, 0.060 * span / d.metres);
             d.metres *= scale;
             d.width *= scale;
+            // Keep the 432 Hz neck mode from outlasting the muted
+            // fundamental of the plain strings around A4.
+            if (!spec->wound && resistance > 0.45)
+            {
+                const double overlap = math::Clamp((20.0 - math::Abs(fundamental - 440.0)) / 12.0, 0.0, 1.0);
+                d.resistance -= 0.90 * overlap * (resistance - 0.45);
+            }
         }
         const float target = d.Place(samplesPerMetre, lastUsable, characteristicImpedance,
                                      fundamental, sampleRate);
+        d.resistance = resistance;
         d.metres = heel;
         d.width = width;
         d.targetAbsorption = target;

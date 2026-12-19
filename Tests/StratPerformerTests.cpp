@@ -3531,6 +3531,41 @@ void testEveryFingering()
     std::printf("every fingering at velocity 77: %.3f cents worst\n", worst);
 }
 
+void testMutedPlainStrings()
+{
+    using Circuit = electry::StratCircuit;
+    double worst = 0.0;
+    for (double fs : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0})
+    {
+        auto p = std::make_unique<StratPerformer>();
+        p->prepare(fs, StratEngine::TeleBridge::floating);
+        for (auto model : {Circuit::Guitar::strat, Circuit::Guitar::tele})
+        {
+            auto c = p->controls();
+            c.circuit.guitar = model;
+            c.circuit.position = Circuit::Position::bridge;
+            p->setControls(c);
+            for (double pressure : {0.50, 0.90, 1.0})
+                for (int s = 3; s < StratEngine::stringCount; ++s)
+                {
+                    p->reset();
+                    p->modWheel(pressure);
+                    p->noteOn(0, 69, 77, s);
+                    std::vector<float> y(static_cast<size_t>(0.10 * fs));
+                    p->render(y.data(), static_cast<int>(y.size()));
+                    const double err = peakCentsFrom(y, fs, 0.008, 0.080, 440.0);
+                    if (!(std::abs(err) <= 1.0))
+                        std::printf("muted A4 on string %d at %.0f Hz, wheel %.2f: %+.4f cents\n",
+                                    s, fs, pressure, err);
+                    check(p->stringNote(s) == 69 && std::abs(err) <= 1.0,
+                          "the muted A4 is in tune on every plain string at the bridge pickup");
+                    worst = std::max(worst, std::abs(err));
+                }
+        }
+    }
+    std::printf("muted A4 at the bridge: %.3f cents worst\n", worst);
+}
+
 void testAllTonesTuned()
 {
     auto p = makePerformer();
@@ -5698,6 +5733,7 @@ int main()
     testInterruptedSlideTuning();
     testEveryFingering();
     testAllTonesTuned();
+    testMutedPlainStrings();
     testPerformerStateFixes();
     testArticulationAndPickBalance();
     testFrettedReleaseClean();
