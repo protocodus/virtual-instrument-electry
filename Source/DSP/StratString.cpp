@@ -270,6 +270,7 @@ StratString::LoopTap StratString::pickupTapAt(double position, double halfApertu
 void StratString::prepare(double rate, int stringIndex, int updateSamples) noexcept
 {
     sampleRate = sanitizeSampleRate(rate);
+    sustainStep = intonated ? 1.0 / (0.18 * sampleRate) : 0.0;
     rampSamples = updateSamples < 1 ? 1 : updateSamples;
     stringIdx = math::Clamp(stringIndex, 0, stringCount - 1);
     spec = &construction(stringIdx);
@@ -310,6 +311,8 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
 
 void StratString::settle() noexcept
 {
+    sustainMix = 0.0;
+    attackLeft = 0;
     bridge.Reset();
     fretFilter.Reset();
     palm.remaining = 0;
@@ -513,6 +516,7 @@ double StratString::positionSamples(double metres) const noexcept
 
 void StratString::setIntonation(double openMetres, double saddleSetbackMetres) noexcept
 {
+    intonated = true;
     intonedOpen = sanitizeClamped(openMetres, 0.1, 2.0, scaleMetres);
     const double maxBack = 0.05;
     const double minBack = -(scaleMetres * 0.05);
@@ -582,6 +586,30 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     const double speaking = fretMetres(fret);
     const double openNow = spec->openHz * restPitch * math::Sqrt(tensionRatio);
     fundamental = openNow * intonedOpen / speaking;
+
+    // Sustain correction in twentieths of a cent, low to high string,
+    // open through fret 21. Measured at the output with each string solo,
+    // velocity 77, 48 kHz, 350–800 ms after the stroke. With the attack
+    // stretch faded out, subtract the residual error against A4 = 440.
+    // Interpolate on slides. The master tune, bends and vibrato scale the
+    // entire period, including this correction.
+    constexpr int last = 21;
+    static constexpr signed char offset[stringCount][last + 1] = {
+        { 30,  19,  27,  30,  32,  33,  32,  32,  32,  32,  31,  31,  32,  32,  33,  35,  36,  40,  44,  46,  49,  47},
+        { 15,   9,  15,  16,  16,  16,  15,  13,  10,  -4,   5,  16,  20,  22,  24,  26,  29,  31,  32,  32,  27,  19},
+        { 19,  14,  15,  10, -28, -25,   8,  16,  16,  20,  24,  25,  28,  30,  33,  35,  34,  32,  27,  21,  16,  13},
+        { 35,  28,  35,  32,  38,  42,  44,  46,  47,  48,  51,  53,  56,  59,  59,  51,  45,  40,  36,  34,  38,  44},
+        { 28,  23,  28,  29,  29,  31,  31,  30,  31,  29,  26,  33,  34,  37,  38,  38,  38,  36,  33,  29,  26,  24},
+        { 12,  10,  12,  13,  14,  13,  13,  13,  13,  14,  14,  15,  15,  16,  16,  17,  18,  19,  18,  17,  16,  13}
+    };
+    const double position = math::Clamp(fret, 0.0, static_cast<double>(last));
+    const int first = math::Min(static_cast<int>(position), last - 1);
+    const auto& row = offset[stringIdx];
+    const double cents = 0.05 * (row[first] + (row[first + 1] - row[first]) * (position - first));
+    // Linearizing 1 - 2^(-cents/1200) costs under 0.005 cents at 4 cents.
+    constexpr double logTwoOver1200 = 0.0005776226504666211;
+    sustainStretch = (sampleRate / fundamental) * (logTwoOver1200 * cents);
+
     const double waveSpeed = 2.0 * intonedOpen * openNow;
     samplesPerMetre = sampleRate / waveSpeed;
     characteristicImpedance = spec->kilogramsPerMetre * waveSpeed;
@@ -1193,6 +1221,10 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     forceHeld -= forceEnd;
     force = forceEnd = 0.0;
     topDrive = opposedPlanes ? -1.0f : 1.0f;
+    // A point touch isolates a harmonic. Its reduced energy and natural
+    // partial spacing must survive the touch lifting later in this stroke.
+    const bool harmonic = dampers[1].resistance > 0.0 && dampers[1].width == 0.0;
+    attackLeft = harmonic ? -1 : static_cast<int>(0.10 * sampleRate);
     // The stretch is measured on a grid counted from the latest pluck, so a
     // string played again after silence sounds as a new one does.
     bridge.Remeasure();
@@ -1681,7 +1713,18 @@ float StratString::arrive() noexcept
         railSize - split.Left() - 2 * leftOffset,
         sampleRate, fundamental, characteristicImpedance, stretchSamplesPerJoule);
     // Both planes share the string's tension, and so its stretch.
-    const double readAt = split.Total() - stretchNow - split.Left();
+    // Preserve the first 100 ms of energy-dependent stretch. Ease into
+    // the calibrated sustain over 180 ms. On a repeated stroke release
+    // the correction in 10 ms so the delay read never jumps.
+    if (attackLeft != 0)
+    {
+        if (attackLeft > 0) --attackLeft;
+        sustainMix = math::Max(0.0, sustainMix - 18.0 * sustainStep);
+    }
+    else
+        sustainMix = math::Min(1.0, sustainMix + sustainStep);
+    const double playingStretch = stretchNow + sustainMix * (sustainStretch - stretchNow);
+    const double readAt = split.Total() - playingStretch - split.Left();
     const double topAt = readAt - topShortfall + neckDelay;
     const Float2 atFret = fretTap.Read(poles.right, top.right, write, readAt, topAt);
     auto effectiveLoss = loss;

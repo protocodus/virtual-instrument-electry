@@ -3501,6 +3501,32 @@ void testInterruptedSlideTuning()
     }
 }
 
+// Different fingerings of the same key have different speaking lengths,
+// tension and coupling to the neck. Test actual sound on the requested
+// string after the attack, including notes the automatic player assigns
+// elsewhere.
+void testEveryFingering()
+{
+    auto p = makePerformer();
+    double worst = 0.0;
+    for (int s = 0; s < StratEngine::stringCount; ++s)
+        for (int fret = 0; fret <= StratPerformer::frets; ++fret)
+        {
+            const int key = openNote[s] + fret;
+            p->reset();
+            p->noteOn(0, key, 77, s);
+            const auto y = render(*p, 0.85);
+            const double target = 440.0 * std::exp2((key - 69) / 12.0);
+            const double error = peakCentsFrom(y, rate, 0.35, 0.45, target);
+            if (!(std::abs(error) <= 1.0))
+                std::printf("string %d fret %d MIDI %d: %+.4f cents\n", s, fret, key, error);
+            check(p->stringNote(s) == key && std::abs(error) <= 1.0,
+                  "every string and fret plays within one cent of equal temperament");
+            worst = std::max(worst, std::abs(error));
+        }
+    std::printf("every fingering at velocity 77: %.3f cents worst\n", worst);
+}
+
 void testAllTonesTuned()
 {
     auto p = makePerformer();
@@ -3515,7 +3541,7 @@ void testAllTonesTuned()
         worstKey = std::max(worstKey, err);
     }
     std::printf("all Strat keys (40..85) at ordinary velocity: %.2f cents worst\n", worstKey);
-    check(worstKey < 2.5, "every Strat key is accurately tuned");
+    check(worstKey <= 1.0, "every Strat key is accurately tuned");
 
     auto tele = makePerformer();
     auto tc = tele->controls();
@@ -3532,7 +3558,7 @@ void testAllTonesTuned()
         worstTele = std::max(worstTele, err);
     }
     std::printf("Telecaster sweep: %.2f cents worst\n", worstTele);
-    check(worstTele < 2.5, "Telecaster notes are accurately tuned");
+    check(worstTele <= 1.0, "Telecaster notes are accurately tuned");
 
     double worstHarm = 0.0;
     for (int note = StratPerformer::lowestNote; note <= StratPerformer::highestHarmonic; ++note)
@@ -5571,6 +5597,7 @@ int main()
     testPickEdgeCases();
     testAllControlsAndKeyswitchesHaveSoundImpact();
     testInterruptedSlideTuning();
+    testEveryFingering();
     testAllTonesTuned();
     testPerformerStateFixes();
     testArticulationAndPickBalance();

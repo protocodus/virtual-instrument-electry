@@ -2958,6 +2958,26 @@ void StratPerformer::runEvent(const Event& e) noexcept
     else
     {
         liftRestingHand();
+        // An idle open string ringing in unison can pull the measured
+        // fundamental several cents either way. Rest a fingertip lightly
+        // on it when one of its first six partials matches this note.
+        // Leave held, releasing and already prepared chord members alone.
+        if (!naturalHarmonic && !pinched && !deadOrDamp)
+        {
+            for (int t = 0; t < StratEngine::stringCount; ++t)
+            {
+                auto& free = strings[static_cast<size_t>(t)];
+                if (t == s || free.note >= 0 || free.released || free.prepared >= 0 || free.stoppedByDamp)
+                    continue;
+                const int interval = st.note - openNote[t];
+                if (interval == 0 || interval == 12 || interval == 19
+                    || interval == 24 || interval == 28 || interval == 31)
+                {
+                    setTouchDamper(t, 0.085, 0.25 * fingerResistance, fingerWidth, 0.0025);
+                    free.handResting = true;
+                }
+            }
+        }
         guitar->setFret(s, e.fret);
         if (e.fret > 0.0)
             startVibrato();

@@ -62,6 +62,14 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.9 — 2026-12-19 — Intonation across the fretboard
+
+The pick still raises pitch on the attack. As the note settles, each
+string compensates for its own stretch and the response of the neck.
+The hand lightly damps unused strings that would otherwise ring at the
+same pitch. The tuning test now measures all 132 open and fretted
+positions against equal temperament, with a one-cent limit.
+
 ### 3.12.8 — 2026-12-18 — Natural variety and interaction for consecutive chugs and mutes
 
 - **`StratString` (vibrating-string pick arrest & catch texture):**
