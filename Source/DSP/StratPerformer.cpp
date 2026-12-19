@@ -2598,7 +2598,13 @@ void StratPerformer::startStroke() noexcept
     // A freer stroke crosses the remaining strings faster. Keep the lead
     // on its MIDI frame and leave a zero strum exactly simultaneous.
     const double nominalTravel = effectiveStrumSeconds(current.strumSeconds, velocity / (count + harmonicCount));
-    const double travel = nominalTravel - edge * math::Min(0.32 * nominalTravel, 0.00065);
+    // A palm braced on the bridge shortens the pick's arc. Tighten
+    // the sweep slightly so the wound strings of a muted chord overlap
+    // on both strokes. Keep the leading note and a zero strum in place.
+    const double brace = count > 1 && !fingers && !damping && latched == Articulation::sustain
+        ? wheelTarget : 0.0;
+    const double travel = (nominalTravel - edge * math::Min(0.32 * nominalTravel, 0.00065))
+        * (1.0 - 0.025 * brace);
 
     std::array<int, 6> stringFor {};
     std::array<bool, 6> held {};

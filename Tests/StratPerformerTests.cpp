@@ -4147,25 +4147,31 @@ void testDownUpStrokeBalance()
             }
 
     // Palm-muted power chord on Bridge Twang (60 mm pick position) DOWN vs UP.
-    const auto palmChord = [&](int strokeKey) {
+    const auto palmChord = [&](int strokeKey, int velocity, double pressure) {
         auto p = makePerformer();
         auto c = p->controls();
         c.circuit.position = Position::bridge;
         c.pickMetres = 0.060;
         c.pick = 0.75;
         p->setControls(c);
-        p->modWheel(0.75);
+        p->modWheel(pressure);
         p->noteOn(0, strokeKey, 100);
         p->noteOff(0, strokeKey);
         render(*p, 0.01);
         for (int n : {40, 47, 52})
-            p->noteOn(0, n, 96);
+            p->noteOn(0, n, velocity);
         return render(*p, 0.08);
     };
-    const auto palmD = palmChord(StratPerformer::firstStrokeKey);
-    const auto palmU = palmChord(StratPerformer::firstStrokeKey + 1);
-    const double palmRmsDiff = std::abs(10.0 * std::log10(energy(palmD, 0.0, 0.06) / energy(palmU, 0.0, 0.06)));
-    check(palmRmsDiff <= 2.0, "palm-muted power chord downstroke and upstroke stay balanced");
+    for (double pressure : {0.50, 0.75, 1.0})
+        for (int velocity : {77, 96, 110, 127})
+        {
+            const auto palmD = palmChord(StratPerformer::firstStrokeKey, velocity, pressure);
+            const auto palmU = palmChord(StratPerformer::firstStrokeKey + 1, velocity, pressure);
+            const double ratio = energy(palmD, 0.0, 0.06) / energy(palmU, 0.0, 0.06);
+            const double diff = 10.0 * std::log10(ratio);
+            std::printf("palm %.2f velocity %d, down vs up %+.3f dB\n", pressure, velocity, diff);
+            check(std::abs(diff) <= 2.0, "palm-muted power chord downstroke and upstroke stay balanced");
+        }
 }
 
 void testLookaheadPreservesReleaseMute()
