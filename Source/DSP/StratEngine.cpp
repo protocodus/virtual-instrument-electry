@@ -827,7 +827,8 @@ void StratEngine::pluck(int stringIndex, double forceNewtons, double metresFromB
                         bool opposedPlanes, double heldShare,
                         double contactStiffnessNewtonsPerMetre,
                         double wrapScrapeScale, double strokeSeed,
-                        double pickTransient, double pickJitter, double pickRoll) noexcept
+                        double pickTransient, double pickJitter, double pickRoll,
+                        StrokeTuning tuning) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
@@ -843,9 +844,10 @@ void StratEngine::pluck(int stringIndex, double forceNewtons, double metresFromB
                          tremolo.tensionRatio(stringIndex), false);
         updateCoilGeometry(stringIndex);
     }
+    tuning.reference = masterTune * stringDetuneRatio[static_cast<size_t>(stringIndex)];
     string.pluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
                  opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale,
-                 strokeSeed, pickTransient, pickJitter, pickRoll);
+                 strokeSeed, pickTransient, pickJitter, pickRoll, tuning);
     // The rails leave out the deflected rest the pluck starts from, so the
     // coils, which read the string's distance from their poles, take it
     // here: the string under them already stands that far aside.

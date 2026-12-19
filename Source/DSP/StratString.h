@@ -18,6 +18,15 @@
 
 namespace electry
 {
+// Amount of calibrated pitch in the attack, and the difference
+// from this string's normal sustain intonation.
+struct StrokeTuning
+{
+    double amount = 0.0;
+    double cents = 0.0;
+    int partial = 0;        // 0 for a normal stroke, 2..10 for a touch
+    double reference = 1.0; // master tune and any string detune
+};
 
 // One Stratocaster string as a two-rail digital waveguide of velocity waves,
 // indexed from the bridge saddle. The pick, the pickups and the palm all sit
@@ -181,7 +190,8 @@ public:
                double wrapScrapeScale = 1.0,
                double strokeSeed = 0.0,
                double pickTransient = 0.0,
-               double pickJitter = 0.0, double pickRoll = 0.0) noexcept;
+               double pickJitter = 0.0, double pickRoll = 0.0,
+               StrokeTuning tuning = {}) noexcept;
     // The spring between the hand and the string: fitted with the stroke
     // (StratPerformer's heldShare and pushRatio) to the attacks of two Strats
     // recorded direct. 400 and 1600 N/m leave the neck pickup's first swing
@@ -452,6 +462,10 @@ private:
     // A fitted instrument compensates the settled string. The bare string
     // retains its physical small-signal tuning at every excitation level.
     bool intonated = false;
+    int attackPartial = 0;
+    double attackMix = 0.0;
+    double attackRatio = 0.0;
+    double attackOffset = 0.0;
     double sustainStretch = 0.0;
     double sustainMix = 0.0;
     double sustainStep = 0.0;
@@ -493,6 +507,7 @@ private:
     // takes it out so a fretted note stays in tune, and the plane along the
     // top, whose fret does not yield, puts it back.
     double neckDelay = 0.0;
+    double fretPhaseDelay(double omega) const noexcept;
     double neckPhaseDelay(double omega) const noexcept;
     double designedStiffness = -1.0;
     float allpassCoefficient = 0.0f;

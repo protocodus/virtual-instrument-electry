@@ -311,6 +311,8 @@ void StratString::prepare(double rate, int stringIndex, int updateSamples) noexc
 
 void StratString::settle() noexcept
 {
+    attackPartial = 0;
+    attackMix = attackRatio = attackOffset = 0.0;
     sustainMix = 0.0;
     attackLeft = 0;
     bridge.Reset();
@@ -609,6 +611,7 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     // Linearizing 1 - 2^(-cents/1200) costs under 0.005 cents at 4 cents.
     constexpr double logTwoOver1200 = 0.0005776226504666211;
     sustainStretch = (sampleRate / fundamental) * (logTwoOver1200 * cents);
+    attackOffset = (sampleRate / fundamental) * attackRatio;
 
     const double waveSpeed = 2.0 * intonedOpen * openNow;
     samplesPerMetre = sampleRate / waveSpeed;
@@ -679,16 +682,9 @@ void StratString::setTuning(double newFret, double tensionRatio, bool glide) noe
     }
 
     const double w0 = 2.0 * pi * fundamental / sampleRate;
-    double s0 = 0.0, c0 = 0.0;
-    math::SinCos(w0, s0, c0);
     bodyPort = StratBody::port(stringIdx, speaking / intonedOpen);
     neckDelay = neckPhaseDelay(w0);
-    const double filterDelay
-        = filters::WaveguideFret<dispersionSections, filters::WrapBypass::Hold>::PhaseDelay(
-              w0, s0, c0, loss, allpassCoefficient)
-        + neckDelay;
-    if (characteristicImpedance > 0.0)
-        stickDecay = math::Exp(-activeContactStiffness / (sampleRate * 2.0 * characteristicImpedance));
+    const double filterDelay = fretPhaseDelay(w0) + neckDelay;
     baseLoopDelay = sampleRate / fundamental - filterDelay;
     double total = split.Bound(baseLoopDelay);
     damperDelay = 0.0;
@@ -1042,8 +1038,22 @@ void StratString::placeDampers(double lastUsable) noexcept
         return;
     for (Damper& d : dampers)
     {
+        // As the speaking length shortens, roll the palm back toward
+        // the bridge. Beyond 6% the contact chokes the upper frets
+        // before there are enough cycles for a stable pitch.
+        const double heel = d.metres;
+        const double width = d.width;
+        if (&d == &dampers[0] && intonated && d.resistance > 0.0 && d.metres > 0.0)
+        {
+            const double span = fretMetres(fret);
+            const double scale = math::Min(1.0, 0.060 * span / d.metres);
+            d.metres *= scale;
+            d.width *= scale;
+        }
         const float target = d.Place(samplesPerMetre, lastUsable, characteristicImpedance,
                                      fundamental, sampleRate);
+        d.metres = heel;
+        d.width = width;
         d.targetAbsorption = target;
         if (d.absorptionRamp == 0)
             d.absorption = d.targetAbsorption;
@@ -1127,7 +1137,8 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
                         bool opposedPlanes, double heldShare,
                         double contactStiffnessNewtonsPerMetre,
                         double wrapScrapeScale, double strokeSeed,
-                        double pickTransient, double pickJitter, double pickRoll) noexcept
+                        double pickTransient, double pickJitter, double pickRoll,
+                        StrokeTuning tuning) noexcept
 {
     if (!tuned || spec == nullptr
         || !validStroke(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
@@ -1209,7 +1220,7 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
         const double slip = 0.04 + 0.96 * load * load * (3.0 - 2.0 * load);
         // The winding slips less as the heel bears down. Scale the
         // contact variation only, leaving the pick edge intact.
-        palm.depth = static_cast<float>(slip * clamp(
+        palm.depth = static_cast<float>(slip * math::Clamp((17.0 - fret) / 8.0, 0.0, 1.0) * clamp(
             0.34 * pickTransientDepth + 0.08 * strokeMetresPerSecond, 0.0, 0.70)
             / (1.0 + 0.105 * dampers[0].resistance));
         palm.remaining = static_cast<int>(sampleRate * palmContactSeconds / speed);
@@ -1221,10 +1232,30 @@ void StratString::pluck(double forceNewtons, double metresFromBridge,
     forceHeld -= forceEnd;
     force = forceEnd = 0.0;
     topDrive = opposedPlanes ? -1.0f : 1.0f;
-    // A point touch isolates a harmonic. Its reduced energy and natural
-    // partial spacing must survive the touch lifting later in this stroke.
-    const bool harmonic = dampers[1].resistance > 0.0 && dampers[1].width == 0.0;
-    attackLeft = harmonic ? -1 : static_cast<int>(0.10 * sampleRate);
+    const bool pointTouch = dampers[1].resistance > 0.0 && dampers[1].width == 0.0;
+    attackMix = intonated ? sanitizeClamped(tuning.amount, 0.0, 1.0, 0.0) : 0.0;
+    const double correction = sanitizeClamped(tuning.cents, -20.0, 20.0, 0.0);
+    attackRatio = correction * 0.0005776226504666211;
+    attackPartial = tuning.partial >= 2 && tuning.partial <= 10 ? tuning.partial : 0;
+    if (intonated && attackPartial != 0)
+    {
+        // Fit exactly k cycles of the requested tempered overtone in a
+        // round trip. Dispersion and neck loading must be evaluated at
+        // the overtone itself. Keep the ratio after the finger lifts,
+        // so subsequent changes to tuning and bends still scale it.
+        constexpr int interval[] = {12, 19, 24, 28, 31, 34, 36, 38, 40};
+        const double hz = spec->openHz * sanitizeClamped(tuning.reference, 0.5, 2.0, 1.0)
+            * math::Exp2((fret + interval[attackPartial - 2]) / 12.0);
+        if (hz < 0.5 * sampleRate)
+        {
+            const double w = 2.0 * pi * hz / sampleRate;
+            const double roundTrip = sampleRate * attackPartial / hz - fretPhaseDelay(w) - neckPhaseDelay(w);
+            const double difference = baseLoopDelay - sustainStretch - roundTrip;
+            attackRatio += math::Clamp(difference * fundamental / sampleRate, -0.05, 0.05);
+        }
+    }
+    attackOffset = (sampleRate / fundamental) * attackRatio;
+    attackLeft = pointTouch ? -1 : static_cast<int>((0.10 + 0.18 * attackMix) * sampleRate);
     // The stretch is measured on a grid counted from the latest pluck, so a
     // string played again after silence sounds as a new one does.
     bridge.Remeasure();
@@ -1491,6 +1522,14 @@ float StratString::rubbing() noexcept
     return rubNewtons * static_cast<float>(shaped);
 }
 
+double StratString::fretPhaseDelay(double w) const noexcept
+{
+    double sn = 0.0, cs = 0.0;
+    math::SinCos(w, sn, cs);
+    return filters::WaveguideFret<dispersionSections, filters::WrapBypass::Hold>::PhaseDelay(
+              w, sn, cs, loss, allpassCoefficient);
+}
+
 double StratString::neckPhaseDelay(double omega) const noexcept
 {
     double conductances[StratBody::modeCount] {};
@@ -1713,9 +1752,9 @@ float StratString::arrive() noexcept
         railSize - split.Left() - 2 * leftOffset,
         sampleRate, fundamental, characteristicImpedance, stretchSamplesPerJoule);
     // Both planes share the string's tension, and so its stretch.
-    // Preserve the first 100 ms of energy-dependent stretch. Ease into
-    // the calibrated sustain over 180 ms. On a repeated stroke release
-    // the correction in 10 ms so the delay read never jumps.
+    // Free strokes retain the attack stretch. Short muted strokes use
+    // the palm calibration before easing into sustain. A touched note
+    // keeps the chosen partial in tune throughout its decay.
     if (attackLeft != 0)
     {
         if (attackLeft > 0) --attackLeft;
@@ -1723,7 +1762,8 @@ float StratString::arrive() noexcept
     }
     else
         sustainMix = math::Min(1.0, sustainMix + sustainStep);
-    const double playingStretch = stretchNow + sustainMix * (sustainStretch - stretchNow);
+    const double attack = stretchNow + attackMix * (sustainStretch + attackOffset - stretchNow);
+    const double playingStretch = attack + sustainMix * (sustainStretch - attack);
     const double readAt = split.Total() - playingStretch - split.Left();
     const double topAt = readAt - topShortfall + neckDelay;
     const Float2 atFret = fretTap.Read(poles.right, top.right, write, readAt, topAt);
@@ -1980,7 +2020,9 @@ void StratString::leave(float neckVelocity, std::array<float, tapCount>& towardP
     {
         damp();
     }
-    if (crown.position != 0 && !lifted && !openJoinPending)
+    // A braced hand limits travel toward the next fret. The free
+    // stroke's collision would shorten an already brief muted note.
+    if (crown.position != 0 && !lifted && !openJoinPending && attackMix < 1.0)
         meetCrown(fretMotion);
 
     readCoils(taps, coilPickOverlap, v, topVelocity, readMiddle, towardPoles, alongTop);

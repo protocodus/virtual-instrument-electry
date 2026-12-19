@@ -1192,7 +1192,7 @@ void testHarmonics()
             * std::pow(2.0, p->stringFret(s) / 6.0);
         const double partial = k * base * std::sqrt((1.0 + b * k * k) / (1.0 + b));
         // The touch lasts 0.2 s; listen after it lifts.
-        const double harmonic = level(y, 0.3, 0.6, partial);
+        const double harmonic = level(y, 0.3, 0.6, tempered);
         const double fundamental = level(y, 0.3, 0.6, base);
         check(std::abs(1200.0 * std::log2(partial / tempered)) < 20.0,
               "a harmonic is the note asked for");
@@ -1232,8 +1232,12 @@ void testPinch()
             for (int k = 3; k <= 12; ++k)
             {
                 const double partial = k * base * std::sqrt((1.0 + k * k * b) / (1.0 + b));
-                over.push_back(partial < 0.45 * rate
-                                   ? level(y, 0.2, 0.5, partial) - level(y, 0.2, 0.5, base)
+                // A pinched partial now rings at the tempered interval.
+                // Compare it with the same partial on the free string.
+                const double interval = std::round(12.0 * std::log2(k));
+                const double heard = pinch ? 440.0 * std::exp2((note + interval - 69) / 12.0) : partial;
+                over.push_back(heard < 0.45 * rate
+                                   ? level(y, 0.2, 0.5, heard) - level(y, 0.2, 0.5, pinch ? heard / k : base)
                                    : -1e9);
             }
             return over;
@@ -3560,41 +3564,57 @@ void testAllTonesTuned()
     std::printf("Telecaster sweep: %.2f cents worst\n", worstTele);
     check(worstTele <= 1.0, "Telecaster notes are accurately tuned");
 
+    // Check the sounding pitch, including the open fifth partial when
+    // requested by tablature. Its nearest tempered note can also be
+    // reached with an octave harmonic on a stopped string.
+    constexpr int harmonic = StratPerformer::firstArticulationKey
+        + static_cast<int>(StratPerformer::Articulation::harmonic);
+    const auto targetHz = [](int key) { return 440.0 * std::exp2((key - 69) / 12.0); };
     double worstHarm = 0.0;
     for (int note = StratPerformer::lowestNote; note <= StratPerformer::highestHarmonic; ++note)
     {
         p->reset();
-        p->noteOn(0, 28, 100);
+        p->noteOn(0, harmonic, 100);
         p->noteOn(0, note, 77);
-        const auto y = render(*p, 0.7);
-        const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        const double err = std::abs(peakCentsFrom(y, rate, 0.22, 0.40, target));
-        worstHarm = std::max(worstHarm, err);
+        const auto y = render(*p, 0.70);
+        const double err = peakCentsFrom(y, rate, 0.22, 0.40, targetHz(note));
+        check(std::abs(err) <= 1.0, "automatic harmonic selection stays within one cent");
+        worstHarm = std::max(worstHarm, std::abs(err));
     }
-    std::printf("untabbed harmonics (40..97): %.2f cents worst\n", worstHarm);
-    // A natural harmonic sounds where its string's partial is: up to 3.6
-    // cents from equal temperament by its just interval and the string's
-    // stiffness alone (the low E's third at fret 7), and the neck's two lower
-    // modes (StratBody, 190 and 235 Hz) pull the low strings' partials near
-    // them up to 1.3 cents further.
-    check(worstHarm < 5.5, "every untabbed harmonic sounds within 5.5 cents of equal temperament");
 
     double worstPalm = 0.0;
-    for (int s = 0; s < 6; ++s)
-        for (int fret : {0, 5, 12, 17, 21})
+    for (int s = 0; s < StratEngine::stringCount; ++s)
+        for (int fret = 0; fret <= StratPerformer::frets; ++fret)
         {
+            const int key = openNote[s] + fret;
+            if (fret >= 0 && key + 12 <= StratPerformer::highestHarmonic)
+            {
+                p->reset();
+                p->noteOn(0, harmonic, 100);
+                p->noteOn(0, key + 12, 77, s);
+                const auto y = render(*p, 0.70);
+                const double err = peakCentsFrom(y, rate, 0.22, 0.40, targetHz(key + 12));
+                if (!(std::abs(err) <= 1.0))
+                    std::printf("harmonic string %d MIDI %d: %+.4f cents\n", s, key + 12, err);
+                check(p->stringNote(s) == key + 12 && std::abs(err) <= 1.0,
+                      "each tabbed harmonic sounds within one cent on its own string");
+                worstHarm = std::max(worstHarm, std::abs(err));
+            }
+
             p->reset();
-            p->noteOn(0, 24, 100); // reset preserves latched keyswitch (Harmonic above); restore Sustain
+            p->noteOn(0, StratPerformer::firstArticulationKey, 100);
             p->modWheel(1.0);
-            const int note = openNote[s] + fret;
-            p->noteOn(0, note, 77, s);
-            const auto y = render(*p, 0.10);
-            const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-            const double err = std::abs(peakCentsFrom(y, rate, 0.008, 0.080, target));
-            worstPalm = std::max(worstPalm, err);
+            p->noteOn(0, key, 77, s);
+            const double length = 0.080;
+            const auto y = render(*p, 0.010 + length);
+            const double err = peakCentsFrom(y, rate, 0.008, length, targetHz(key));
+            if (!(std::abs(err) <= 1.0))
+                std::printf("full palm string %d fret %d: %+.4f cents\n", s, fret, err);
+            check(p->stringNote(s) == key && std::abs(err) <= 1.0,
+                  "the full palm stays within one cent on every string and fret");
+            worstPalm = std::max(worstPalm, std::abs(err));
         }
-    std::printf("full palm mute across strings 0..5 frets 0..21: %.2f cents worst\n", worstPalm);
-    check(worstPalm < 4.0, "full palm mute stays in tune across all strings and frets");
+    std::printf("all strings: harmonics %.3f cents, full palm %.3f cents worst\n", worstHarm, worstPalm);
 
     // Sweeping the mod wheel on ringing notes keeps pitch steady without clicks.
     for (int note : {55, 64})

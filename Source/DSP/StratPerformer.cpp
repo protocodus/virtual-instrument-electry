@@ -633,6 +633,57 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
     return clamp(best, 0.025, math::Min(0.245, math::Max(0.025, 0.85 * length)));
 }
 
+// Full palm attack offsets relative to the settled pitch in twentieths
+// of a cent. Rows run from the low string to the high string. Columns
+// start at the nut. Measured from 8 ms after onset over at least 80 ms.
+StrokeTuning strokeTuning(int s, double fret, int partial, double pressure, bool tele, double force) noexcept
+{
+    static constexpr short palm[][22] = {
+        {  15,   18,   14,    4,   12,   14,    2,    2,    3,    2,    3,   -3,   -2,   -4,   -5,  -11,  -12,  -16,  -20,  -25,  -29,  -27},
+        {  13,   13,   11,    4,    3,   12,   31,   13,   43,   54,    3,   -4,   -8,   -9,  -14,  -15,  -19,  -21,  -23,  -24,  -19,  -12},
+        {   6,   55,   15,   70,  113,   23,   -4,    5,  -20,    0,    8,   -9,  -10,  -14,  -19,  -20,  -20,  -20,  -14,   -9,   -4,   -2},
+        {  15,    3,   13,    5,    3,   14,   -2,   -5,  -11,   -8,   -9,  -16,  -21,  -10,  -45,  -19,  -11,   -7,   -4,   -3,   -7,  -15},
+        {   9,   11,    7,    5,   -1,    2,    5,    3,    0,   11,  -14,   -9,   -7,  -12,  -13,  -15,  -13,  -12,  -11,   -5,   -3,   -2},
+        {   9,    6,    5,    4,    0,   -5,   -4,    1,   -6,   -1,   -5,   -2,   -4,  -10,   -5,   -6,   -7,   -9,   -8,   -7,   -6,   -4}
+    };
+    // Change in twentieths of a cent from a full to a resting
+    // palm. Above fret 14 the heel already rolls back far enough.
+    static constexpr signed char lighter[][15] = {
+        { 23,  14,  19,  18,  22,  17,  14,   8,   8,   8,   6,   4,   2,   2,   1},
+        { 16,  18,  15,  13,  15,  16,  26,  15,  25,  37,  -5,  -4,   0,   0,  -1},
+        { 17,  30,  22,  32,  74, -18,  -8,   5,  -9,   3,  11,   0,   2,   1,  -1},
+        { 10,   9,   8,  14,  -1,   9,   1,   1,  -3,   1,   4,  -2,  -5,   8, -22},
+        {  6,   8,   6,   4,   1,   4,   7,   3,   2,   6, -12,  -2,  -1,  -2,  -2},
+        {  7,   5,   5,   4,  -1,  -6,  -4,   1,  -7,   0,  -5,   1,  -2,  -7,  -1}
+    };
+    if (partial == 0 && pressure <= 0.0)
+        return {};
+    const int position = math::Clamp(static_cast<int>(math::Lround(fret)), 0, 21);
+    if (partial >= 2)
+    {
+        // The low E's octave passes through the 190 Hz neck mode.
+        // The coupled string still pulls slightly about that resonance.
+        constexpr double nearNeck[] = {0.0, -0.75, -2.1, 1.55, 0.85};
+        const double pull = s == 0 && partial == 2 && position < 5 ? nearNeck[position] : 0.0;
+        return {1.0, pull, partial};
+    }
+    double cents = 0.05 * palm[s][position];
+    const double square = pressure * pressure;
+    const double light = 1.0 - square * square * pressure;
+    if (position < 15)
+        cents -= 0.05 * light * lighter[s][position];
+    if (s < 3)
+        cents += clamp((force - ordinaryForce) * 0.25, -0.35, 0.60)
+            * clamp((10.0 - fret) / 6.0, 0.0, 1.0) * (1.0 - light);
+    // The Tele pickup reads the two planes of A4 differently on
+    // plain strings. This matters while the note decays rapidly.
+    if (tele && s >= 3 && openNote[s] + position == 69)
+        cents += 2.85;
+    // The hand is in contact at wheel 0.1. From there the wheel
+    // controls resistance, without restoring the free attack stretch.
+    return {math::Min(10.0 * pressure, 1.0), cents};
+}
+
 } // namespace
 
 StratPerformer::StratPerformer(bool doublePartnerMode)
@@ -2069,7 +2120,9 @@ bool StratPerformer::prepareHarmonic(const Pending& p, double force, Event& e) n
     e.fingerStroke = fingers;
     // The node nearest the nut, where a player touches.
     e.touchMetres = guitar->fretMetres(string, fret) * (partial - 1) / partial;
-    e.touchResistance = harmonicTouchShare * impedance(string);
+    // The neck pickup sits close to a node of the fourth partial.
+    // Use a firmer contact to keep the residual fundamental below it.
+    e.touchResistance = (partial == 4 ? 0.375 : harmonicTouchShare) * impedance(string);
     e.pickOffset = strokePick;
 
     stopRub(string);
@@ -3043,6 +3096,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
     const bool pinched = !damping && e.pinch;
     const bool naturalHarmonic = !damping && !pinched && e.harmonicPartial >= 2;
     const bool deadOrDamp = damping || e.touchWidth > 0.0;
+    int partial = naturalHarmonic ? e.harmonicPartial : 0;
     double pinchAntinodeOffset = thumbOffsetMetres;
     if (damping)
     {
@@ -3064,7 +3118,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
         // fundamental several cents either way. Rest a fingertip lightly
         // on it when one of its first six partials matches this note.
         // Leave held, releasing and already prepared chord members alone.
-        if (!naturalHarmonic && !pinched && !deadOrDamp)
+        if (!pinched && !deadOrDamp)
         {
             for (int t = 0; t < StratEngine::stringCount; ++t)
             {
@@ -3090,13 +3144,17 @@ void StratPerformer::runEvent(const Event& e) noexcept
                 : clamp(pickAt, 0.025, math::Min(0.250, 0.85 * speaking));
             const double coil = activePickupMetres(current.circuit, s);
             const PinchPlacement pp = pinchPlacement(speaking, pinchRef, coil);
+            partial = pp.partial;
             pinchAntinodeOffset = pp.antinodeOffset;
             pickAt = (pp.node - pinchAntinodeOffset >= 0.012)
                 ? (pp.node - pinchAntinodeOffset)
                 : (pp.node + pinchAntinodeOffset);
             setTouchDamper(s, pp.node, impedance(s));
             Event lift;
-            lift.time = now + static_cast<std::int64_t>(touchSeconds * sampleRate);
+            // Let the thumb stay for at least four fundamental cycles on
+            // the lowest strings so the new partial clears the base note.
+            const double hold = math::Max(touchSeconds, 4.0 / guitar->fundamentalHz(s));
+            lift.time = now + static_cast<std::int64_t>(hold * sampleRate);
             lift.kind = EventKind::liftTouch;
             lift.string = s;
             schedule(lift);
@@ -3181,7 +3239,7 @@ void StratPerformer::runEvent(const Event& e) noexcept
             // This varies the existing physical contact, including on an open string.
             relSeconds *= 1.0 + 0.42 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
         }
-        if (st.fretted && e.touchResistance == 0.0 && !damping)
+        if (st.fretted && e.touchResistance == 0.0 && !damping && !pinched)
             pressForAttack(s, force);
     }
     // Braced picking under palm mute: keep firm wound-string chugs stiff and
@@ -3255,7 +3313,9 @@ void StratPerformer::runEvent(const Event& e) noexcept
     const double stickSpeed = clamp(pushRatio * force / (2.0 * impedance(s)), -50.0, 50.0);
     guitar->pluck(s, force, pickAt, relSeconds,
                   stickSpeed, nextTiltOpposed(), heldShare,
-                  contactStiffness, wrapScrapeScale, strokeSeed, pickTransient, pickJitter, e.edge);
+                  contactStiffness, wrapScrapeScale, strokeSeed, pickTransient, pickJitter, e.edge,
+                  strokeTuning(s, e.fret, partial, deadOrDamp ? 0.0 : wheelTarget,
+                               current.circuit.guitar == StratCircuit::Guitar::tele, force));
     if (e.slideFrets != 0.0 && !damping)
     {
         st.slide = true;
@@ -3286,7 +3346,8 @@ void StratPerformer::pressForAttack(int s, double force) noexcept
     auto& st = strings[static_cast<size_t>(s)];
     const double f = current.playerNoise;
     const double grip = 0.6 + 0.4 * uniformDraw(playerHand);
-    st.extraPressMetres = (16e-6 * f + 14e-6 * f * f) * grip * clamp(force / ordinaryForce, 0.0, 1.4);
+    st.extraPressMetres = math::Max(0.0, 1.0 - 10.0 * wheelTarget)
+        * (16e-6 * f + 14e-6 * f * f) * grip * clamp(force / ordinaryForce, 0.0, 1.4);
     guitar->setExtraFretPress(s, st.extraPressMetres);
 }
 

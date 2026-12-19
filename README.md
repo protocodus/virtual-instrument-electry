@@ -62,6 +62,14 @@ No tagged release has been published yet: every build so far is a development
 build from `main`. Per-change notes are in the
 [development checkpoints](Docs/research/development-checkpoints.md).
 
+### 3.12.11 — 2026-12-19 — Harmonics and palm mutes
+
+- Natural harmonics and pinches now tune the sounding partial to its
+  nearest equal-tempered note. The calculation includes the neck and
+  string dispersion and stays in effect after the finger lifts.
+- Palm mutes compensate for the pressure and force of the stroke. The
+  pitch test covers all six strings from the nut through fret 21.
+
 ### 3.12.10 — 2026-12-19 — Fretting and picking
 
 - Quick descending pull-offs and slides can start on a fretted unison
