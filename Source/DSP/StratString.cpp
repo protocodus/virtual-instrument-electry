@@ -897,8 +897,7 @@ void StratString::meetCrown(float fretMotion) noexcept
     const double k = crown.stiffness;
     const double g = crown.dt * (a * a + b * b);
     const double aq = g * (k / 3.0);
-    double pNew = free;
-    double slope = 0.0;
+    double pNew, slope;
     if (pOld > 0.0)
     {
         const double threshold = aq * pOld * pOld;
