@@ -21,7 +21,7 @@ microphones and room.
 
 | # | Preset | Demo | Length | Peak |
 | --- | --- | --- | --- | --- |
-| 1 | Init (S-Style Neck) | [01-init-s-style-neck.wav](Docs/audio/01-init-s-style-neck.wav) | 11.3 s | -10.8 dBFS |
+| 1 | Init (S-Style Neck) | [01-init-s-style-neck.wav](Docs/audio/01-init-s-style-neck.wav) | 11.3 s | -10.3 dBFS |
 | 2 | S Clean Studio | [02-s-clean-studio.wav](Docs/audio/02-s-clean-studio.wav) | 10.3 s | -6.9 dBFS |
 | 4 | S Glassy Chime | [04-s-glassy-chime.wav](Docs/audio/04-s-glassy-chime.wav) | 11.2 s | -7.6 dBFS |
 | 6 | S Funk Quack | [06-s-funk-quack.wav](Docs/audio/06-s-funk-quack.wav) | 10.4 s | -7.5 dBFS |
@@ -979,7 +979,7 @@ distribution builds arrived during 1.2.0 development.
 ## Downloads
 
 <!-- build-download-begin -->
-**[Download main build 269](https://github.com/protocodus/virtual-instrument-electry/actions/runs/50489515714/artifacts/17311138104)**, built from [`680c65efdd7b`](https://github.com/protocodus/virtual-instrument-electry/commit/680c65efdd7b60beaffec2b5cbc848c4bdf23355). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
+**[Download main build 272](https://github.com/protocodus/virtual-instrument-electry/actions/runs/50494207449/artifacts/17314165094)**, built from [`dcc46bf354a9`](https://github.com/protocodus/virtual-instrument-electry/commit/dcc46bf354a9762638ecc65f72effb4a45d22869). It holds the macOS, Windows and Linux packages, `SHA256SUMS` and `BUILD.txt`.
 <!-- build-download-end -->
 
 This link downloads the complete binary package set, including the plug-ins and
